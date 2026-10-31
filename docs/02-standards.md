@@ -254,6 +254,8 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 | 2026-10-31 | Edge 156.0.4314.56 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 196.1 / play 240.2 | PASS 130 / FAIL 0 / SKIP 0 | — | 同上；headless FPS 不是 vsync 限制，教室机器实测留到 M6 |
 | 2026-10-31 | Chrome 156.0.8078.48 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 115.3 / play 188.5 | PASS 232 / FAIL 0 / SKIP 0 | — | M2 build 936,797 B sha256 `211b80d1…`；13/13 节点、C1→C2→T3 解锁、Sugar Rush 120s、save/CONTINUE、DEMO 只读、pending-golden 恢复、0 console/network |
 | 2026-10-31 | Edge 156.0.4314.56 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 115.2 / play 190.9 | PASS 232 / FAIL 0 / SKIP 0 | — | 同上；M2 门禁完成 |
+| 2026-10-31 | Chrome 156.0.8078.48 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 83.2 / play 132.7 | PASS 280 / FAIL 0 / SKIP 0 | — | M3 build 959,069 B sha256 `623dd026…`；真实 C1→C2→C3、金券 spawn/beam/claim、结局 facts/credits/no-scroll/PLAY AGAIN、DEMO、pending-golden、M2/M1 回归；0 console/network |
+| 2026-10-31 | Edge 156.0.4314.56 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 118.0 / play 192.9 | PASS 280 / FAIL 0 / SKIP 0 | — | 同上；M3 门禁完成 |
 
 ## 12. 版本记录
 

@@ -878,6 +878,65 @@
       grain(ctx, w, h, rng, 800, 0.07);
     },
 
+    /* Soft warm screen vignette for the Sugar Rush flash: clear centre, warm
+     * edges so the HUD and scene stay readable. */
+    sugarVignette(ctx, w, h) {
+      ctx.clearRect(0, 0, w, h);
+      const g = ctx.createRadialGradient(w / 2, h / 2, w * 0.18, w / 2, h / 2, w * 0.52);
+      g.addColorStop(0, "rgba(255,196,126,0.07)");
+      g.addColorStop(0.55, "rgba(255,186,112,0.13)");
+      g.addColorStop(0.82, "rgba(255,168,92,0.4)");
+      g.addColorStop(1, "rgba(255,150,70,0.64)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      const band = ctx.createLinearGradient(0, 0, 0, h);
+      band.addColorStop(0, "rgba(255,170,96,0.22)");
+      band.addColorStop(0.18, "rgba(255,170,96,0)");
+      band.addColorStop(0.82, "rgba(255,170,96,0)");
+      band.addColorStop(1, "rgba(255,170,96,0.18)");
+      ctx.fillStyle = band;
+      ctx.fillRect(0, 0, w, h);
+    },
+
+    /* Crinkled gold foil for the golden wrapper (breathing emissive gold). */
+    goldFoil(ctx, w, h, rng) {
+      const grad = ctx.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, "#8f6a12");
+      grad.addColorStop(0.22, "#d9a92c");
+      grad.addColorStop(0.46, "#ffe59a");
+      grad.addColorStop(0.66, "#d8a62a");
+      grad.addColorStop(0.86, "#f7d374");
+      grad.addColorStop(1, "#8a6510");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 80; i += 1) {
+        const x = rng() * w;
+        const y = rng() * h;
+        const size = 4 + rng() * 20;
+        ctx.fillStyle = rng() > 0.5 ? "rgba(255,248,205,0.22)" : "rgba(112,80,10,0.2)";
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + size * (0.4 + rng()), y + size * rng() * 0.6);
+        ctx.lineTo(x + size * rng() * 0.5, y + size * (0.4 + rng() * 0.6));
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.strokeStyle = "rgba(255,252,224,0.5)";
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 22; i += 1) {
+        ctx.beginPath();
+        ctx.moveTo(rng() * w, rng() * h);
+        ctx.lineTo(rng() * w, rng() * h);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "rgba(255,240,190,0.35)";
+      ctx.fillRect(0, 0, 6, h);
+      ctx.fillRect(w - 6, 0, 6, h);
+      ctx.strokeStyle = "rgba(90,64,8,0.55)";
+      ctx.strokeRect(0, 0, w, h);
+      grain(ctx, w, h, rng, 700, 0.06);
+    },
+
     /* Illuminated EXIT sign above the door. */
     exitSign(ctx, w, h) {
       ctx.fillStyle = "#0d0f0d";
@@ -915,6 +974,8 @@
     zonePress: [256, 128],
     exitSign: [128, 64],
     belt: [128, 128],
+    sugarVignette: [256, 256],
+    goldFoil: [256, 128],
     snowDrift: [256, 256],
     glow: [64, 64],
     dust: [32, 32],
@@ -982,6 +1043,13 @@
     snow: () => basic({ color: 0xdfeaf8 }),
     belt: () => lambert({ map: repeated("belt", 8, 1), color: 0xffffff }),
     indicator: () => basic({ color: 0x8dffb0 }),
+    goldWrapper: () =>
+      lambert({
+        map: repeated("goldFoil", 1, 1),
+        color: 0xffffff,
+        emissive: 0x4c3408,
+        emissiveIntensity: 0.55,
+      }),
     windowGlass: () => basic({ map: texture("windowNight") }),
     exitSign: () => basic({ map: texture("exitSign") }),
     gold: () => basic({ color: 0xffd76a }),

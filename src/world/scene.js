@@ -103,7 +103,20 @@
     zonePressDecal: null,
     lampPositions: [],
     doorPosition: { x: 2.45, z: -2.96 },
+    ambient: null,
+    key: null,
+    inspection: { inspecting: false, goldenActive: false, dim: 1, goldenMix: 0 },
   };
+
+  /* M3 inspection mode: the warm work lights dim down and the room cools while
+   * a golden wrapper is on the line; the gold beam (fx) supplies the new light.
+   * Purely a per-frame lerp (never a world tween) so objects.isBusy() stays
+   * clean for interaction's action guard. */
+  const LIGHT_BASE = { ambient: 0.58, key: 1.12, fog: 0.05 };
+  const BG_NORMAL = new THREE.Color(0x0a0c11);
+  const BG_GOLD = new THREE.Color(0x120c05);
+  let inspectDim = 1;
+  let goldenMix = 0;
 
   const REDUCED_MOTION =
     typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -241,9 +254,6 @@
         addBox(scene, 0.17, 0.03, 0.17, MAT.get("steelDark"), x, 0.015, z);
       }
     }
-    addBox(scene, 4.9, 0.06, 0.06, MAT.get("steel"), 0, 0.3, 0);
-
-    /* low stretcher under the legs */
     addBox(scene, 4.9, 0.06, 0.06, MAT.get("steel"), 0, 0.3, 0);
 
     /* fake shadow under the whole table */
@@ -421,12 +431,15 @@
    * ------------------------------------------------------------------ */
 
   function buildLights() {
-    scene.add(new THREE.AmbientLight(0xffe3c2, 0.58));
-    const key = new THREE.DirectionalLight(0xffc98f, 1.12);
+    const ambient = new THREE.AmbientLight(0xffe3c2, LIGHT_BASE.ambient);
+    scene.add(ambient);
+    refs.ambient = ambient;
+    const key = new THREE.DirectionalLight(0xffc98f, LIGHT_BASE.key);
     key.position.set(-1.7, 4.4, -2.2);
     key.target.position.set(0.2, 0.9, 0.2);
     scene.add(key);
     scene.add(key.target);
+    refs.key = key;
   }
 
   /* ------------------------------------------------------------------ *
@@ -500,6 +513,38 @@
     if (refs.snowTexture.offset.y < -1) refs.snowTexture.offset.y += 1;
   }
 
+  /* Golden inspection moment: warm lights + fog dim, background takes a dark
+   * gold cast. All lerped per frame (no tweens -> objects.isBusy() untouched). */
+  function updateInspection(dt, state) {
+    const data = state && state.data ? state.data : null;
+    const ended = !!(state && state.ended);
+    const inspecting = !!(data && data.challenge === 3 && !ended);
+    const goldenActive = !!(data && data.huntGolden === 1 && !ended);
+    const targetDim = goldenActive ? 0.34 : 1;
+    inspectDim += (targetDim - inspectDim) * Math.min(1, dt * 3.0);
+    goldenMix += ((goldenActive ? 1 : 0) - goldenMix) * Math.min(1, dt * 2.6);
+    if (refs.ambient) refs.ambient.intensity = LIGHT_BASE.ambient * inspectDim;
+    if (refs.key) refs.key.intensity = LIGHT_BASE.key * inspectDim;
+    scene.background.copy(BG_NORMAL).lerp(BG_GOLD, goldenMix);
+    if (scene.fog) {
+      scene.fog.color.copy(scene.background);
+      scene.fog.density = LIGHT_BASE.fog + goldenMix * 0.035;
+    }
+    refs.inspection.inspecting = inspecting;
+    refs.inspection.goldenActive = goldenActive;
+    refs.inspection.dim = Math.round(inspectDim * 1000) / 1000;
+    refs.inspection.goldenMix = Math.round(goldenMix * 1000) / 1000;
+  }
+
+  function getInspectionVisual() {
+    return {
+      inspecting: refs.inspection.inspecting,
+      goldenActive: refs.inspection.goldenActive,
+      dim: refs.inspection.dim,
+      goldenMix: refs.inspection.goldenMix,
+    };
+  }
+
   /* ------------------------------------------------------------------ *
    * public API
    * ------------------------------------------------------------------ */
@@ -520,6 +565,7 @@
   GW.world.refs = refs;
   GW.world.isInZone = isInZone;
   GW.world.getMeshStats = meshStats;
+  GW.world.getInspectionVisual = getInspectionVisual;
 
   GW.world.init = function init(nextRenderer, state) {
     renderer = nextRenderer || renderer;
@@ -544,6 +590,19 @@
     build();
     applySpawnView();
     elapsed = 0;
+    inspectDim = 1;
+    goldenMix = 0;
+    if (refs.ambient) refs.ambient.intensity = LIGHT_BASE.ambient;
+    if (refs.key) refs.key.intensity = LIGHT_BASE.key;
+    scene.background.copy(BG_NORMAL);
+    if (scene.fog) {
+      scene.fog.color.copy(BG_NORMAL);
+      scene.fog.density = LIGHT_BASE.fog;
+    }
+    refs.inspection.inspecting = false;
+    refs.inspection.goldenActive = false;
+    refs.inspection.dim = 1;
+    refs.inspection.goldenMix = 0;
   };
 
   GW.world.update = function update(dt, state, events) {
@@ -551,8 +610,10 @@
     const delta = Math.max(0, Math.min(dt || 0, 0.1));
     elapsed += delta;
     updateSnow(delta);
+    updateInspection(delta, state);
     if (!REDUCED_MOTION && refs.lampGlowMaterial) {
-      refs.lampGlowMaterial.opacity = 0.46 + Math.sin(elapsed * 1.9) * 0.035 + Math.sin(elapsed * 5.3) * 0.015;
+      refs.lampGlowMaterial.opacity =
+        (0.46 + Math.sin(elapsed * 1.9) * 0.035 + Math.sin(elapsed * 5.3) * 0.015) * (0.4 + 0.6 * inspectDim);
     }
     if (GW.world.objects && GW.world.objects.update) GW.world.objects.update(delta, state, events);
     if (GW.world.fx && GW.world.fx.update) GW.world.fx.update(delta, state);

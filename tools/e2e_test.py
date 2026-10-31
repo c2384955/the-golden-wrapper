@@ -54,8 +54,10 @@ Outputs (both gitignored):
 Usage:
   python tools/e2e_test.py --browsers chrome,edge
   python tools/e2e_test.py --browsers chrome,edge --m2 --build .tmp/qa/m2-snapshot.html
+  python tools/e2e_test.py --browsers chrome,edge --m3 --build .tmp/qa/m3-snapshot.html
   python tools/e2e_test.py --browsers chrome --fps-seconds 2.5 --verbose
   python tools/e2e_test.py --browsers edge --build .tmp/build/world-m1.html
+  python tools/e2e_test.py --browsers chrome --m3 --only m3run   # debug one scenario
 
 Exit code is 0 only when every executed check passes (skips are allowed and are
 printed with their reason), 1 when a check fails or the harness itself errors.
@@ -211,6 +213,7 @@ HELPERS_JS = r"""
         pause: visible('pause-screen'), webgl: visible('webgl-screen'),
         play: visible('btn-play'), demo: visible('btn-demo'), cont: visible('btn-continue'),
         playRect: rect('btn-play'), demoRect: rect('btn-demo'),
+        againRect: rect('btn-again'), endRect: rect('end-screen'),
         titleName: text('title-name'), titleSubtitle: text('title-subtitle'),
         titleControls: text('title-controls'),
         hudFoil: text('hud-foil-value'), hudTime: text('hud-time-value'),
@@ -623,6 +626,166 @@ HELPERS_JS = r"""
       const O = GW.world && GW.world.objects;
       if (!O || typeof O.getGoldenState !== 'function') return null;
       return O.getGoldenState();
+    },
+    // ---- M3: inspection mode, golden visuals, ending fit -------------------
+    goldenVisuals() {
+      const W = GW.world || {};
+      const O = W.objects || {};
+      const out = {
+        goldenVisible: false, goldenPos: null, goldenChildSprites: 0, glowSprites: 0,
+        glowOpacity: null, beamMeshes: 0, beamVisible: false, beamPos: null, goldTypeObjects: 0,
+      };
+      const v = new THREE.Vector3();
+      if (W.scene) {
+        W.scene.traverse((node) => {
+          if (!node.visible) return;
+          const mat = node.material;
+          if (node.userData && node.userData.type === 'golden') out.goldTypeObjects += 1;
+          if (node.isSprite && mat && mat.color && typeof mat.color.getHex === 'function'
+              && mat.color.getHex() === 0xffd76a) {
+            out.glowSprites += 1;
+            if (typeof mat.opacity === 'number') out.glowOpacity = mat.opacity;
+          }
+          if (node.isMesh && mat && mat.blending === THREE.AdditiveBlending && mat.color
+              && typeof mat.color.getHex === 'function' && mat.color.getHex() === 0xffd76a) {
+            out.beamMeshes += 1;
+            node.getWorldPosition(v);
+            out.beamPos = [v.x, v.y, v.z];
+            out.beamVisible = true;
+          }
+        });
+      }
+      let golden = null;
+      if (typeof O.getGolden === 'function') { try { golden = O.getGolden(); } catch (e) { golden = null; } }
+      if (golden && golden.visible) {
+        out.goldenVisible = true;
+        golden.getWorldPosition(v);
+        out.goldenPos = [v.x, v.y, v.z];
+        let sprites = 0;
+        golden.traverse((node) => { if (node.isSprite && node.visible) sprites += 1; });
+        out.goldenChildSprites = sprites;
+      }
+      return out;
+    },
+    inspectionInfo() {
+      const W = GW.world || {};
+      const O = W.objects || {};
+      const data = this.stateData();
+      const state = GW.app && GW.app.state ? GW.app.state : null;
+      const out = {
+        challenge: data ? data.challenge : null,
+        huntCrates: data ? data.huntCrates : null,
+        huntGolden: data ? data.huntGolden : null,
+        ended: this.stateEnded(),
+        linePaused: null, worldInspection: null,
+      };
+      if (typeof O.getInspectionState === 'function') {
+        try { out.worldInspection = O.getInspectionState(); } catch (e) { out.worldInspectionError = String(e); }
+      } else if (typeof W.getInspectionState === 'function') {
+        try { out.worldInspection = W.getInspectionState(); } catch (e) { out.worldInspectionError = String(e); }
+      }
+      // M3 world keeps the inspection/line visual state on world.refs.inspection
+      // (lights dim + golden mix while the golden wrapper is on the line).
+      if (!out.worldInspection && W.refs && W.refs.inspection) {
+        const ref = W.refs.inspection;
+        out.worldInspection = {
+          source: 'world.refs.inspection',
+          inspecting: !!ref.inspecting,
+          goldenActive: !!ref.goldenActive,
+          dim: typeof ref.dim === 'number' ? ref.dim : null,
+          goldenMix: typeof ref.goldenMix === 'number' ? ref.goldenMix : null,
+        };
+      }
+      if (typeof O.isLinePaused === 'function') {
+        try { out.linePaused = !!O.isLinePaused(); } catch (e) {}
+      } else if (typeof W.isLinePaused === 'function') {
+        try { out.linePaused = !!W.isLinePaused(); } catch (e) {}
+      }
+      if (out.linePaused === null && state && typeof state.linePaused === 'boolean') {
+        out.linePaused = state.linePaused;
+      }
+      out.golden = this.goldenVisuals();
+      return out;
+    },
+    instrumentGolden() {
+      window.__qaGolden = { objectSpawns: 0, coreSpawns: 0, claims: 0, claimOk: 0, spawnEvents: [], bursts: 0 };
+      const O = GW.world && GW.world.objects;
+      const FX = GW.world && GW.world.fx;
+      if (FX && typeof FX.goldenBurst === 'function') {
+        const origBurst = FX.goldenBurst;
+        FX.goldenBurst = function () {
+          window.__qaGolden.bursts += 1;
+          return origBurst.apply(this, arguments);
+        };
+      }
+      if (O && typeof O.spawnGolden === 'function') {
+        const orig = O.spawnGolden;
+        O.spawnGolden = function () {
+          window.__qaGolden.objectSpawns += 1;
+          return orig.apply(this, arguments);
+        };
+      }
+      if (GW.core && typeof GW.core.spawnGolden === 'function') {
+        const orig = GW.core.spawnGolden;
+        GW.core.spawnGolden = function () {
+          const result = orig.apply(this, arguments);
+          if (result) window.__qaGolden.coreSpawns += 1;
+          return result;
+        };
+      }
+      if (GW.core && typeof GW.core.claimGolden === 'function') {
+        const orig = GW.core.claimGolden;
+        GW.core.claimGolden = function () {
+          const result = orig.apply(this, arguments);
+          window.__qaGolden.claims += 1;
+          if (result && result.ok) window.__qaGolden.claimOk += 1;
+          return result;
+        };
+      }
+      if (GW.core && typeof GW.core.tick === 'function') {
+        const tick0 = GW.core.tick;
+        GW.core.tick = function (state, dt) {
+          const out = tick0(state, dt);
+          const arr = (out && out.length) ? out : (state && state.events);
+          if (Array.isArray(arr)) {
+            for (const event of arr) {
+              if (event && event.type === 'goldenSpawn') {
+                window.__qaGolden.spawnEvents.push({ restored: !!event.restored });
+              }
+            }
+          }
+          return out;
+        };
+      }
+      return true;
+    },
+    goldenStats() {
+      return window.__qaGolden || null;
+    },
+    endFit() {
+      const de = document.documentElement;
+      const body = document.body;
+      const screen = document.getElementById('end-screen');
+      const grid = document.querySelector('#end-screen .end-grid');
+      const credits = document.getElementById('end-credits');
+      const actions = document.getElementById('end-actions');
+      const box = (node) => {
+        if (!node) return null;
+        const r = node.getBoundingClientRect();
+        return [r.left, r.top, r.right, r.bottom];
+      };
+      return {
+        inner: [window.innerWidth, window.innerHeight],
+        deClient: [de.clientWidth, de.clientHeight],
+        deScroll: [de.scrollWidth, de.scrollHeight],
+        bodyScroll: [body.scrollWidth, body.scrollHeight],
+        screenHidden: screen ? screen.hidden : null,
+        screenScroll: screen ? [screen.scrollWidth, screen.scrollHeight] : null,
+        screenClient: screen ? [screen.clientWidth, screen.clientHeight] : null,
+        grid: box(grid),
+        credits: box(credits),
+        actions: box(actions),
+      };
     },
     demoInfo() {
       const a = GW.app;
@@ -3674,6 +3837,7 @@ def run_m2_demo_scenario(browser: Browser, build_uri: str, out_dir: Path) -> Sce
         page.wait_until("(() => { const i = __gwqa.input(); return i && (i.locked || i.fallback) ? i : null; })()",
                         8, drive_frames=True)
         page.wait_frames(0.3)
+        page.evaluate("__gwqa.instrumentGolden()")
         demo = page.evaluate("__gwqa.demoInfo()") or {}
         state = _state(page)
         mode = page.evaluate("__gwqa.stateMode()")
@@ -3702,6 +3866,36 @@ def run_m2_demo_scenario(browser: Browser, build_uri: str, out_dir: Path) -> Sce
                    "pass" if spawned and golden_pos else "fail",
                    f"huntGolden after ~{golden_after}ms demo: state={spawned}, goldenPos={golden_pos}, goldenState={golden_state}")
         if spawned and golden_pos:
+            # M3: glowing golden visual + beam, no auto/duplicate claim while idle.
+            page.wait_frames(1.0)
+            visuals = page.evaluate("__gwqa.goldenVisuals()") or {}
+            inspection = page.evaluate("__gwqa.inspectionInfo()") or {}
+            stats = page.evaluate("__gwqa.goldenStats()") or {}
+            idle_state = _state(page)
+            idle_ended = page.evaluate("__gwqa.stateEnded()")
+            report.add("m2.demo.golden_visual",
+                       "pass" if visuals.get("goldenVisible") and (visuals.get("goldenChildSprites") or 0) > 0 else "fail",
+                       f"goldenVisible={visuals.get('goldenVisible')}, childSprites={visuals.get('goldenChildSprites')}, "
+                       f"glowSprites={visuals.get('glowSprites')}, beamVisible={visuals.get('beamVisible')}")
+            report.add("m2.demo.golden_no_auto_claim",
+                       "pass" if not idle_ended else "fail",
+                       f"after 1s idle: ended={idle_ended}, huntGolden={idle_state.get('huntGolden')}")
+            report.add("m2.demo.golden_single_spawn",
+                       "pass" if stats.get("objectSpawns") == 1 and len(stats.get("spawnEvents") or []) == 1 else "fail",
+                       f"objects.spawnGolden calls={stats.get('objectSpawns')}, goldenSpawn events={stats.get('spawnEvents')}")
+            demo_world = inspection.get("worldInspection") or {}
+            demo_dim = demo_world.get("dim")
+            demo_vis = (demo_world.get("goldenActive") is True or demo_world.get("inspecting") is True
+                        or (isinstance(demo_dim, (int, float)) and float(demo_dim) < 0.9))
+            if inspection.get("linePaused") is True or demo_vis:
+                report.add("m2.demo.line_pause", "pass",
+                           f"inspection state={_truncate(inspection, 400)}")
+            elif demo_world:
+                report.add("m2.demo.line_pause", "fail",
+                           f"golden spawned but inspection/line state is not active: {_truncate(inspection, 400)}")
+            else:
+                report.skip("m2.demo.line_pause",
+                            "M3 world inspection/line-pause visual not present in this build (world task-13 in progress)")
             prompt, _hit = _aim_and_prompt(page, golden_pos)
             claim_prompt = page.evaluate("GW.COPY.prompt.claim")
             report.add("m2.demo.claim_prompt", "pass" if prompt == claim_prompt else "fail",
@@ -3725,6 +3919,10 @@ def run_m2_demo_scenario(browser: Browser, build_uri: str, out_dir: Path) -> Sce
                        f"F1-F5={facts}")
             report.add("m2.demo.ending_credits", "pass" if credits_ok else "fail",
                        f"credits={_truncate(credits, 500)}")
+            demo_fit = page.evaluate("__gwqa.endFit()")
+            demo_fit_problems = _ending_fit_problems(demo_fit)
+            report.add("m2.demo.ending_no_scroll", "pass" if not demo_fit_problems else "fail",
+                       f"1280x720 demo ending fit problems={demo_fit_problems}")
             report.screenshots.append({**_save_shot(page, out_dir / f"m2-demo-ending-{browser.name}.png", report),
                                        "label": "m2-demo-ending"})
             save_after_end = page.evaluate("__gwqa.saveRaw()")
@@ -3758,6 +3956,316 @@ def run_m2_demo_scenario(browser: Browser, build_uri: str, out_dir: Path) -> Sce
 
 
 # ---------------------------------------------------------------------------
+# M3 helpers: sequential challenge run, forced golden spawn, ending checks
+# ---------------------------------------------------------------------------
+M3_CHALLENGE_BUY_ORDER = ("t1-crowbar", "t1-tongs", "t1-peeler", "t2-conveyor", "t2-winder", "t2-chute")
+
+
+def _format_game_time(ms: object) -> str:
+    total = max(0, int(math.floor(float(ms or 0) / 1000.0)))
+    return f"{total // 60}:{total % 60:02d}"
+
+
+def _force_golden_spawn(page: PageSession, timeout: float = 10.0):
+    """Seed huntCrates to just below the hard guard so the next inspected crate spawns
+    the golden wrapper through the real core.tick -> goldenSpawn -> boot/world path."""
+    guard = page.evaluate("(GW.core.goldenGuard ? GW.core.goldenGuard(GW.app.state) : GW.TUNING.golden.guard)")
+    guard = int(guard or 220)
+    page.evaluate(f"__gwqa.patchState({{huntCrates: {guard - 1}}})")
+    page.wait_frames(0.2)
+    spawned = page.wait_until(
+        "(() => { const d = __gwqa.stateData(); return d && d.huntGolden === 1 ? true : null; })()",
+        timeout, drive_frames=True)
+    page.wait_frames(1.0)  # let boot handle goldenSpawn -> world golden + beam
+    return spawned, guard
+
+
+def _buy_challenge2_nodes(page: PageSession, report: ScenarioReport, prefix: str = "m3.run") -> dict:
+    _walk_to_board(page)
+    board_map = page.evaluate("__gwqa.boardMap()") or {}
+    meta = {node["id"]: node for node in (page.evaluate("GW.TUNING.nodes") or [])}
+    results = {}
+    for node_id in M3_CHALLENGE_BUY_ORDER:
+        result = _buy_board_node(page, node_id, board_map)
+        expected_cost = int(meta[node_id]["cost"])
+        after = result.get("after") or {}
+        before_foil = float((result.get("before") or {}).get("foil") or 0)
+        auto_rate = float((page.evaluate("__gwqa.derivedInfo()") or {}).get("autoRate") or 0.0)
+        tolerance = max(3.0, auto_rate * 1.5 + 3.0)
+        delta = before_foil - float(after.get("foil") or 0)
+        ok = (bool(result.get("ok")) and node_id in (after.get("nodes") or [])
+              and abs(delta - expected_cost) <= tolerance)
+        results[node_id] = {"ok": ok, "cost": expected_cost, "delta": delta, "prompt": result.get("prompt")}
+        report.add(f"{prefix}.buy_{node_id}", "pass" if ok else "fail",
+                   f"cost={expected_cost}, FOIL delta={delta:.2f}, owned={node_id in (after.get('nodes') or [])}, "
+                   f"prompt={result.get('prompt')!r}")
+    return {"ok": all(item["ok"] for item in results.values()), "board_map": board_map}
+
+
+def _ending_fit_problems(fit: dict | None) -> list[str]:
+    problems: list[str] = []
+    if not fit:
+        return ["end-fit probe missing"]
+    if fit.get("inner") != [VIEWPORT_WIDTH, VIEWPORT_HEIGHT]:
+        problems.append(f"viewport={fit.get('inner')}")
+    if fit.get("deScroll") != fit.get("deClient"):
+        problems.append(f"document scroll={fit.get('deScroll')} client={fit.get('deClient')}")
+    scroll = fit.get("screenScroll") or [0, 0]
+    client = fit.get("screenClient") or [0, 0]
+    if scroll[0] > client[0] + 1 or scroll[1] > client[1] + 1:
+        problems.append(f"end-screen scroll={scroll} client={client}")
+    grid = fit.get("grid") or [0, 0, 0, 0]
+    if not (grid[0] >= -1 and grid[1] >= -1 and grid[2] <= VIEWPORT_WIDTH + 1 and grid[3] <= VIEWPORT_HEIGHT + 1):
+        problems.append(f"end-grid out of viewport={grid}")
+    credits = fit.get("credits") or [0, 0, 0, 0]
+    if credits[3] > VIEWPORT_HEIGHT + 1 or credits[2] > VIEWPORT_WIDTH + 1:
+        problems.append(f"credits clipped={credits}")
+    actions = fit.get("actions") or [0, 0, 0, 0]
+    if actions[3] > VIEWPORT_HEIGHT + 1 or actions[2] > VIEWPORT_WIDTH + 1:
+        problems.append(f"PLAY AGAIN clipped={actions}")
+    return problems
+
+
+def run_m3_run_scenario(browser: Browser, build_uri: str, out_dir: Path) -> ScenarioReport:
+    """Real sequential C1 -> C2 -> C3 run, forced golden spawn, claim and ending page."""
+    report = ScenarioReport("m3run")
+    report.url = build_uri + "?qa=1"
+    page = PageSession(browser, "m3run")
+    event_start = len(page.cdp.events)
+    try:
+        page.cdp.phase = "m3run-load"
+        if not page.navigate(report.url):
+            report.add("m3.run.load", "fail", "load timeout")
+            return report
+        report.add("m3.run.load", "pass", "build loaded with ?qa=1")
+        page.install_helpers()
+        page.bring_to_front()
+        if not _start_game(page):
+            report.add("m3.run.start", "fail", "could not start the game")
+            return report
+        report.add("m3.run.start", "pass", "PLAY + pointer lock or fallback")
+        page.evaluate("__gwqa.instrumentGolden()")
+        copy = page.evaluate("({claim: GW.COPY.prompt.claim, hint: GW.COPY.prompt.goldenClose})") or {}
+        page.evaluate("__gwqa.patchState({foil: 3000, chocolatesRecycled: 14, cratesOpened: 2,"
+                      " challenge: 1, nodes: [], huntCrates: 0, huntGolden: 0, elapsedMs: 0,"
+                      " sugarRushMsLeft: 0, started: true})")
+        page.wait_frames(0.2)
+
+        # -- C1: one real crate cycle takes 14 -> 17 recycled -------------
+        cycle = _manual_cycle(page, stage="press")
+        report.add("m3.run.c1_cycle", "pass" if cycle.get("ok") else "fail",
+                   f"manual crate cycle={_truncate(cycle, 600)}")
+        state = _state(page)
+        ui = snapshot_ui(page) or {}
+        report.add("m3.run.c1_complete",
+                   "pass" if state.get("challenge") == 2 and (state.get("chocolatesRecycled") or 0) >= 15 else "fail",
+                   f"challenge={state.get('challenge')}, chocolatesRecycled={state.get('chocolatesRecycled')}, foil={state.get('foil')}")
+        report.add("m3.run.c1_hud", "pass" if "CHALLENGE 2/3" in (ui.get("hudChallenge") or "") else "fail",
+                   f"HUD={ui.get('hudChallenge')!r}")
+
+        # -- C2: buy the six dependency nodes through the real board -------
+        buys = _buy_challenge2_nodes(page, report)
+        state = _state(page)
+        derived = page.evaluate("__gwqa.derivedInfo()") or {}
+        ui = snapshot_ui(page) or {}
+        c2_ok = (state.get("challenge") == 3 and (derived.get("automationCount") or 0) >= 3
+                 and derived.get("isInspecting") is True)
+        report.add("m3.run.c2_complete", "pass" if c2_ok else "fail",
+                   f"challenge={state.get('challenge')}, automationCount={derived.get('automationCount')}, "
+                   f"isInspecting={derived.get('isInspecting')}, nodes={state.get('nodes')}")
+        report.add("m3.run.c2_hud", "pass" if "CHALLENGE 3/3" in (ui.get("hudChallenge") or "") else "fail",
+                   f"HUD={ui.get('hudChallenge')!r}")
+        report.add("m3.run.inspection_mode",
+                   "pass" if derived.get("isInspecting") and derived.get("challenge") == 3 else "fail",
+                   f"derived.isInspecting={derived.get('isInspecting')}, checkRate={derived.get('checkRate')}, "
+                   f"cratesPerSecond={derived.get('cratesPerSecond')}")
+        report.screenshots.append({**_save_shot(page, out_dir / f"m3-inspection-{browser.name}.png", report),
+                                   "label": "m3-inspection"})
+
+        # -- golden spawn through the real hunt guard ----------------------
+        spawned, guard = _force_golden_spawn(page)
+        visuals = page.evaluate("__gwqa.goldenVisuals()") or {}
+        inspection = page.evaluate("__gwqa.inspectionInfo()") or {}
+        stats = page.evaluate("__gwqa.goldenStats()") or {}
+        spawn_events = stats.get("spawnEvents") or []
+        report.add("m3.golden.spawn",
+                   "pass" if spawned and visuals.get("goldenVisible") and visuals.get("goldenPos") else "fail",
+                   f"guard={guard}, huntGolden={(inspection.get('huntGolden'))}, "
+                   f"goldenVisible={visuals.get('goldenVisible')}, goldenPos={visuals.get('goldenPos')}, "
+                   f"huntCrates={inspection.get('huntCrates')}")
+        report.add("m3.golden.single_spawn",
+                   "pass" if stats.get("objectSpawns") == 1 and len(spawn_events) == 1 else "fail",
+                   f"objects.spawnGolden calls={stats.get('objectSpawns')}, core spawn count={stats.get('coreSpawns')}, "
+                   f"goldenSpawn events={spawn_events}")
+        glowing = bool(visuals.get("goldenChildSprites")) or (visuals.get("glowSprites") or 0) > 0
+        report.add("m3.golden.glowing", "pass" if glowing and visuals.get("goldenVisible") else "fail",
+                   f"glow sprites={visuals.get('glowSprites')}, golden child sprites={visuals.get('goldenChildSprites')}, "
+                   f"glowOpacity={visuals.get('glowOpacity')}")
+        report.add("m3.golden.beam",
+                   "pass" if visuals.get("beamVisible") and (visuals.get("beamMeshes") or 0) >= 1 else "fail",
+                   f"beamMeshes={visuals.get('beamMeshes')}, beamVisible={visuals.get('beamVisible')}, "
+                   f"beamPos={visuals.get('beamPos')}")
+        world_inspection = inspection.get("worldInspection") or {}
+        dim = world_inspection.get("dim")
+        vis_active = (world_inspection.get("goldenActive") is True
+                      or world_inspection.get("inspecting") is True
+                      or (isinstance(dim, (int, float)) and float(dim) < 0.9))
+        if inspection.get("linePaused") is True or vis_active:
+            report.add("m3.golden.line_pause", "pass",
+                       f"inspection state={_truncate(inspection, 500)}")
+        elif world_inspection:
+            report.add("m3.golden.line_pause", "fail",
+                       f"golden spawned but inspection/line state is not active: {_truncate(inspection, 500)}")
+        else:
+            report.skip("m3.golden.line_pause",
+                        "M3 world inspection/line-pause visual not present in this build (world task-13 in progress); "
+                        f"state.linePaused={inspection.get('linePaused')}")
+
+        # no auto claim / no duplicate spawn while the player does nothing
+        page.wait_frames(1.5)
+        idle_state = _state(page)
+        idle_end = page.evaluate("__gwqa.endInfo()") or {}
+        idle_ended = page.evaluate("__gwqa.stateEnded()")
+        idle_stats = page.evaluate("__gwqa.goldenStats()") or {}
+        report.add("m3.golden.no_auto_claim",
+                   "pass" if not idle_ended and not idle_end.get("visible") and idle_state.get("huntGolden") == 1 else "fail",
+                   f"after 1.5s idle: ended={idle_ended}, endVisible={idle_end.get('visible')}, "
+                   f"huntGolden={idle_state.get('huntGolden')}")
+        report.add("m3.golden.no_duplicate",
+                   "pass" if idle_stats.get("objectSpawns") == 1 and len(idle_stats.get("spawnEvents") or []) == 1 else "fail",
+                   f"objects.spawnGolden calls={idle_stats.get('objectSpawns')}, "
+                   f"goldenSpawn events={idle_stats.get('spawnEvents')}")
+
+        # -- hover: prompt must be CLAIM THE GOLDEN WRAPPER, no auto claim --
+        golden_pos = visuals.get("goldenPos")
+        aim_at(page, golden_pos) if golden_pos else None
+        page.wait_frames(0.2)
+        prompt = page.wait_until("(() => { const p = GW.interaction.getPrompt(); return p || null; })()",
+                                 3, drive_frames=True)
+        hit = page.evaluate("__gwqa.hit()")
+        report.add("m3.golden.hover_prompt",
+                   "pass" if prompt == copy.get("claim") and hit and hit.get("type") == "golden" else "fail",
+                   f"prompt={prompt!r} (expected {copy.get('claim')!r}), hit={hit}")
+        page.wait_frames(0.8)
+        still_open = _state(page)
+        still_ended = page.evaluate("__gwqa.stateEnded()")
+        report.add("m3.golden.hover_no_auto_claim",
+                   "pass" if not still_ended else "fail",
+                   f"after hovering 0.8s ended={still_ended}")
+        report.screenshots.append({**_save_shot(page, out_dir / f"m3-golden-hover-{browser.name}.png", report),
+                                   "label": "m3-golden-hover"})
+
+        # -- claim: one ending, one claim --------------------------------
+        claims_before = (page.evaluate("__gwqa.goldenStats()") or {}).get("claims")
+        _click_current(page)
+        ended = page.wait_until("(() => { const e = __gwqa.endInfo(); return e && e.visible ? e : null; })()",
+                                6, drive_frames=True)
+        state_after = _state(page)
+        state_ended = page.evaluate("__gwqa.stateEnded()")
+        end_info = page.evaluate("__gwqa.endInfo()") or {}
+        stats_after = page.evaluate("__gwqa.goldenStats()") or {}
+        report.add("m3.claim.ends_once",
+                   "pass" if ended and state_ended else "fail",
+                   f"ended={state_ended}, end-screen visible={end_info.get('visible')}")
+        report.add("m3.claim.single_claim",
+                   "pass" if stats_after.get("claims") == 1 and stats_after.get("claimOk") == 1 else "fail",
+                   f"core.claimGolden calls={stats_after.get('claims')}, ok={stats_after.get('claimOk')}, "
+                   f"before={claims_before}")
+        if (page.evaluate("!!(GW.world && GW.world.fx && GW.world.fx.goldenBurst)")):
+            report.add("m3.claim.golden_burst",
+                       "pass" if (stats_after.get("bursts") or 0) >= 1 else "fail",
+                       f"fx.goldenBurst calls on claim={stats_after.get('bursts')}")
+        else:
+            report.skip("m3.claim.golden_burst", "fx.goldenBurst not present in this build")
+        expected = {
+            "time": _format_game_time(state_after.get("elapsedMs")),
+            "chocolates": str(int(math.floor(float(state_after.get("chocolatesRecycled") or 0)))),
+            "crates": str(int(math.floor(float(state_after.get("cratesOpened") or 0)))),
+        }
+        stats_ok = (end_info.get("time") == expected["time"]
+                    and end_info.get("chocolates") == expected["chocolates"]
+                    and end_info.get("crates") == expected["crates"])
+        report.add("m3.ending.stats", "pass" if stats_ok else "fail",
+                   f"ending T/C/C={end_info.get('time')!r}/{end_info.get('chocolates')!r}/{end_info.get('crates')!r}, "
+                   f"state expected {expected}")
+        facts = end_info.get("facts") or {}
+        facts_expected = {key: value for _fid, key, value in EXPECTED_FACTS}
+        report.add("m3.ending.facts",
+                   "pass" if all(facts.get(key) == value for key, value in facts_expected.items()) else "fail",
+                   f"F1-F5={facts}")
+        credits = end_info.get("credits") or {}
+        blob = " ".join(str(value or "") for value in credits.values())
+        credits_ok = ("three.js r158" in blob and "MIT" in blob
+                      and "primitives" in (credits.get("art") or "")
+                      and "No characters" in (credits.get("noCopyright") or "")
+                      and "system fonts" in (credits.get("fonts") or "")
+                      and "AI tools" in (credits.get("aiTools") or "")
+                      and bool(credits.get("design")))
+        report.add("m3.ending.credits", "pass" if credits_ok else "fail", f"credits={_truncate(credits, 500)}")
+        fit = page.evaluate("__gwqa.endFit()")
+        fit_problems = _ending_fit_problems(fit)
+        report.add("m3.ending.no_scroll", "pass" if not fit_problems else "fail",
+                   f"1280x720 ending page fit problems={fit_problems}, fit={_truncate(fit, 500)}")
+        report.screenshots.append({**_save_shot(page, out_dir / f"m3-ending-{browser.name}.png", report),
+                                   "label": "m3-ending"})
+
+        # duplicate clicks after the ending must be inert (no second end/claim)
+        _click_current(page)
+        _click_current(page)
+        page.wait_frames(0.4)
+        stats_dup = page.evaluate("__gwqa.goldenStats()") or {}
+        end_dup = page.evaluate("__gwqa.endInfo()") or {}
+        report.add("m3.claim.duplicate_click_ignored",
+                   "pass" if stats_dup.get("claims") == 1 and end_dup.get("visible") else "fail",
+                   f"claims after 2 extra clicks={stats_dup.get('claims')}, endVisible={end_dup.get('visible')}")
+        save_after_end = page.evaluate("__gwqa.saveRaw()")
+        report.add("m3.ending.save_cleared",
+                   "pass" if not save_after_end else "fail",
+                   f"save slot after a finished real run={'cleared' if not save_after_end else 'PRESENT'}")
+
+        # -- PLAY AGAIN: fresh game, save still cleared ------------------
+        ui_after = snapshot_ui(page) or {}
+        again_rect = ui_after.get("againRect")
+        if again_rect:
+            page.bring_to_front()
+            _click_center(page, again_rect)
+            replaying = page.wait_until("!!(window.GW && GW.app && GW.app.playing)", 8, drive_frames=True)
+            page.wait_frames(0.4)
+        else:
+            replaying = False
+        fresh = _state(page)
+        ui_fresh = snapshot_ui(page) or {}
+        input_fresh = page.evaluate("__gwqa.input()") or {}
+        fresh_ok = (replaying and fresh.get("foil") == 0 and fresh.get("challenge") == 1
+                    and (fresh.get("nodes") or []) == [] and fresh.get("started") is False)
+        report.add("m3.playagain.fresh_game", "pass" if fresh_ok else "fail",
+                   f"playing={bool(replaying)}, state={_truncate(fresh, 400)}")
+        report.add("m3.playagain.ui_reset",
+                   "pass" if (ui_fresh.get("hudFoil") == "0" and (ui_fresh.get("end") or {}).get("hidden")
+                              and (ui_fresh.get("title") or {}).get("hidden")) else "fail",
+                   f"HUD FOIL={ui_fresh.get('hudFoil')!r}, endHidden={(ui_fresh.get('end') or {}).get('hidden')}, "
+                   f"titleHidden={(ui_fresh.get('title') or {}).get('hidden')}")
+        report.add("m3.playagain.save_cleared",
+                   "pass" if not page.evaluate("__gwqa.saveRaw()") and page.evaluate("__gwqa.saveHas()") is False else "fail",
+                   "PLAY AGAIN starts a new game and must not resurrect the finished save")
+        report.add("m3.playagain.control_lock",
+                   "pass" if input_fresh.get("locked") or input_fresh.get("fallback") else "fail",
+                   f"input after PLAY AGAIN={input_fresh}")
+        report.screenshots.append({**_save_shot(page, out_dir / f"m3-playagain-{browser.name}.png", report),
+                                   "label": "m3-playagain"})
+        report.console = classify_events(page.cdp.events[event_start:])
+        add_console_checks(report, "m3run", report.console)
+    except Exception:
+        report.add("m3.run.harness_error", "fail", traceback.format_exc(limit=6))
+        report.console = classify_events(page.cdp.events[event_start:])
+        add_console_checks(report, "m3run", report.console)
+    finally:
+        page.close()
+    return report
+
+
+
+# ---------------------------------------------------------------------------
 # Browser driver + report output
 # ---------------------------------------------------------------------------
 def _relative(path: Path) -> str:
@@ -3783,10 +4291,11 @@ def find_browser(name: str, override: str | None) -> Path:
 
 def run_browser(name: str, executable: Path, build_path: Path, build_uri: str, static_section: dict,
                 fps_seconds: float, out_dir: Path, verbose: bool, m2: bool = False,
-                only: set[str] | None = None) -> dict:
+                only: set[str] | None = None, m3: bool = False) -> dict:
     started = time.time()
     browser = Browser(name, executable)
     scenarios: list[ScenarioReport] = []
+    run_m2 = m2 or m3
 
     def wanted(scenario_name: str) -> bool:
         return not only or scenario_name in only
@@ -3803,14 +4312,17 @@ def run_browser(name: str, executable: Path, build_path: Path, build_uri: str, s
             scenarios.append(run_gating_scenario(browser, build_uri, fingerprint))
         if wanted("fallback"):
             scenarios.append(run_fallback_scenario(browser, build_uri, out_dir))
-        if m2 and wanted("m2board"):
+        if run_m2 and wanted("m2board"):
             scenarios.append(run_m2_board_scenario(browser, build_uri, out_dir))
-        if m2 and wanted("m2sugar"):
+        if run_m2 and wanted("m2sugar"):
             scenarios.append(run_m2_sugar_scenario(browser, build_uri, out_dir))
-        if m2 and wanted("m2save"):
+        if run_m2 and wanted("m2save"):
             scenarios.append(run_m2_save_scenario(browser, build_uri, out_dir))
-        if m2 and wanted("m2demo"):
+        if run_m2 and wanted("m2demo"):
             scenarios.append(run_m2_demo_scenario(browser, build_uri, out_dir))
+        if m3 and wanted("m3run"):
+            print(f"[qa] {name}: M3 sequential C1->C2->C3 + golden claim + ending scenario")
+            scenarios.append(run_m3_run_scenario(browser, build_uri, out_dir))
     finally:
         browser.close()
     summary = _summarize(scenarios)
@@ -3824,7 +4336,8 @@ def run_browser(name: str, executable: Path, build_path: Path, build_uri: str, s
         "harness": {
             "python": sys.version.split()[0],
             "platform": platform.platform(),
-            "args": {"fps_seconds": fps_seconds, "viewport": [VIEWPORT_WIDTH, VIEWPORT_HEIGHT], "m2": m2},
+            "args": {"fps_seconds": fps_seconds, "viewport": [VIEWPORT_WIDTH, VIEWPORT_HEIGHT],
+                     "m2": m2, "m3": m3},
             "duration_s": round(time.time() - started, 1),
         },
         "browser": {
@@ -3893,8 +4406,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--edge-path", default=None, help="override msedge.exe path")
     parser.add_argument("--m2", action="store_true",
                         help="also run the M2 scenarios (tech board/C1/C2, Sugar Rush, save/CONTINUE, DEMO)")
+    parser.add_argument("--m3", action="store_true",
+                        help="run M1+M2+M3 (adds the sequential C1->C2->C3, golden claim and ending scenario)")
     parser.add_argument("--only", default=None,
-                        help="debug: comma list of scenarios to run (normal,gating,fallback,m2board,m2sugar,m2save,m2demo)")
+                        help="debug: comma list of scenarios to run "
+                             "(normal,gating,fallback,m2board,m2sugar,m2save,m2demo,m3run)")
     parser.add_argument("--verbose", action="store_true", help="print extra harness progress")
     args = parser.parse_args(argv)
 
@@ -3942,7 +4458,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             only = {part.strip() for part in (args.only or "").split(",") if part.strip()} or None
             report = run_browser(name, executable, build_path, build_uri, static_section, fps_seconds,
-                                 out_dir, args.verbose, m2=args.m2, only=only)
+                                 out_dir, args.verbose, m2=args.m2, only=only, m3=args.m3)
         except Exception:
             print(f"[qa] {name}: harness crashed")
             traceback.print_exc()

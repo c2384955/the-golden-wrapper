@@ -39,7 +39,17 @@
  *                                                  the belt/roller/pulley/chute animations. Idempotent;
  *                                                  boot calls it on load and on every nodeBought.
  *   objects.getAutomationState()                -> {crowbar:bool,...,built:bool,speed:number}
- *   objects.spawnGolden(state) / clearGolden()  -> M3 inspection-mode hooks (safe in M1/M2)
+ *   objects.spawnGolden(state)                  -> M3: place the glowing golden wrapper at a safe
+ *                                                  raycastable inspection spot (tray centre or tear
+ *                                                  pad), raise the fx beam, start rising gold motes.
+ *                                                  Idempotent (returns false if already spawned).
+ *   objects.clearGolden()                       -> hide wrapper + lower beam; restores normal light
+ *   objects.setGoldenHighlight(on)              -> gold hover outline (generic setHighlight also works)
+ *   objects.goldenBurst()                       -> claim/end visual: gold particle explosion + brief
+ *                                                  white flash, then hides the wrapper. Visual only.
+ *   objects.getGoldenPosition() / isGoldenActive() / getGoldenState()
+ *   objects.getInspectionState()                -> {inspecting, goldenActive, lineScale,
+ *                                                  goldenVisible, goldenPosition, beamActive, dim}
  *   objects.isBusy()                            -> any tween running (use for action locks)
  *   objects.getActionDuration(name)             -> RAW ms from GW.TUNING.timings (see setActionSpeed)
  *   objects.getPressStrikeMs()                  -> ms from pressTray() call to piston strike
@@ -48,6 +58,12 @@
  *                                                  |'eaten'|'collected'
  *   objects.hasChocolatesInTray()
  *   objects.getRigState()                       -> snapshot for debugging/tests
+ *
+ * Inspection mode (M3): when state.data.challenge===3 the T3 detectors animate;
+ * while state.data.huntGolden===1 the automation animations slow to 12%, the
+ * warm room lights dim (scene.js) and the golden beam/particles run (fx.js).
+ * Both transitions are per-frame lerps, never world tweens, so objects.isBusy()
+ * stays clean for interaction's action guard.
  *
  * Direct position writes: interaction may set crate.position.x/.z and
  * tray.position.x/.z every frame while dragging. The rig clamps x/z to the
@@ -546,12 +562,15 @@
     scene.add(press);
   }
 
+  let goldenHalo = null;
+
   function buildGolden() {
-    golden = new THREE.Mesh(MAT.box(BAR.w * 1.04, BAR.h * 1.25, BAR.d * 1.04), MAT.get("gold"));
+    golden = new THREE.Mesh(MAT.box(BAR.w * 1.04, BAR.h * 1.4, BAR.d * 1.04), MAT.get("goldWrapper"));
     golden.name = "goldenWrapper";
     golden.visible = false;
     golden.userData.type = "golden";
     golden.userData.id = "golden";
+    golden.userData.index = 0;
     goldenGlow = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: MAT.texture("glow"),
@@ -562,8 +581,33 @@
         opacity: 0.8,
       })
     );
-    goldenGlow.scale.set(0.7, 0.7, 1);
+    goldenGlow.scale.set(0.4, 0.4, 1);
     golden.add(goldenGlow);
+    goldenHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: MAT.texture("glow"),
+        color: 0xffb84a,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        opacity: 0.08,
+      })
+    );
+    goldenHalo.scale.set(0.85, 0.85, 1);
+    goldenHalo.position.y = 0.02;
+    golden.add(goldenHalo);
+    /* crimped wrapper ends so the gold bar reads as a wrapped chocolate */
+    for (const x of [-BAR.w * 0.53, BAR.w * 0.53]) {
+      const crimp = new THREE.Mesh(MAT.box(0.024, BAR.h * 1.25, BAR.d * 0.78), MAT.get("gold"));
+      crimp.position.set(x, 0, 0);
+      crimp.rotation.z = x > 0 ? 0.18 : -0.18;
+      golden.add(crimp);
+    }
+    /* the golden root joins the generic hover-outline system so interaction's
+     * objects.setHighlight(goldenMesh, on) works unchanged */
+    const outline = makeOutline(BAR.w * 1.9, BAR.h * 4.2, BAR.d * 1.9, 0, 0, 0);
+    golden.add(outline);
+    registerHighlight(golden, outline);
     scene.add(golden);
   }
 
@@ -589,9 +633,26 @@
     xrayGlow: null,
     delayed: [],
     elapsed: 0,
+    lineElapsed: 0,
     chuteTimer: 0,
     autoStampTimer: 0,
     speed: 1,
+  };
+
+  /* M3 inspection/golden state. `lineScale` slows every automation animation
+   * while a golden wrapper is on the line; dim/beam effects live in scene/fx
+   * and are per-frame lerps, never world tweens (keeps objects.isBusy clean). */
+  const M3 = {
+    inspecting: false,
+    goldenActive: false,
+    lineScale: 1,
+    goldenBaseY: 0,
+    detectorTimer: 0,
+    ratchetTimer: 0,
+    tongsTimer: 0,
+    magnetEntry: null,
+    xraySweep: null,
+    ratchetEntry: null,
   };
 
   const M2_NODES = {
@@ -658,7 +719,9 @@
       color.set(entry.color);
       mesh.setColorAt(entries.length - 1, color);
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      return entries.length - 1;
+      entry.kit = mesh;
+      entry.index = entries.length - 1;
+      return entry;
     }
 
     function writeEntry(entry, index) {
@@ -710,7 +773,7 @@
         if (entry.spin) entry.spinAngle += entry.spinSpeed * dt;
         if (entry.travel) {
           const travel = entry.travel;
-          const progress = ((M2.elapsed * travel.speed + entry.phase) % 1 + 1) % 1;
+          const progress = ((M2.lineElapsed * travel.speed + entry.phase) % 1 + 1) % 1;
           entry.position[travel.axis] = travel.from + (travel.to - travel.from) * progress;
         }
         writeEntry(entry, i);
@@ -864,11 +927,36 @@
     const stations = worldStations();
     /* foil magnet hanging above the tear pad */
     cyl.add({ x: stations.tearPad.x, y: 3.2, z: 0.34, sx: 0.03, sy: 1.55, sz: 0.03, color: M2_COLORS.steelDark, node: M2_NODES.magnet });
-    torus.add({ x: stations.tearPad.x, y: 2.42, z: 0.34, sx: 0.34, sy: 0.34, sz: 0.34, rx: Math.PI / 2, color: M2_COLORS.brass, node: M2_NODES.magnet, dynamic: true, spin: "y", spinSpeed: 0.7 });
+    M3.magnetEntry = torus.add({
+      x: stations.tearPad.x,
+      y: 2.42,
+      z: 0.34,
+      sx: 0.34,
+      sy: 0.34,
+      sz: 0.34,
+      rx: Math.PI / 2,
+      color: M2_COLORS.brass,
+      node: M2_NODES.magnet,
+      dynamic: true,
+      spin: "y",
+      spinSpeed: 0.7,
+    });
     box.add({ x: stations.tearPad.x - 0.13, y: 2.29, z: 0.34, sx: 0.07, sy: 0.13, sz: 0.07, color: M2_COLORS.tin, node: M2_NODES.magnet });
     box.add({ x: stations.tearPad.x + 0.13, y: 2.29, z: 0.34, sx: 0.07, sy: 0.13, sz: 0.07, color: M2_COLORS.tin, node: M2_NODES.magnet });
     /* ratchet oil can on the press base */
-    cyl.add({ x: 2.72, y: top + 0.16, z: -0.18, sx: 0.16, sy: 0.2, sz: 0.16, color: M2_COLORS.red, node: M2_NODES.ratchet });
+    M3.ratchetEntry = cyl.add({
+      x: 2.72,
+      y: top + 0.16,
+      z: -0.18,
+      sx: 0.16,
+      sy: 0.2,
+      sz: 0.16,
+      color: M2_COLORS.red,
+      node: M2_NODES.ratchet,
+      dynamic: true,
+      spin: "y",
+      spinSpeed: 0,
+    });
     box.add({ x: 2.72, y: top + 0.29, z: -0.18, sx: 0.07, sy: 0.06, sz: 0.07, color: M2_COLORS.brass, node: M2_NODES.ratchet });
     box.add({ x: 2.72, y: top + 0.31, z: -0.26, sx: 0.022, sy: 0.022, sz: 0.16, color: M2_COLORS.brass, node: M2_NODES.ratchet });
     /* X-ray lamp clamped to the press stack */
@@ -890,6 +978,23 @@
     M2.xrayGlow.scale.set(1.5, 1.5, 1);
     M2.xrayGlow.visible = false;
     scene.add(M2.xrayGlow);
+
+    /* M3 inspection scanner: a broad cool glow that sweeps over the tear pad /
+     * inspection tray while the X-Ray lamp is owned in challenge 3. */
+    M3.xraySweep = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: MAT.texture("glow"),
+        color: 0x9fc8ff,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        opacity: 0,
+      })
+    );
+    M3.xraySweep.position.set(stations.tearPad.x, top + 0.5, stations.tearPad.z);
+    M3.xraySweep.scale.set(2.2, 1.1, 1);
+    M3.xraySweep.visible = false;
+    scene.add(M3.xraySweep);
   }
 
   function buildIndicators() {
@@ -1018,21 +1123,25 @@
     }
     if (!M2.built) return;
     M2.elapsed += dt;
+    /* M3 line pause: while the golden wrapper is on the line every automation
+     * animation slows to a crawl (the dim/beam is scene/fx, no tweens). */
+    const lineScale = M3.lineScale;
+    M2.lineElapsed += dt * lineScale;
     const top = tableTop();
     const stations = worldStations();
     if (M2.belts.conveyor && M2.belts.conveyor.mesh.visible) {
       const texture = M2.belts.conveyor.texture;
-      texture.offset.x = (texture.offset.x - dt * 0.36) % 1;
+      texture.offset.x = (texture.offset.x - dt * 0.36 * lineScale) % 1;
     }
     if (M2.belts.second && M2.belts.second.mesh.visible) {
       const texture = M2.belts.second.texture;
-      texture.offset.x = (texture.offset.x - dt * 0.28) % 1;
+      texture.offset.x = (texture.offset.x - dt * 0.28 * lineScale) % 1;
     }
     if (M2.xrayGlow && M2.xrayGlow.visible) {
       M2.xrayGlow.material.opacity = 0.55 + Math.sin(M2.elapsed * 4.2) * 0.22;
     }
     if (M2.flags[M2_NODES.chute]) {
-      M2.chuteTimer += dt;
+      M2.chuteTimer += dt * (M3.goldenActive ? 0.2 : 1);
       if (M2.chuteTimer > 1.5) {
         M2.chuteTimer = 0;
         if (GW.world.fx && GW.world.fx.burst) {
@@ -1040,15 +1149,19 @@
         }
       }
     }
-    /* AUTO badges bob gently so the automated stations read at a glance */
+    /* AUTO badges bob gently so the automated stations read at a glance; they
+     * switch off while the golden wrapper pauses the line. */
     for (const nodeId of Object.keys(M2.badges)) {
       const badge = M2.badges[nodeId];
-      if (!badge.visible) continue;
+      const on = !!M2.flags[nodeId] && !M3.goldenActive;
+      badge.visible = on;
+      if (!on) continue;
       badge.position.y += Math.sin(M2.elapsed * 2.2 + badge.position.x) * 0.0004;
       badge.material.opacity = 0.8 + Math.sin(M2.elapsed * 3.1 + badge.position.z) * 0.12;
     }
-    /* auto chute: an occasional idle press stamp sells the automated line */
-    if (M2.flags[M2_NODES.chute] && rig.pressState === "idle" && !isBusy()) {
+    /* auto chute: an occasional idle press stamp sells the automated line
+     * (skipped while the golden wrapper pauses the line) */
+    if (M2.flags[M2_NODES.chute] && !M3.goldenActive && rig.pressState === "idle" && !isBusy()) {
       M2.autoStampTimer += dt;
       if (M2.autoStampTimer > 3.6) {
         M2.autoStampTimer = 0;
@@ -1067,9 +1180,10 @@
     } else {
       M2.autoStampTimer = 0;
     }
+    updateDetectors(dt, top, stations);
     for (const key of ["box", "cyl", "cone", "torus", "indicators"]) {
       const kit = M2.kits[key];
-      if (kit) kit.flushDynamic(dt);
+      if (kit) kit.flushDynamic(dt * lineScale);
     }
   }
 
@@ -1285,9 +1399,20 @@
 
   function updateGolden(dt) {
     if (!golden || !golden.visible) return;
-    golden.rotation.y += dt * 1.8;
-    golden.position.y += Math.sin(elapsed * 3.2) * 0.0012;
-    if (goldenGlow) goldenGlow.material.opacity = 0.55 + Math.sin(elapsed * 4.4) * 0.25;
+    const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.6);
+    golden.rotation.y += dt * 1.15;
+    golden.position.y = M3.goldenBaseY + Math.sin(elapsed * 2.2) * 0.022;
+    golden.scale.setScalar(1 + pulse * 0.07);
+    if (goldenGlow) {
+      goldenGlow.material.opacity = 0.3 + pulse * 0.22;
+      const glowScale = 0.34 + pulse * 0.16;
+      goldenGlow.scale.set(glowScale, glowScale, 1);
+    }
+    if (goldenHalo) {
+      goldenHalo.material.opacity = 0.05 + pulse * 0.09;
+      const haloScale = 0.75 + pulse * 0.3;
+      goldenHalo.scale.set(haloScale, haloScale, 1);
+    }
   }
 
   /* ------------------------------------------------------------------ *
@@ -1591,10 +1716,82 @@
    * update
    * ------------------------------------------------------------------ */
 
+  /* ------------------------------------------------------------------ *
+   * M3 inspection / golden-wrapper presentation
+   * ------------------------------------------------------------------ */
+
+  function updateM3(dt, state, events) {
+    const data = state && state.data ? state.data : null;
+    const ended = !!(state && state.ended);
+    M3.inspecting = !!(data && data.challenge === 3 && !ended);
+    M3.goldenActive = !!(data && data.huntGolden === 1 && !ended);
+    M3.lineScale = M3.goldenActive ? 0.12 : 1;
+    if (events && events.length) {
+      for (const event of events) {
+        if (!event || !event.type) continue;
+        if (event.type === "goldenSpawn") {
+          if (golden && !golden.visible) spawnGolden(state);
+        } else if (event.type === "goldenClaimed") {
+          if (golden && golden.visible) goldenBurst();
+        }
+      }
+    }
+  }
+
+  /* T3 detector presentation: they only come alive once the inspection line is
+   * running (challenge 3) and show visible scanning/attraction behaviour. */
+  function updateDetectors(dt, top, stations) {
+    if (M3.magnetEntry) M3.magnetEntry.spinSpeed = M3.inspecting ? 3.4 : 0.7;
+    if (M3.ratchetEntry) M3.ratchetEntry.spinSpeed = M3.inspecting && M2.flags[M2_NODES.ratchet] ? 1.8 : 0;
+    if (M3.xraySweep) {
+      if (M3.inspecting && M2.flags[M2_NODES.xray]) {
+        M3.xraySweep.visible = true;
+        const sweep = Math.sin(M2.elapsed * 0.9);
+        M3.xraySweep.position.set(
+          stations.tearPad.x + sweep * 0.55,
+          top + (M3.goldenActive ? 0.62 : 0.5),
+          stations.tearPad.z + 0.08
+        );
+        M3.xraySweep.material.opacity = 0.2 + Math.abs(Math.sin(M2.elapsed * 5.2)) * 0.12;
+      } else {
+        M3.xraySweep.visible = false;
+      }
+    }
+    if (!M3.inspecting) {
+      M3.detectorTimer = 0;
+      M3.ratchetTimer = 0;
+      M3.tongsTimer = 0;
+      return;
+    }
+    const fx = GW.world.fx;
+    if (M2.flags[M2_NODES.magnet]) {
+      M3.detectorTimer += dt;
+      if (M3.detectorTimer > 1.5) {
+        M3.detectorTimer = 0;
+        if (fx) fx.burst("goldRise", new THREE.Vector3(stations.tearPad.x, top + 0.3, stations.tearPad.z), 2);
+      }
+    }
+    if (M2.flags[M2_NODES.ratchet]) {
+      M3.ratchetTimer += dt;
+      if (M3.ratchetTimer > 2.2) {
+        M3.ratchetTimer = 0;
+        if (fx) fx.burst("glint", new THREE.Vector3(2.72, top + 0.34, -0.18), 2);
+      }
+    }
+    if (M2.flags[M2_NODES.goldenTongs]) {
+      M3.tongsTimer += dt;
+      if (M3.tongsTimer > 2.8) {
+        M3.tongsTimer = 0;
+        if (fx) fx.burst("sparkle", new THREE.Vector3(3.4, 1.65, 2.9), 2);
+      }
+    }
+  }
+
   function update(dt, state, events) {
     if (!built) return;
     elapsed += dt;
     const dtMs = dt * 1000;
+    updateM3(dt, state, events);
 
     for (let i = tweens.length - 1; i >= 0; i -= 1) {
       const item = tweens[i];
@@ -1668,6 +1865,12 @@
       barStates: bars.map((bar) => bar.state),
       actionSpeed: M2.speed,
       automation: getAutomationState(),
+      golden: {
+        visible: !!(golden && golden.visible),
+        active: M3.goldenActive,
+        inspecting: M3.inspecting,
+        lineScale: M3.lineScale,
+      },
       busy: isBusy(),
     };
   }
@@ -1744,24 +1947,32 @@
   }
 
   function spawnGolden(state) {
-    if (!built || !golden) return;
-    /* M2/M3: place the golden wrapper on the tear pad (or the lifted tray). */
+    if (!built || !golden) return false;
+    if (golden.visible) return false;
+    /* Safe inspection position: centre of the lifted chocolate tray if one is
+     * on the table, otherwise hovering just above the tear pad. Both are free
+     * crosshair targets from the walkable near side of the table (< 2.4 m). */
     const stations = worldStations();
-    if (tray && tray.visible) {
+    if (tray && tray.visible && rig.trayState === "onTable") {
       barSlotWorld(1, tmpVector);
-      golden.position.set(tmpVector.x, tmpVector.y + 0.02, tmpVector.z);
+      golden.position.set(tmpVector.x, tmpVector.y + 0.05, tmpVector.z);
     } else {
-      golden.position.set(stations.tearPad.x, tableTop() + 0.05, stations.tearPad.z);
+      golden.position.set(stations.tearPad.x, tableTop() + 0.1, stations.tearPad.z + 0.02);
     }
+    M3.goldenBaseY = golden.position.y;
     golden.visible = true;
     golden.rotation.set(0, 0, 0);
-    const outline = golden.userData.outline;
-    if (!outline) {
-      const ring = makeOutline(BAR.w * 1.3, BAR.h * 3.4, BAR.d * 1.3, 0, 0, 0);
-      golden.add(ring);
-      golden.userData.outline = ring;
-      ring.visible = true;
+    golden.scale.setScalar(1);
+    if (golden.userData.outline) golden.userData.outline.visible = false;
+    if (GW.world.fx) {
+      if (GW.world.fx.goldenBeam) GW.world.fx.goldenBeam(golden.position);
+      if (GW.world.fx.burst) GW.world.fx.burst("goldRise", golden.position, 8);
     }
+    return true;
+  }
+
+  function setGoldenHighlight(on) {
+    return setHighlight(golden, on);
   }
 
   function clearGolden() {
@@ -1769,6 +1980,40 @@
     golden.visible = false;
     if (golden.userData.outline) golden.userData.outline.visible = false;
     golden.position.set(0, -5, 0);
+    golden.scale.setScalar(1);
+    M3.goldenBaseY = 0;
+    if (GW.world.fx && GW.world.fx.clearGolden) GW.world.fx.clearGolden();
+  }
+
+  /* Claim / end-page particle burst hook (visual only, state is core/boot-owned).
+   * Safe to call twice or from interaction right after GW.core.claimGolden ok. */
+  function goldenBurst() {
+    if (!built || !golden) return false;
+    const position = golden.visible ? golden.position.clone() : new THREE.Vector3(worldStations().tearPad.x, tableTop() + 0.12, worldStations().tearPad.z);
+    if (GW.world.fx && GW.world.fx.goldenBurst) GW.world.fx.goldenBurst(position);
+    clearGolden();
+    return true;
+  }
+
+  function getGoldenPosition() {
+    if (!golden || !golden.visible) return null;
+    return { x: golden.position.x, y: golden.position.y, z: golden.position.z };
+  }
+
+  function isGoldenActive() {
+    return !!(M3.goldenActive && golden && golden.visible);
+  }
+
+  function getInspectionState() {
+    return {
+      inspecting: M3.inspecting,
+      goldenActive: M3.goldenActive,
+      lineScale: M3.lineScale,
+      goldenVisible: !!(golden && golden.visible),
+      goldenPosition: getGoldenPosition(),
+      beamActive: !!(GW.world.fx && GW.world.fx.isGoldenBeamActive && GW.world.fx.isGoldenBeamActive()),
+      dim: GW.world.refs && GW.world.refs.inspection ? GW.world.refs.inspection.dim : 1,
+    };
   }
 
   /* M2 hook (kept for compatibility): the owned-node visuals live in setAutomation. */
@@ -1781,6 +2026,12 @@
       buildRig();
       if (!built) return;
       resetRig();
+      clearGolden();
+      M3.inspecting = false;
+      M3.goldenActive = false;
+      M3.lineScale = 1;
+      M2.lineElapsed = 0;
+      if (GW.world.fx && GW.world.fx.clearGolden) GW.world.fx.clearGolden();
       if (state) setAutomation(state);
     },
     update,
@@ -1836,6 +2087,11 @@
     getAutomationState,
     spawnGolden,
     clearGolden,
+    setGoldenHighlight,
+    goldenBurst,
+    isGoldenActive,
+    getGoldenPosition,
+    getInspectionState,
     setAutomation,
     isBusy,
     isCrateInPryZone,
@@ -1856,7 +2112,12 @@
       return !!M2.flags[nodeId];
     },
     getGoldenState() {
-      return { visible: !!(golden && golden.visible) };
+      return {
+        visible: !!(golden && golden.visible),
+        active: !!(M3.goldenActive && golden && golden.visible),
+        inspecting: M3.inspecting,
+        position: getGoldenPosition(),
+      };
     },
     isBuilt() {
       return built;

@@ -5,16 +5,21 @@
  *   - foil       : instanced foil scraps when a wrapper is torn
  *   - glint      : instanced gold sparkle quads from the press strike
  *   - sparkle    : warm ambient sparkles on lifts / tears
+ *   - goldRise   : gold motes rising out of the golden wrapper / beam (M3)
  *   - dust       : one THREE.Points cloud of slow motes in the lamp light
  *   - sugar flash: camera-facing warm vignette quad (Sugar Rush trigger)
- *   - golden beam: additive gold column for inspection mode (M2/M3)
+ *   - white flash: short camera-facing flash for the golden claim burst (M3)
+ *   - golden beam: additive gold column for the inspection moment (M3)
  *
  * Public API:
  *   fx.init(scene) / fx.isInitialized()
  *   fx.update(dt, state)
- *   fx.burst(kind, position, count)     kind: 'woodchips'|'foil'|'glint'|'sparkle'
- *   fx.sugarFlash()                      warm full-view flash (boot on sugarStart)
- *   fx.goldenBeam(position?) / fx.clearGolden()
+ *   fx.burst(kind, position, count)     kind: 'woodchips'|'foil'|'glint'|'sparkle'|'goldRise'
+ *   fx.sugarFlash()                      brief warm edge vignette (boot on sugarStart)
+ *   fx.goldenBeam(position?)             raise the golden inspection beam + rising motes
+ *   fx.goldenBurst(position?)            gold particle explosion + brief white flash (claim)
+ *   fx.clearGolden()                     lower the beam / stop motes
+ *   fx.isGoldenBeamActive()
  *   fx.setReducedMotion(bool)
  *   fx.makeShadow(width, depth, opacity)  -> flat fake-shadow plane (mesh)
  *   fx.makeLightPool(width, depth, kind)  -> additive warm/cool pool plane (mesh)
@@ -46,6 +51,11 @@
 
   let goldenBeamMesh = null;
   let goldenBeamGlow = null;
+  let goldenBeamTarget = null;
+  let goldRiseTimer = 0;
+
+  let whiteFlash = null;
+  let whiteFlashOpacity = 0;
 
   const dummy = new THREE.Object3D();
 
@@ -142,6 +152,35 @@
         item.rotation.set(0, 0, Math.random() * Math.PI);
         item.spin.set(0, 0, (Math.random() - 0.5) * 8);
         item.scale = (0.5 + Math.random()) * 0.03;
+      },
+    },
+    /* Gold motes drifting up out of the golden wrapper while it waits to be
+     * claimed; gravity is negative so they float upward and fade. */
+    goldRise: {
+      count: 30,
+      gravity: -0.55,
+      drag: 0.55,
+      baseScale: 0.028,
+      life: [0.9, 1.7],
+      geometry: () => MAT.plane(1, 1),
+      material: () =>
+        new THREE.MeshBasicMaterial({
+          color: 0xffd76a,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          opacity: 0.85,
+        }),
+      spawn: (item, position) => {
+        item.position.copy(position);
+        item.position.x += (Math.random() - 0.5) * 0.24;
+        item.position.y += (Math.random() - 0.5) * 0.06;
+        item.position.z += (Math.random() - 0.5) * 0.24;
+        item.velocity.set((Math.random() - 0.5) * 0.32, 0.4 + Math.random() * 0.55, (Math.random() - 0.5) * 0.32);
+        item.rotation.set(0, 0, Math.random() * Math.PI);
+        item.spin.set(0, 0, (Math.random() - 0.5) * 4);
+        item.scale = (0.5 + Math.random() * 0.8) * 0.028;
       },
     },
   };
@@ -305,9 +344,10 @@
    * ------------------------------------------------------------------ */
 
   function buildSugarQuad() {
+    const texture = MAT.texture("sugarVignette");
     const material = new THREE.MeshBasicMaterial({
-      map: MAT.texture("glow"),
-      color: 0xffb264,
+      map: texture,
+      color: 0xffc48a,
       transparent: true,
       opacity: 0,
       depthTest: false,
@@ -315,7 +355,7 @@
       blending: THREE.AdditiveBlending,
     });
     sugarQuad = new THREE.Mesh(MAT.plane(1, 1), material);
-    sugarQuad.scale.set(2.6, 2.6, 1);
+    sugarQuad.scale.set(3.4, 3.4, 1);
     sugarQuad.visible = false;
     sugarQuad.renderOrder = 999;
     sugarQuad.raycast = () => {};
@@ -325,16 +365,44 @@
   function updateSugarQuad(dt) {
     if (!sugarQuad) return;
     if (sugarOpacity > 0) {
-      sugarOpacity = Math.max(0, sugarOpacity - dt * 1.35);
+      /* brief tasteful warm edge flash: ~0.45 peak, gone in ~0.25 s */
+      sugarOpacity = Math.max(0, sugarOpacity - dt * 1.8);
       sugarVisible = sugarOpacity > 0;
-      sugarQuad.material.opacity = sugarOpacity * 0.85;
+      sugarQuad.material.opacity = Math.min(0.45, sugarOpacity);
       sugarQuad.visible = sugarVisible;
     }
     if (sugarQuad.visible && GW.world.camera) {
       const camera = GW.world.camera;
       const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-      sugarQuad.position.copy(camera.position).addScaledVector(forward, 0.55);
+      sugarQuad.position.copy(camera.position).addScaledVector(forward, 0.6);
       sugarQuad.quaternion.copy(camera.quaternion);
+    }
+  }
+
+  function buildWhiteFlash() {
+    const material = new THREE.MeshBasicMaterial({
+      map: MAT.texture("glow"),
+      color: 0xfff4d8,
+      transparent: true,
+      opacity: 0,
+      depthTest: false,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    whiteFlash = new THREE.Mesh(MAT.plane(1, 1), material);
+    whiteFlash.scale.set(2.0, 2.0, 1);
+    whiteFlash.visible = false;
+    whiteFlash.renderOrder = 1000;
+    whiteFlash.raycast = () => {};
+    sceneRef.add(whiteFlash);
+  }
+
+  function updateWhiteFlash(dt) {
+    if (!whiteFlash) return;
+    if (whiteFlashOpacity > 0) {
+      whiteFlashOpacity = Math.max(0, whiteFlashOpacity - dt * 3.0);
+      whiteFlash.material.opacity = Math.min(0.62, whiteFlashOpacity);
+      whiteFlash.visible = whiteFlashOpacity > 0;
     }
   }
 
@@ -342,12 +410,12 @@
     const material = new THREE.MeshBasicMaterial({
       color: 0xffd76a,
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.16,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
-    const geometry = new THREE.CylinderGeometry(0.12, 0.42, 2.2, 14, 1, true);
+    const geometry = new THREE.CylinderGeometry(0.07, 0.3, 2.2, 16, 1, true);
     goldenBeamMesh = new THREE.Mesh(geometry, material);
     goldenBeamMesh.visible = false;
     goldenBeamMesh.raycast = () => {};
@@ -361,10 +429,10 @@
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-        opacity: 0.9,
+        opacity: 0.5,
       })
     );
-    goldenBeamGlow.scale.set(1.1, 1.1, 1);
+    goldenBeamGlow.scale.set(0.75, 0.75, 1);
     goldenBeamGlow.visible = false;
     goldenBeamGlow.renderOrder = 4;
     sceneRef.add(goldenBeamGlow);
@@ -372,14 +440,23 @@
 
   function updateGoldenBeam(dt) {
     if (!goldenBeamMesh) return;
-    if (goldenBeamMesh.visible) {
-      goldenBeamMesh.rotation.y += dt * 0.7;
-      const pulse = 0.12 + Math.sin(elapsed * 3.4) * 0.05;
-      goldenBeamMesh.material.opacity = pulse;
-      if (goldenBeamGlow) goldenBeamGlow.material.opacity = 0.7 + Math.sin(elapsed * 4.2) * 0.25;
-      const golden = GW.world.objects && GW.world.objects.getGoldenState ? GW.world.objects.getGoldenState() : null;
-      if (golden && !golden.visible) clearGolden();
+    if (!goldenBeamMesh.visible) return;
+    goldenBeamMesh.rotation.y += dt * 0.8;
+    goldenBeamMesh.material.opacity = 0.055 + Math.sin(elapsed * 3.4) * 0.02;
+    if (goldenBeamGlow) {
+      goldenBeamGlow.material.opacity = 0.4 + Math.sin(elapsed * 4.2) * 0.12;
+      goldenBeamGlow.position.y = (goldenBeamTarget ? goldenBeamTarget.y : 0.95) + 0.08 + Math.sin(elapsed * 2.6) * 0.02;
     }
+    /* gentle stream of rising gold motes out of the wrapper while the beam is up */
+    if (goldenBeamTarget && !reducedMotion) {
+      goldRiseTimer += dt;
+      if (goldRiseTimer > 0.17) {
+        goldRiseTimer = 0;
+        burst("goldRise", goldenBeamTarget, 1);
+      }
+    }
+    const golden = GW.world.objects && GW.world.objects.getGoldenState ? GW.world.objects.getGoldenState() : null;
+    if (golden && !golden.visible) clearGolden();
   }
 
   /* ------------------------------------------------------------------ *
@@ -418,6 +495,10 @@
         sugarOpacity = 0;
         sugarQuad.visible = false;
       }
+      if (whiteFlash) {
+        whiteFlashOpacity = 0;
+        whiteFlash.visible = false;
+      }
       clearGolden();
       return;
     }
@@ -427,8 +508,10 @@
     createPool("foil");
     createPool("glint");
     createPool("sparkle");
+    createPool("goldRise");
     buildDust();
     buildSugarQuad();
+    buildWhiteFlash();
     buildGoldenBeam();
   }
 
@@ -438,41 +521,79 @@
     updatePools(dt);
     updateDust(dt);
     updateSugarQuad(dt);
+    updateWhiteFlash(dt);
     updateGoldenBeam(dt);
+    if (whiteFlash && whiteFlash.visible && GW.world.camera) {
+      const camera = GW.world.camera;
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+      whiteFlash.position.copy(camera.position).addScaledVector(forward, 0.5);
+      whiteFlash.quaternion.copy(camera.quaternion);
+    }
   }
 
   function sugarFlash() {
     if (!initialized || !sugarQuad) return;
-    sugarOpacity = 0.85;
+    sugarOpacity = 0.45;
+    sugarQuad.material.opacity = 0;
     sugarQuad.visible = true;
     if (GW.world.camera) {
       const camera = GW.world.camera;
       const point = camera.position.clone();
       const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
       point.addScaledVector(forward, 1.4);
-      burst("sparkle", point, 8);
+      burst("sparkle", point, 6);
     }
   }
 
   function goldenBeam(position) {
     if (!initialized || !goldenBeamMesh) return;
     let target = position || null;
-    if (!target && GW.world.objects && GW.world.objects.getGoldenState) {
+    if (!target && GW.world.objects && GW.world.objects.getGolden) {
       const golden = GW.world.objects.getGolden();
       if (golden && golden.visible) target = golden.position;
     }
-    if (!target) target = new THREE.Vector3(0.36, GW.world.tableTopY || 0.95, 0.02);
-    goldenBeamMesh.position.set(target.x, target.y + 1.1, target.z);
+    if (!target) target = new THREE.Vector3(0.95, (GW.world.tableTopY || 0.95) + 0.1, 0.02);
+    goldenBeamTarget = target.clone();
+    goldRiseTimer = 0;
+    goldenBeamMesh.position.set(target.x, target.y + 1.3, target.z);
     goldenBeamMesh.visible = true;
     if (goldenBeamGlow) {
-      goldenBeamGlow.position.set(target.x, target.y + 0.1, target.z);
+      goldenBeamGlow.position.set(target.x, target.y + 0.14, target.z);
       goldenBeamGlow.visible = true;
     }
+    if (!reducedMotion) burst("goldRise", target, 6);
+  }
+
+  function goldenBurst(position) {
+    if (!initialized) return false;
+    let target = position || null;
+    if (!target && GW.world.objects && GW.world.objects.getGolden) {
+      const golden = GW.world.objects.getGolden();
+      if (golden && golden.visible) target = golden.position;
+    }
+    if (!target) target = new THREE.Vector3(0.95, (GW.world.tableTopY || 0.95) + 0.12, 0.02);
+    burst("glint", target, reducedMotion ? 12 : 26);
+    burst("foil", target, 12);
+    burst("sparkle", target, 10);
+    burst("goldRise", target, reducedMotion ? 10 : 20);
+    whiteFlashOpacity = 0.62;
+    if (whiteFlash) {
+      whiteFlash.visible = true;
+      whiteFlash.material.opacity = 0.62;
+    }
+    clearGolden();
+    return true;
   }
 
   function clearGolden() {
     if (goldenBeamMesh) goldenBeamMesh.visible = false;
     if (goldenBeamGlow) goldenBeamGlow.visible = false;
+    goldenBeamTarget = null;
+    goldRiseTimer = 0;
+  }
+
+  function isGoldenBeamActive() {
+    return !!(goldenBeamMesh && goldenBeamMesh.visible);
   }
 
   function setReducedMotion(value) {
@@ -488,7 +609,18 @@
     burst,
     sugarFlash,
     goldenBeam,
+    goldenBurst,
     clearGolden,
+    isGoldenBeamActive,
+    getFlashState() {
+      return {
+        sugarOpacity: +sugarOpacity.toFixed(3),
+        sugarVisible,
+        whiteFlashOpacity: +whiteFlashOpacity.toFixed(3),
+        whiteVisible: !!(whiteFlash && whiteFlash.visible),
+        goldenBeam: isGoldenBeamActive(),
+      };
+    },
     setReducedMotion,
     makeShadow,
     makeLightPool,

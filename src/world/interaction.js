@@ -105,6 +105,32 @@
     return targets;
   }
 
+  // ---------------------------------------------------------------------------
+  // Golden wrapper queries (world golden mesh is M3-owned; stay defensive)
+  // ---------------------------------------------------------------------------
+
+  function goldenVisible() {
+    const api = objectsApi();
+    if (typeof api.getGoldenState === "function") {
+      const status = call(api, "getGoldenState");
+      if (status && typeof status.visible === "boolean") return status.visible;
+    }
+    if (typeof api.getGolden === "function") {
+      const golden = call(api, "getGolden");
+      return !!(golden && golden.visible);
+    }
+    return false;
+  }
+
+  function goldenSpawned() {
+    if (state && state.data && state.data.huntGolden === 1) return true;
+    return goldenVisible();
+  }
+
+  function goldenClaimed() {
+    return !!rig.goldenClaimed || !!(state && state.ended);
+  }
+
   function worldBusy() {
     const api = objectsApi();
     if (typeof api.isBusy === "function" && call(api, "isBusy")) return true;
@@ -837,15 +863,25 @@
 
   function claimGolden() {
     if (busy || dragging || !state || rig.goldenClaimed) return false;
+    if (state.ended) return false;
+    // Never claim something that is not actually on the table.
+    if (!goldenSpawned()) return false;
     const core = GW.core;
     if (!core || typeof core.claimGolden !== "function") return false;
     const result = core.claimGolden(state);
-    if (result && result.ok) {
-      rig.goldenClaimed = true;
-      beginAction("claim", actionMs("buy", T.timings.buyMs), null, false);
-      return true;
+    if (!result || !result.ok) return false;
+    rig.goldenClaimed = true;
+    // Optional M3 celebration hooks (never required for the rules/ending).
+    const api = objectsApi();
+    if (typeof api.goldenBurst === "function") call(api, "goldenBurst");
+    else if (GW.world && GW.world.fx && typeof GW.world.fx.goldenBurst === "function") {
+      call(GW.world.fx, "goldenBurst");
     }
-    return false;
+    // Hold input for a moment so a second click cannot double-claim before
+    // boot raises the ending overlay in the same event drain.
+    beginAction("claim", actionMs("buy", T.timings.buyMs), null, false);
+    forcedRay = true;
+    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -913,7 +949,8 @@
       return boardPromptFor(hit.nodeId);
     }
     if (type === "golden") {
-      return COPY.prompt.claim;
+      if (goldenClaimed()) return "";
+      return goldenSpawned() ? COPY.prompt.claim : "";
     }
     if (type === "crate" || type === "lid") {
       if (rig.phase === "PRY_ZONE") {
@@ -988,6 +1025,12 @@
 
   GW.interaction.update = function update(dt) {
     if (!ready || !camera) return;
+    // After the ending the game loop stops calling us, but defend against any
+    // stray frame: no input/raycast/world writes once the run has ended.
+    if (state && state.ended) {
+      if (dragging) finishDrag(true);
+      return;
+    }
     const dtMs = Math.max(0, Math.min((dt || 0) * 1000, 100));
     if (!GW.input.canControl()) {
       if (dragging) finishDrag(true);
@@ -1054,7 +1097,7 @@
   };
 
   GW.interaction.onPrimary = function onPrimary() {
-    if (!ready || !state) return;
+    if (!ready || !state || state.ended) return;
     if (busy || dragging) return;
     // Never start a new action on top of a running world animation (e.g. the
     // short drop of a just-torn chocolate or a peel still staggering bars).
@@ -1096,7 +1139,7 @@
   };
 
   GW.interaction.onSecondaryDown = function onSecondaryDown() {
-    if (!ready || !state) return;
+    if (!ready || !state || state.ended) return;
     if (busy || dragging) return;
     if (worldBusy()) return;
     const fresh = raycastNow();
@@ -1157,8 +1200,22 @@
       prompt,
       boardHover: lastBoardHover,
       goldenClaimed: rig.goldenClaimed,
+      goldenSpawned: goldenSpawned(),
+      goldenVisible: goldenVisible(),
+      linePaused: !!(state && state.linePaused),
       sugarActive: sugarsActive(),
       remainingChocolates: remainingChocolateCount(),
+    };
+  };
+
+  // Compact golden snapshot for QA/debug (the world mesh stays M3-owned).
+  GW.interaction.getGolden = function getGolden() {
+    return {
+      visible: goldenVisible(),
+      spawned: goldenSpawned(),
+      claimed: rig.goldenClaimed,
+      huntGolden: state && state.data ? state.data.huntGolden : 0,
+      challenge: state && state.data ? state.data.challenge : 0,
     };
   };
 
@@ -1175,6 +1232,10 @@
       dragging,
       phase: rig.phase,
       prompt,
+      goldenVisible: goldenVisible(),
+      goldenSpawned: goldenSpawned(),
+      goldenClaimed: rig.goldenClaimed,
+      linePaused: !!(state && state.linePaused),
     };
   };
 })();
