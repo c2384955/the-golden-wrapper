@@ -1,6 +1,6 @@
 # Prompt Log — The Golden Wrapper
 
-版本：实现中 v0.4 · 2026-10-31
+版本：M3 检查点 v0.4.2 · 2026-10-31 · 手工修改/真人测试待办
 
 作业要求：至少 **8 条** prompt，含至少 **2 次**改进示例。评分表 Excellent 档要求 **3+ 次迭代**，所以我们按 **10–12 条、3 条迭代（R1–R3）** 准备，另记 **≥2 条手工修改（M1–M2）**。
 
@@ -15,7 +15,9 @@
 
 ## 1. 主记录表
 
-> 工具说明：本轮实现使用 DeepSeek Harness（deepseek-flash）的 Agent Teams；Lead 通过 `spawn_teammate` / `send_message` 下发真实 prompt。完整初始任务 prompt 保存在共享任务板 task-1..task-9 的 description 中（实际发送到组员的版本同义）；下表按时间记录关键 steer/iteration prompt 原文节选与真实输出。
+> 工具说明：本轮实现使用 DeepSeek Harness（deepseek-flash）的 Agent Teams；Lead 通过 `spawn_teammate` / `send_message` 下发真实 prompt。完整初始任务 prompt 保存在共享任务板 task-1..task-16 的 description 中（实际发送到组员的版本同义）；下表按时间记录关键 steer/iteration prompt 原文节选与真实输出。
+>
+> **2026-10-31 检查点**：主表 17 条、R1–R3 已填；**M1/M2 手工修改仍未发生**（用户表示稍后亲手做），不得代填。M4 五连跑 WIP 失败、真人 5 局与教室 fps 未验证（用户暂时不能测）。下一轮为 v0.7 大改版，见 docs/06–07。
 
 | # | 阶段 | 日期 | 工具 | Prompt（原文） | 输出摘要 | 我的判断 | 下一步 / 迭代 |
 |---|---|---|---|---|---|---|---|
@@ -34,6 +36,8 @@
 | 13 | 3D/世界 | 10-31 | DeepSeek Harness Agent Teams → world-dev | "M3 GO. M2 tagged `v0.5-tech-tree` (commit 539f9a4, build 936,797 B / 211b80d1…). Claim task-13 and implement inspection-mode/golden-wrapper visuals + beam/line pause/dim, T3 detector effects, DEMO/restored-golden support, and the sugar-flash polish (currently far too orange/opaque in the QA screenshot). Keep anchors/zones/API; mesh budget 115/120, reuse kits and report final count. Build `.tmp/build/world-m3.html`, test golden spawn/claim visual + DEMO 6s + pending-continue restore, screenshots + stats. No game/docs/boot/board/other src edits; no commit." | world-dev：金箔 crumple 纹理/压边、呼吸光晕、tray/tear-pad 安全位置、inspection dim/lineScale 0.12/beam/gold motes；T3 四探测器 inspection FX；DEMO 6s 与 restored continue 可用；sugar flash 改成短暖边 vignette（峰 0.45，~0.25s），解决橙色糊屏；117/120 meshes。 | 接受 M3 golden 视觉与线暂停；要求 QA 在真实冻结 build 上验证 claim/ending。 | Lead freeze + QA M3 gate。 |
 | 14 | 交互 | 10-31 | DeepSeek Harness Agent Teams → interaction-dev | "M3 GO. M2 tagged `v0.5-tech-tree` ... Claim task-14: verify/wire golden wrapper hover -> CLAIM prompt -> core.claimGolden; inspect-mode interactions remain usable while line paused; DEMO forced-golden is claimable; ending/PLAY AGAIN path clean; M1/M2 regressions. World-dev is adding the real golden mesh + beam in parallel; code defensively until its API lands. Build `.tmp/build/interaction-m3.html`, harness evidence, no commits." | interaction-dev：金色 type golden、prompt `CLAIM THE GOLDEN WRAPPER`、无自动 claim/重复 claim；line paused 时仍可走/瞄准；DEMO 6037ms 出金券并 claim；结束清 active save；PLAY AGAIN fresh state；M3 62/62、M2 70/70、M1 89/89，0 console。 | 接受；冻结 build hash 623dd026。 | QA M3 gate。 |
 | 15 | 测试 | 10-31 | DeepSeek Harness Agent Teams → qa-dev | "M3 FROZEN BUILD READY: game/the-golden-wrapper.html — 959,069 B, sha256 623dd026… Run: `python tools/e2e_test.py --browsers chrome,edge --m3 --build <byte-identical snapshot>`. Verify sequential C1→C2→C3, golden visible/beam/no auto-claim/single claim, ending overlay + facts/credits/no-scroll + PLAY AGAIN, DEMO 6s claim + active save preserved, pending-golden restore, and M1/M2 regressions. Report actual counts/hash/failures/screenshots; this is the M3 gate before commit/tag v0.6-inspection." | qa-dev：Chrome/Edge 各 **280 PASS / 0 FAIL / 0 SKIP**；真实 crate→C1→买 6 节点→C2/C3、hunt guard 220 强制金券、visible/glow/beam/lineScale 0.12、no auto-claim、claim once、ending stats/F1–F5/credits/no-scroll、PLAY AGAIN、DEMO 6s + active save intact、pending-golden restore；0 console/network。 | 接受为 M3 gate；headless FPS 不作为教室结论。 | commit + tag `v0.6-inspection`；M4 go。 |
+| 16 | 测试 | 10-31 | DeepSeek Harness Agent Teams → qa-dev | "M4 GO. M3 tagged `v0.6-inspection` ... Claim task-16: performance/layout at 1280×720 and 1920×1080 with DPR 1/1.5/2, title/game/end fit and pixel-ratio cap, long-run stability/repeated demo-save-continue cycles, five scripted full UI runs (label them QA-scripted, not human), offline/network, and full M1–M3 regression. Do not edit src/game/docs. Report actual counts, FPS, timings, hashes, screenshots. M4 does not require code changes unless you find a real defect; report such defects with exact repro." | qa-dev：1920/DPR 6 组合 51 PASS；长时/重复 DEMO/离线 23 PASS；balance 300 局 normal p50 3:28；five-run 脚本 run1 在 C1 后报“crate cycle 2 pry did not open the lid”，独立 6 连续 cycles + 3 crowbar cycles 不可复现，判定为 harness 时序问题；修复未验证；Edge M4 未跑。 | 不把 five-run 失败判成游戏 bug；不声称 M4 完成。 | 用户要求暂停并改为 v0.7 大改版；QA harness WIP 留档，下一轮重测。 |
+| 17 | 需求变更 | 10-31 | 用户 → DeepSeek Harness Lead | "先做阶段性保存进度，别定型收尾，后面还有一些bug修复和调整要做。更新文档，然后讨论一下以下几个调整和修复点，准备留到下一个对话开始，因此也给我附一份下个对话的开始提示词：调整：1.场景做大，空旷一点，在仓库里。2.箱子的来源不再是自然刷新，而是场景一侧由板条箱堆积而成的墙壁，可以一共堆50个板条箱……每个板条箱里放8个巧克力箱子，每个巧克力箱子里放3*2*10（长宽高）个巧克力……3.流程可以改为 掀开板条箱侧面木板>拿出箱子……点按右键拾取，只能在桌子上点按右键放下……4.准星改为只显示一个点。5.窗外的景色做出景深，不要复用这个素材，留一个窗户就行，门上面不要。修复：1.鼠标总是闪烁到某个位置，或被限制在某个范围不能往某方向移动。改为只支持鼠标移动视角，优化手感，不要动或限制玩家的鼠标。" | Lead 停止 M4 QA/收尾；重建检查点 build 959,063B/`c38fd3df…`（仅 credits 名 Chace）；新增 `docs/06-v0.7-revision-backlog.md`（原话+影响+待确认）与 `docs/07-next-conversation-prompt.md`；更新 README/01/02/03/04。未实现 v0.7 功能，未碰 M3 稳定代码。 | 接受用户要求：本轮只做阶段保存与文档，不定型收尾；新需求量级（24,000 巧克力/新交互）必须重设计后再写代码。 | 下一对话按 docs/07 启动；先复现鼠标问题、确认数量/流程/经济，再开 M5/v0.7。 |
 
 阶段取值建议：`垂直切片` / `交互` / `手感` / `数值` / `内容` / `修复` / `测试`。
 
@@ -51,13 +55,13 @@
 
 | 编号 | 文件 / 位置 | 改了什么 | 为什么人工改（AI 哪里没做好） | 对应 prompt 编号 |
 |---|---|---|---|---|
-| M1 | | | | |
-| M2 | | | | |
+| M1 | **待用户手改** | 尚未发生 | 用户表示稍后再做；不得代填 | 待定 |
+| M2 | **待用户手改** | 尚未发生 | 用户表示稍后再做；不得代填 | 待定 |
 
 ## 4. 提交前自检
 
-- [ ] 主表 ≥ 8 条，实际目标 10–12 条
-- [ ] 迭代记录 ≥ 3 条（R1–R3），且主表里能找到对应原文
-- [ ] 手工修改 ≥ 2 条（M1–M2），并能在最终代码里指出位置
-- [ ] 所有 prompt 均为原文，没有事后补写
-- [ ] 与最终代码对得上（记录里提到的功能/修复确实存在于成品）
+- [x] 主表 ≥ 8 条，实际目标 10–12 条（当前 17 条）
+- [x] 迭代记录 ≥ 3 条（R1–R3），且主表里能找到对应原文
+- [ ] 手工修改 ≥ 2 条（M1–M2）——**待用户亲手做**，当前未完成
+- [x] 所有 prompt 均为原文，没有事后补写（节选处标注原文节选）
+- [ ] 与最终代码对得上（当前 M3 已实现；v0.7 改版后需重新核对）

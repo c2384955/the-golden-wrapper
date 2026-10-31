@@ -11,7 +11,7 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 | 形式 | Individual（个人独立完成） |
 | 演出信息 | 12 月 11 日 · Grand Theater（学校） |
 | 主题 | Charlie and the Chocolate Factory |
-| 当前阶段 | v0.6-inspection（M3 完成；M4 数值/手感/性能打磨进行中） |
+| 当前阶段 | M3 已完成（tag `v0.6-inspection`）；M4 暂停，下一轮 v0.7 大仓库改版见 [docs/06](docs/06-v0.7-revision-backlog.md) / [docs/07](docs/07-next-conversation-prompt.md) |
 
 ## 文档
 
@@ -20,8 +20,10 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 | [docs/03-gdd.md](docs/03-gdd.md) | **游戏到底怎么做**：世界、操做、工序、科技树、挑战、存档、技术方案（主文档） |
 | [docs/01-project.md](docs/01-project.md) | 交付什么、范围、里程碑、风险、待确认信息 |
 | [docs/02-standards.md](docs/02-standards.md) | 代码/交互/文案/素材/Prompt 记录/Git/测试规范 |
-| [docs/04-prompt-log.md](docs/04-prompt-log.md) | 实现阶段边做边填的 Prompt 记录模板 |
-| [docs/05-handoff-prompt.md](docs/05-handoff-prompt.md) | 新对话开始提示词（计划模式交接用） |
+| [docs/04-prompt-log.md](docs/04-prompt-log.md) | 实现阶段真实 Prompt 记录（M1–M3 已填，手工修改待用户） |
+| [docs/05-handoff-prompt.md](docs/05-handoff-prompt.md) | 第一轮实现交接提示词（历史） |
+| [docs/06-v0.7-revision-backlog.md](docs/06-v0.7-revision-backlog.md) | **下一轮 v0.7 需求、影响、待确认问题、检查点** |
+| [docs/07-next-conversation-prompt.md](docs/07-next-conversation-prompt.md) | **新对话开始提示词（v0.7）** |
 
 ## 课程要求交付 4 项
 
@@ -37,7 +39,7 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 | 鼠标移动 | 自由转动视角（上下 ±80°） |
 | W A S D | 行走，房间内有边界，不能跳 |
 | 准星对准 + 左键 | 执行工序：撬箱 / 取托盘 / 拆糖纸 / 吃巧克力 / 买科技 / 夺取金券 |
-| 按住右键拖动 | 拖动木箱与巧克力托盘，拖不出桌面 |
+| 按住右键拖动 | 拖动木箱与巧克力托盘，拖不出桌面（v0.7 将改为箱子右键拾取/放下；见 docs/06） |
 
 **游戏内没有任何操作按钮**：科技升级通过墙上的实体科技板完成，提示文字出现在准星旁。
 
@@ -87,7 +89,7 @@ EAP Project/
 
 - **3D 是硬性交付内容**：没有 2D 降级方案；遇到问题靠分级降载（像素比/粒子/箱子数/雾）与真机反复调试保帧率，不裁场景与玩法。
 - **3D 引擎**：three.js **r158**（MIT 许可），构建时由 `tools/vendor_three.py` 校验并 **内联**进 HTML；运行时无任何网络请求。
-- three.js `build/three.min.js` 实测 651,651 字节（SHA-256 `3b3a1c97...`）；M3 单文件实测 **959,069 字节**，以 `tools/build_game.py` 输出为准。
+- three.js `build/three.min.js` 实测 651,651 字节（SHA-256 `3b3a1c97...`）；当前检查点单文件 **959,063 字节**（M3 代码 + credits 名 Chace），以 `tools/build_game.py` 输出为准。M3 冻结验收 build 为 959,069 字节 / sha256 `623dd026…`。
 - three.js r158 的 UMD 构建自带一条弃用 `console.warn`；`vendor_three.py` 只移除这一条（保留 MIT 许可头），确保控制台干净。
 - **不使用物理引擎**：碰撞是矩形边界夹取 + AABB 推出，无重力、无跳跃。
 - 无图片 / 音频 / 字体文件：场景全部为几何体 + Canvas 程序纹理；字体用系统字体。
@@ -112,7 +114,9 @@ EAP Project/
 - [x] 垂直切片（M1：可走、可看、可拆一只箱子；Chrome/Edge 130/130；tag `v0.4-vertical-slice`）
 - [x] 科技板与三层挑战（M2：13 节点、C1/C2、Sugar Rush、存档/DEMO；Chrome/Edge 232/232；tag `v0.5-tech-tree`）
 - [x] 检查模式与金色糖纸（M3：C1→C2→C3、金券、结局、PLAY AGAIN、DEMO；Chrome/Edge 280/280；tag `v0.6-inspection`）
-- [ ] 数值校准（模拟器已 PASS，真人 5 局待 M6）
-- [ ] Prompt log 整理
+- [~] M4：1920/DPR/长时/离线部分通过；QA 五连跑 WIP 失败已初步证明是 harness 时序问题；**暂停，未完成**
+- [ ] v0.7 大仓库/箱中箱/拾取放置/单窗纵深/单点准星/鼠标修复（需求见 docs/06；下一轮实现）
+- [ ] 真人 5 局计时与教室 fps（用户当前无法测，未验证）
+- [ ] Prompt log 手工修改 M1/M2（用户稍后做）与最终整理
 - [ ] Design rationale（本人撰写）
 - [ ] 演讲排练

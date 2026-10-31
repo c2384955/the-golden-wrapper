@@ -1,6 +1,6 @@
 # 项目文档 — Winter Concert AI Project
 
-版本 v0.4（实现合同 + 3D 第一人称改版）· 2026-10-31 · 状态：实现中
+版本 v0.4.2（实现合同 + 3D 第一人称 + M3 检查点）· 2026-10-31 · 状态：M1–M3 完成；M4 暂停；v0.7 改版待下一对话
 
 ## 1. 项目背景
 
@@ -126,6 +126,16 @@ EAP AI Foundations 课程的 Winter Concert AI Project，个人作业。学生�
 | R10 | 版权（角色/logo/电影元素） | 主题分掉到 0–9 | 中 | 纯几何体 + 程序纹理；credits 声明 |
 | R11 | 3D 调试反复、修不完 | 交付延期 | 中 | 每个里程碑固定真机 Debug 时段；问题拆给组员并行复现；每修一项 commit + 记一条 |
 
+### 7.1 当前检查点（2026-10-31 收尾）
+
+- **稳定 tag**：`v0.4-vertical-slice` → `v0.5-tech-tree` → `v0.6-inspection`。
+- **已完成**：M1 垂直切片、M2 科技树/C1/C2/Sugar/存档/DEMO、M3 检查模式/金色糖纸/结局/PLAY AGAIN/DEMO。
+- **自动验收**：M3 冻结 build 959,069 B / sha256 `623dd026…`，Chrome/Edge 各 280 PASS；0 console error/warning；零网络。
+- **检查点 build**：959,063 B / sha256 `c38fd3df…`（仅 credits 设计者名改为 `Chace`；尚未重新跑完整 M3 套件）。
+- **M4 暂停**：1920/DPR、长时/离线部分证据通过；QA 五连跑仍有 WIP 失败（已独立验证不是可复现的玩法 bug）；M4 未完成。
+- **未完成的硬验收**：普通玩家真人 5 局计时、教室机器 fps（用户明确暂时不能测）；Prompt log 的 M1/M2 手工修改（用户稍后做）。**不得代填或声称已验证。**
+- **下一轮 v0.7 改版需求**：见 [docs/06-v0.7-revision-backlog.md](06-v0.7-revision-backlog.md)；启动提示词见 [docs/07-next-conversation-prompt.md](07-next-conversation-prompt.md)。旧 GDD 的六动作/3 块一箱/543→156 经济只适用于 M3 实现，v0.7 会重写。
+
 ## 8. AI 协作方式与诚信边界
 
 - **产品、文档、代码**：由 AI agent（Lead + 子 agent）辅助完成，属于作业允许且要求的 AI 使用。
@@ -142,3 +152,4 @@ EAP AI Foundations 课程的 Winter Concert AI Project，个人作业。学生�
 | v0.2 | 2026-10-31 | 按用户反馈改为 3D 第一人称、无游戏内按钮、单货币；新增 D3/D4/D6/D7/D10 决策、M1 止损点、R2/R4 风险 |
 | v0.3 | 2026-10-31 | 确认内联 three.js、实体科技板、Sugar Rush 120s 且 buff 期间不能再吃；**3D 不可降级**，M1 改为调试锚点并新增 R11 |
 | v0.4 | 2026-10-31 | 实现合同：统一源码/构建/单文件边界；更新 P0+M1–M6 分工与 Gate；同步数值/存档/DEMO 文档冲突；补充浏览器与单文件验收 |
+| v0.4.2 | 2026-10-31 | M3 检查点：记录 M1–M3 tag/验收、M4 暂停与未完成硬项；新增 v0.7 大仓库/箱中箱/拾取放置/鼠标修复需求入口 docs/06–07 |

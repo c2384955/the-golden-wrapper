@@ -1,6 +1,6 @@
 # 规范文档 — 写作 / 代码 / 交互 / 素材 / Prompt / Git / 测试
 
-版本 v0.4（实现合同）· 2026-10-31
+版本 v0.4.2（M3 检查点）· 2026-10-31
 
 本文件是所有产出的"写法规矩"。它只服务一个目的：**让交付物满足课程要求、不踩评分表的坑，并且不会因为技术选择而返工。**
 
@@ -257,6 +257,14 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 | 2026-10-31 | Chrome 156.0.8078.48 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 83.2 / play 132.7 | PASS 280 / FAIL 0 / SKIP 0 | — | M3 build 959,069 B sha256 `623dd026…`；真实 C1→C2→C3、金券 spawn/beam/claim、结局 facts/credits/no-scroll/PLAY AGAIN、DEMO、pending-golden、M2/M1 回归；0 console/network |
 | 2026-10-31 | Edge 156.0.4314.56 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 118.0 / play 192.9 | PASS 280 / FAIL 0 / SKIP 0 | — | 同上；M3 门禁完成 |
 
+### 11.1 当前检查点（2026-10-31，M4 暂停，不是最终验收）
+
+- **M1–M3 自动验收**：见上表；M3 冻结 build 959,069 B / `623dd026…`，Chrome/Edge 各 280 PASS。
+- **M4 部分证据（Chrome）**：1280×720 与 1920×1080、DPR 1/1.5/2 共 6 组合布局 **51 PASS**；重复 CONTINUE→DEMO→金券→ending、600s engine-time soak、离线 file:// **23 PASS**；`balance_sim.py --runs 300` normal p50 3:28 / p95 3:38 / max 3:41。Edge M4 未跑。
+- **M4 未完成**：QA five-run 脚本仍有 1 次“crate cycle 2 pry 失败”；独立 6 连续 cycles + 3 crowbar cycles 已证明不可复现为玩法 bug，但 harness 修复未验证。**不要把它写成游戏 bug 或 M4 PASS。**
+- **人工项未完成**：普通玩家真人 5 局计时、教室机器 fps；用户明确“暂时都不能测”。Prompt log 的 M1/M2 手工修改用户表示稍后再做。**不得代填/伪造。**
+- 下一轮 v0.7 大改版需求见 [docs/06-v0.7-revision-backlog.md](06-v0.7-revision-backlog.md)；启动提示词见 [docs/07-next-conversation-prompt.md](07-next-conversation-prompt.md)。
+
 ## 12. 版本记录
 
 | 版本 | 日期 | 变更 |
@@ -265,3 +273,4 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 | v0.2 | 2026-10-31 | 改版：内联 three.js、分层架构、无按钮交互规范、3D 测试项、credits 增加引擎许可 |
 | v0.3 | 2026-10-31 | 确认 3D 不可降级（分层只为做稳，不是退路）；Sugar Rush 120 秒且期间不能再吃；测试项同步 |
 | v0.4 | 2026-10-31 | 实现合同：`src/` + 单文件构建、单 `<script>`、vendor 去 r158 构建 warning、唯一数值/文案来源、工具与 tag 更新 |
+| v0.4.2 | 2026-10-31 | M3 检查点：记录 M4 暂停/未完成证据、五连跑待复现、人工测试与手工修改未完成；v0.7 改版入口 docs/06–07 |
