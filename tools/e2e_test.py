@@ -1,0 +1,2765 @@
+#!/usr/bin/env python3
+"""The Golden Wrapper - reproducible browser acceptance harness (M1).
+
+Runs the single-file build in headless Chrome / Edge via the Chrome DevTools
+Protocol using ONLY the Python 3.13 standard library (minimal RFC 6455
+WebSocket client + HTTP discovery below; no third-party packages).
+
+What it verifies (see docs/02-standards.md section 8 and docs/03-gdd.md section 16):
+
+  * final file: one HTML, one inline <script>, no external tags, size budget,
+    facts F1-F5 and three.js MIT credit present, ``qa=1`` helper gate present
+  * page boot: load event, GW.app ready, WebGL renderer created, no page
+    errors / exceptions / console errors / console warnings, zero runtime
+    network requests (Performance.getEntriesByType('resource') empty)
+  * 1280x720 via Emulation.setDeviceMetricsOverride, no scrollbars, title
+    overlay fits inside the viewport
+  * title overlay: PLAY/DEMO visible, CONTINUE hidden without a save, the five
+    required facts printed verbatim
+  * Page.bringToFront() then a trusted click on PLAY -> pointer lock acquired
+  * pointer lock failure path: a pre-injected Element.prototype.requestPointerLock
+    override rejects, the game must fall back to Q/E-turn mode with one hint
+  * synthetic mouse look (sensitivity / pitch +/-80 deg clamp), WASD movement,
+    table collision and room-bound clamping, fixed 1.6 m eye height, no jump
+  * FPS measured over 3-5 s in headless mode; renderer/GPU string recorded
+    honestly (headless rAF is not vsync limited; SwiftShader vs ANGLE noted)
+  * later M1 pieces when the world API exists: object counts, mesh budget,
+    right-button tabletop drag clamp and drop stability
+  * ``?qa=1`` helper gating: GW.app.qa exists with ?qa=1 and is absent without it
+
+Outputs (both gitignored):
+  .tmp/qa/report-<browser>.json   full machine readable report
+  .tmp/qa/title-<browser>.png    title screen screenshot (1280x720)
+  .tmp/qa/play-<browser>.png     first-person view after PLAY (1280x720)
+  .tmp/qa/fallback-<browser>.png fallback (keyboard look) mode screenshot
+  .tmp/qa/summary.json           combined per-browser summary
+
+Usage:
+  python tools/e2e_test.py --browsers chrome,edge
+  python tools/e2e_test.py --browsers chrome --fps-seconds 2.5 --verbose
+  python tools/e2e_test.py --browsers edge --build .tmp/build/world-m1.html
+
+Exit code is 0 only when every executed check passes (skips are allowed and are
+printed with their reason), 1 when a check fails or the harness itself errors.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import math
+import os
+import platform
+import re
+import select
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_BUILD = ROOT / "game" / "the-golden-wrapper.html"
+DEFAULT_OUT = ROOT / ".tmp" / "qa"
+
+VIEWPORT_WIDTH = 1280
+VIEWPORT_HEIGHT = 720
+MIN_FPS = 30.0
+
+EXPECTED_FACTS = (
+    ("F1", "date", "11 December"),
+    ("F2", "venue", "Grand Theater, our school"),
+    ("F3", "event", "Winter Concert"),
+    ("F4", "theme", "Charlie and the Chocolate Factory"),
+    ("F5", "tickets", "Tickets: ask the concert committee"),
+)
+EXPECTED_CREDITS = ("three.js r158", "The MIT License", "three.js authors")
+
+BROWSER_CANDIDATES = {
+    "chrome": (
+        Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+    ),
+    "edge": (
+        Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+    ),
+}
+
+# Keyboard code -> (key, windows virtual key code) for CDP Input.dispatchKeyEvent.
+KEYS = {
+    "KeyW": ("w", 87),
+    "KeyA": ("a", 65),
+    "KeyS": ("s", 83),
+    "KeyD": ("d", 68),
+    "KeyQ": ("q", 81),
+    "KeyE": ("e", 69),
+    "KeyR": ("r", 82),
+    "KeyF": ("f", 70),
+    "Space": (" ", 32),
+    "Escape": ("Escape", 27),
+}
+
+# Forces the documented pointer-lock failure path.  Injected with
+# Page.addScriptToEvaluateOnNewDocument *before* the game scripts run, and only
+# on ?qa=1 pages so a normal play session can never be affected.
+FORCE_LOCK_FAILURE_JS = r"""
+(() => {
+  if (location.search.indexOf('qa=1') < 0) return;
+  const forced = { calls: 0 };
+  try { Object.defineProperty(window, '__qaForcedLock', { value: forced, configurable: true }); } catch (e) {}
+  try {
+    Element.prototype.requestPointerLock = function requestPointerLockQA() {
+      forced.calls += 1;
+      return Promise.reject(new DOMException('QA forced pointer-lock failure', 'NotSupportedError'));
+    };
+  } catch (e) {
+    window.__qaPatchError = String(e && e.message ? e.message : e);
+  }
+})();
+"""
+
+# Harness-side probe helpers.  They are injected at runtime via Runtime.evaluate
+# into ?qa=1 pages only and add no DOM nodes; the shipped game still owns the
+# only test API (GW.app.qa, gated on ?qa=1 in src/boot.js).
+HELPERS_JS = r"""
+(() => {
+  if (location.search.indexOf('qa=1') < 0) return false;
+  const GW = window.GW || {};
+  const q = (id) => document.getElementById(id);
+  const text = (id) => { const n = q(id); return n ? (n.textContent || '').trim() : null; };
+  const rect = (id) => {
+    const n = q(id);
+    if (!n) return null;
+    const r = n.getBoundingClientRect();
+    return [r.left, r.top, r.width, r.height];
+  };
+  const visible = (id) => {
+    const n = q(id);
+    if (!n) return null;
+    const cs = getComputedStyle(n);
+    const r = n.getBoundingClientRect();
+    return {
+      hidden: !!n.hidden, display: cs.display, visibility: cs.visibility,
+      opacity: cs.opacity, rect: [r.left, r.top, r.width, r.height],
+    };
+  };
+  window.__gwqa = {
+    version: 1,
+    player() {
+      if (!GW.interaction || typeof GW.interaction.getPlayer !== 'function') return null;
+      return GW.interaction.getPlayer();
+    },
+    camera() {
+      const c = GW.world && GW.world.camera;
+      if (!c) return null;
+      return [c.position.x, c.position.y, c.position.z, c.rotation.x, c.rotation.y];
+    },
+    app() {
+      const a = GW.app;
+      if (!a) return null;
+      const st = a.state;
+      const clamp = (n) => Math.max(0, n);
+      return {
+        playing: !!a.playing, paused: !!a.paused, ended: !!a.ended,
+        renderer: !!a.renderer, qa: !!a.qa,
+        state: st ? {
+          mode: st.mode,
+          data: st.data ? {
+            foil: st.data.foil, challenge: st.data.challenge,
+            elapsedMs: st.data.elapsedMs, started: !!st.data.started,
+            chocolatesRecycled: st.data.chocolatesRecycled,
+            cratesOpened: st.data.cratesOpened,
+            sugarRushMsLeft: st.data.sugarRushMsLeft,
+            nodes: Array.isArray(st.data.nodes) ? st.data.nodes.slice() : [],
+          } : null,
+        } : null,
+        hoverPrompt: GW.interaction && typeof GW.interaction.getPrompt === 'function' ? GW.interaction.getPrompt() : null,
+        busy: GW.interaction && typeof GW.interaction.isBusy === 'function' ? GW.interaction.isBusy() : null,
+      };
+    },
+    ui() {
+      return {
+        title: visible('title-screen'), hud: visible('hud'), end: visible('end-screen'),
+        pause: visible('pause-screen'), webgl: visible('webgl-screen'),
+        play: visible('btn-play'), demo: visible('btn-demo'), cont: visible('btn-continue'),
+        playRect: rect('btn-play'), demoRect: rect('btn-demo'),
+        titleName: text('title-name'), titleSubtitle: text('title-subtitle'),
+        titleControls: text('title-controls'),
+        hudFoil: text('hud-foil-value'), hudTime: text('hud-time-value'),
+        hudChallenge: (text('hud-challenge-title') || '') + ' ' + (text('hud-challenge-progress') || ''),
+        hudPrompt: text('hud-prompt'),
+        toast: text('toast'),
+        toastVisible: q('toast') ? q('toast').classList.contains('visible') : false,
+        banner: text('hud-banner'),
+      };
+    },
+    facts() {
+      return {
+        dom: {
+          date: text('title-fact-date'), venue: text('title-fact-venue'),
+          event: text('title-fact-event'), theme: text('title-fact-theme'),
+          tickets: text('title-fact-tickets'),
+        },
+        copy: GW.COPY && GW.COPY.facts ? GW.COPY.facts : null,
+      };
+    },
+    input() {
+      const i = GW.input;
+      if (!i) return null;
+      return {
+        locked: typeof i.isLocked === 'function' ? i.isLocked() : null,
+        fallback: typeof i.isFallback === 'function' ? i.isFallback() : null,
+        canControl: typeof i.canControl === 'function' ? i.canControl() : null,
+        playing: typeof i.isPlaying === 'function' ? i.isPlaying() : null,
+        hintShown: typeof i.getHintShown === 'function' ? i.getHintShown() : null,
+        debugLog: Array.isArray(i.debugLog) ? i.debugLog.slice(-16) : [],
+        pointerLockTag: document.pointerLockElement ? document.pointerLockElement.tagName : null,
+      };
+    },
+    viewport() {
+      const de = document.documentElement;
+      const body = document.body;
+      const canvas = q('game-canvas');
+      const cr = canvas ? canvas.getBoundingClientRect() : null;
+      return {
+        inner: [window.innerWidth, window.innerHeight],
+        dpr: window.devicePixelRatio,
+        deClient: [de.clientWidth, de.clientHeight],
+        deScroll: [de.scrollWidth, de.scrollHeight],
+        bodyScroll: [body.scrollWidth, body.scrollHeight],
+        scroll: [window.scrollX, window.scrollY],
+        canvasRect: cr ? [cr.left, cr.top, cr.width, cr.height] : null,
+        canvasSize: canvas ? [canvas.width, canvas.height] : null,
+        overflow: [getComputedStyle(de).overflowX, getComputedStyle(de).overflowY],
+      };
+    },
+    titleFit() {
+      const screen = q('title-screen');
+      const grid = document.querySelector('#title-screen .title-grid');
+      const box = (n) => {
+        if (!n) return null;
+        const r = n.getBoundingClientRect();
+        return [r.left, r.top, r.right, r.bottom];
+      };
+      return {
+        screen: box(screen),
+        screenScroll: screen ? [screen.scrollWidth, screen.scrollHeight] : null,
+        screenClient: screen ? [screen.clientWidth, screen.clientHeight] : null,
+        grid: box(grid),
+      };
+    },
+    collision() {
+      const W = GW.world || {};
+      const c = W.camera;
+      if (!c) return null;
+      const p = c.position;
+      const r = GW.TUNING.layout.player.radius;
+      const m = 1e-3;
+      let inside = null;
+      (W.colliders || []).forEach((b, i) => {
+        if (p.x > b.minX - r + m && p.x < b.maxX + r - m &&
+            p.z > b.minZ - r + m && p.z < b.maxZ + r - m) inside = i;
+      });
+      const b = W.bounds;
+      return {
+        pos: [p.x, p.y, p.z], radius: r, colliders: (W.colliders || []).length,
+        insideCollider: inside,
+        bounds: b || null,
+        inBounds: b ? (p.x >= b.minX - m && p.x <= b.maxX + m && p.z >= b.minZ - m && p.z <= b.maxZ + m) : null,
+        eyeY: GW.TUNING.layout.player.eyeY,
+      };
+    },
+    world() {
+      const W = GW.world || {};
+      const O = W.objects;
+      const I = GW.interaction || {};
+      const meshPos = (mesh) => {
+        if (!mesh) return null;
+        try {
+          const v = new THREE.Vector3();
+          mesh.getWorldPosition(v);
+          return [v.x, v.y, v.z];
+        } catch (e) {
+          return null;
+        }
+      };
+      const fnPos = (obj, name) => {
+        if (!obj || typeof obj[name] !== 'function') return null;
+        try {
+          const p = obj[name]();
+          return p ? [p.x, p.y, p.z] : null;
+        } catch (e) {
+          return null;
+        }
+      };
+      const out = {
+        objects: !!O, drag: !!W.drag, built: null,
+        bounds: W.bounds || null, tableRect: null, tableTopY: W.tableTopY,
+        zones: null, spawn: W.spawn || null, stations: W.stations || null,
+        meshCount: -1, meshStats: null, interactables: -1, interactableTypes: [],
+        fns: [], dragFns: [], dragActive: false, dragTarget: null, dragPlanePoint: null,
+        crate: null, tray: null, press: null, bars: null, barStates: null,
+        rig: null, interactionRig: null, interactionDebug: null, hit: null,
+        prompt: null, busy: null, foil: null,
+      };
+      if (O) {
+        out.built = typeof O.isBuilt === 'function' ? !!O.isBuilt() : null;
+        out.fns = ['getInteractables', 'getCrate', 'getCrateLid', 'getTray', 'getBars', 'getPress',
+                   'getCratePosition', 'getTrayPosition', 'getRigState', 'isBuilt', 'resetRig']
+          .filter((f) => typeof O[f] === 'function');
+        if (typeof O.getInteractables === 'function') {
+          try {
+            const list = O.getInteractables();
+            out.interactables = Array.isArray(list) ? list.length : -1;
+            out.interactableTypes = Array.isArray(list)
+              ? list.map((m) => (m && m.userData ? String(m.userData.type || '') : '')).slice(0, 20) : [];
+          } catch (e) {
+            out.interactablesError = String(e && e.message ? e.message : e);
+          }
+        }
+        out.crate = fnPos(O, 'getCratePosition') || meshPos(typeof O.getCrate === 'function' ? O.getCrate() : null);
+        out.tray = fnPos(O, 'getTrayPosition') || meshPos(typeof O.getTray === 'function' ? O.getTray() : null);
+        out.press = meshPos(typeof O.getPress === 'function' ? O.getPress() : null);
+        if (typeof O.getBars === 'function') {
+          try {
+            const bars = O.getBars();
+            out.bars = Array.isArray(bars) ? bars.map(meshPos) : null;
+          } catch (e) { out.barsError = String(e); }
+        }
+        if (typeof O.getRigState === 'function') {
+          try {
+            out.rig = O.getRigState();
+            out.barStates = out.rig.barStates;
+            out.busy = out.rig.busy;
+          } catch (e) { out.rigError = String(e); }
+        }
+      }
+      if (typeof I.getRig === 'function') { try { out.interactionRig = I.getRig(); } catch (e) {} }
+      if (typeof I.getDebug === 'function') { try { out.interactionDebug = I.getDebug(); } catch (e) {} }
+      if (typeof I.getHit === 'function') { try { out.hit = I.getHit(); } catch (e) {} }
+      if (typeof I.getPrompt === 'function') { try { out.prompt = I.getPrompt(); } catch (e) {} }
+      if (typeof I.isBusy === 'function') { try { out.busy = !!I.isBusy(); } catch (e) {} }
+      if (W.drag) {
+        out.dragFns = ['begin', 'end', 'cancel', 'update', 'isDragging', 'getTarget', 'getPlanePoint']
+          .filter((f) => typeof W.drag[f] === 'function');
+        if (typeof W.drag.isDragging === 'function') out.dragActive = !!W.drag.isDragging();
+        if (typeof W.drag.getTarget === 'function') out.dragTarget = meshPos(W.drag.getTarget());
+        if (typeof W.drag.getPlanePoint === 'function') {
+          try { const p = W.drag.getPlanePoint(); out.dragPlanePoint = p ? [p.x, p.z] : null; } catch (e) {}
+        }
+      }
+      if (W.tableRect) {
+        out.tableRect = { minX: W.tableRect.minX, maxX: W.tableRect.maxX, minZ: W.tableRect.minZ, maxZ: W.tableRect.maxZ };
+      }
+      if (W.zones) {
+        out.zones = {};
+        ['pallet', 'pry', 'tear', 'press'].forEach((name) => {
+          const zone = W.zones[name];
+          if (zone) out.zones[name] = { minX: zone.minX, maxX: zone.maxX, minZ: zone.minZ, maxZ: zone.maxZ };
+        });
+      }
+      if (typeof W.getMeshStats === 'function') {
+        try { out.meshStats = W.getMeshStats(); } catch (e) {}
+      }
+      if (W.scene) {
+        let n = 0;
+        W.scene.traverse((node) => { if (node.isMesh) n += 1; });
+        out.meshCount = n;
+      }
+      return out;
+    },
+    cratePos() {
+      const O = GW.world && GW.world.objects;
+      if (!O || typeof O.getCratePosition !== 'function') return null;
+      const p = O.getCratePosition();
+      return p ? [p.x, p.y, p.z] : null;
+    },
+    trayPos() {
+      const O = GW.world && GW.world.objects;
+      if (!O || typeof O.getTrayPosition !== 'function') return null;
+      const p = O.getTrayPosition();
+      return p ? [p.x, p.y, p.z] : null;
+    },
+    bars() {
+      const O = GW.world && GW.world.objects;
+      if (!O || typeof O.getBars !== 'function') return null;
+      try {
+        const v = new THREE.Vector3();
+        return O.getBars().map((mesh) => { mesh.getWorldPosition(v); return [v.x, v.y, v.z]; });
+      } catch (e) { return null; }
+    },
+    rig() {
+      const I = GW.interaction;
+      return I && typeof I.getRig === 'function' ? I.getRig() : null;
+    },
+    prompt() {
+      const I = GW.interaction;
+      return I && typeof I.getPrompt === 'function' ? I.getPrompt() : null;
+    },
+    hit() {
+      const I = GW.interaction;
+      return I && typeof I.getHit === 'function' ? I.getHit() : null;
+    },
+    foil() {
+      const a = GW.app;
+      return a && a.state && a.state.data ? a.state.data.foil : null;
+    },
+    tableTopY() {
+      return GW.world && typeof GW.world.tableTopY === 'number' ? GW.world.tableTopY : (GW.TUNING ? GW.TUNING.layout.table.topY : null);
+    },
+    aimAtPoint(x, y, z) {
+      // Deterministic aiming that still exercises the real controller/raycast path:
+      // inject one look delta through GW.input.consumeLook, run GW.interaction.update
+      // once, then restore the original function.  Used for fallback-mode tests where
+      // pixel-perfect synthetic mouse look is unavailable by design.
+      const I = GW.interaction;
+      const IN = GW.input;
+      const cam = GW.world && GW.world.camera;
+      if (!I || !cam || typeof I.update !== 'function' || typeof IN.consumeLook !== 'function') return null;
+      const dx = x - cam.position.x;
+      const dy = y - cam.position.y;
+      const dz = z - cam.position.z;
+      const horiz = Math.hypot(dx, dz);
+      if (horiz < 1e-6) return null;
+      const yaw = Math.atan2(-dx, -dz);
+      const pitch = Math.atan2(dy, horiz);
+      const player = I.getPlayer();
+      const original = IN.consumeLook;
+      const look = { yaw: yaw - player.yaw, pitch: pitch - player.pitch };
+      IN.consumeLook = () => look;
+      try {
+        I.update(0.016);
+      } finally {
+        IN.consumeLook = original;
+      }
+      return { yaw, pitch, player: I.getPlayer() };
+    },
+    renderer() {
+      const r = GW.app && GW.app.renderer;
+      if (!r) return null;
+      try {
+        const gl = r.getContext();
+        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+        return {
+          renderer: gl.getParameter(gl.RENDERER),
+          vendor: gl.getParameter(gl.VENDOR),
+          unmaskedRenderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : null,
+          unmaskedVendor: dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : null,
+          pixelRatio: r.getPixelRatio(),
+          drawingBufferSize: [gl.drawingBufferWidth, gl.drawingBufferHeight],
+          version: gl.getParameter(gl.VERSION),
+        };
+      } catch (e) {
+        return { error: String(e && e.message ? e.message : e) };
+      }
+    },
+    fps(ms) {
+      return new Promise((resolve) => {
+        const duration = Math.max(250, Number(ms) || 3000);
+        const t0 = performance.now();
+        let frames = 0;
+        const tick = (now) => {
+          frames += 1;
+          const elapsed = now - t0;
+          if (elapsed >= duration) {
+            resolve({ frames: frames, elapsedMs: elapsed, fps: frames * 1000 / Math.max(1, elapsed) });
+          } else {
+            requestAnimationFrame(tick);
+          }
+        };
+        requestAnimationFrame(tick);
+      });
+    },
+    domFingerprint() {
+      const root = q('game-root');
+      const title = q('title-screen');
+      return {
+        rootChildren: root ? root.children.length : -1,
+        bodyChildren: document.body ? document.body.children.length : -1,
+        titleText: title ? (title.textContent || '').replace(/\s+/g, ' ').trim() : '',
+        qaMarkers: document.querySelectorAll('[data-qa], [id^="qa-"], [class*="qa-"]').length,
+      };
+    },
+  };
+  return true;
+})()
+"""
+
+
+# ---------------------------------------------------------------------------
+# Minimal RFC 6455 WebSocket client (text frames; no extensions offered).
+# ---------------------------------------------------------------------------
+class WebSocket:
+    def __init__(self, url: str, timeout: float = 30.0):
+        parsed = urllib.parse.urlparse(url)
+        host = parsed.hostname or "127.0.0.1"
+        port = parsed.port or 80
+        path = parsed.path + (("?" + parsed.query) if parsed.query else "")
+        self.sock = socket.create_connection((host, port), timeout=timeout)
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        request = (
+            f"GET {path} HTTP/1.1\r\n"
+            f"Host: {host}:{port}\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n"
+            "\r\n"
+        )
+        self.sock.sendall(request.encode("ascii"))
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise ConnectionError("websocket handshake: connection closed")
+            buf += chunk
+        head, self._buf = buf.split(b"\r\n\r\n", 1)
+        status = head.split(b"\r\n", 1)[0].decode("latin-1")
+        if "101" not in status:
+            raise ConnectionError(f"websocket handshake failed: {status}")
+
+    def _ensure(self, count: int, deadline: float) -> None:
+        while len(self._buf) < count:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("websocket read timed out")
+            ready, _, _ = select.select([self.sock], [], [], min(remaining, 0.25))
+            if not ready:
+                continue
+            chunk = self.sock.recv(1 << 20)
+            if not chunk:
+                raise ConnectionError("websocket closed by peer")
+            self._buf += chunk
+
+    def _recv_frame(self, deadline: float):
+        self._ensure(2, deadline)
+        b1, b2 = self._buf[0], self._buf[1]
+        fin = bool(b1 & 0x80)
+        opcode = b1 & 0x0F
+        masked = bool(b2 & 0x80)
+        length = b2 & 0x7F
+        pos = 2
+        if length == 126:
+            self._ensure(pos + 2, deadline)
+            length = struct.unpack("!H", self._buf[pos:pos + 2])[0]
+            pos += 2
+        elif length == 127:
+            self._ensure(pos + 8, deadline)
+            length = struct.unpack("!Q", self._buf[pos:pos + 8])[0]
+            pos += 8
+        if masked:
+            self._ensure(pos + 4, deadline)
+            mask = self._buf[pos:pos + 4]
+            pos += 4
+        else:
+            mask = None
+        self._ensure(pos + length, deadline)
+        payload = self._buf[pos:pos + length]
+        self._buf = self._buf[pos + length:]
+        if mask:
+            payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        return fin, opcode, payload
+
+    def send_text(self, text: str) -> None:
+        payload = text.encode("utf-8")
+        length = len(payload)
+        header = bytearray([0x81])  # FIN + text frame
+        mask = os.urandom(4)
+        if length < 126:
+            header.append(0x80 | length)
+        elif length < 65536:
+            header.append(0x80 | 126)
+            header += struct.pack("!H", length)
+        else:
+            header.append(0x80 | 127)
+            header += struct.pack("!Q", length)
+        header += mask
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        self.sock.sendall(bytes(header) + masked)
+
+    def _send_pong(self, payload: bytes) -> None:
+        length = len(payload)
+        header = bytearray([0x8A])
+        mask = os.urandom(4)
+        header.append(0x80 | length)
+        header += mask
+        self.sock.sendall(bytes(header) + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+    def recv_text(self, deadline: float):
+        """Return the next complete text message, or None on timeout/close."""
+        chunks: list[bytes] = []
+        while True:
+            try:
+                fin, opcode, payload = self._recv_frame(deadline)
+            except (TimeoutError, ConnectionError, OSError):
+                return None
+            if opcode == 0x8:  # close
+                try:
+                    self.sock.close()
+                except OSError:
+                    pass
+                return None
+            if opcode == 0x9:  # ping
+                self._send_pong(payload)
+                continue
+            if opcode == 0xA:  # pong
+                continue
+            if opcode in (0x1, 0x2):
+                chunks = [payload]
+                if fin:
+                    return b"".join(chunks).decode("utf-8")
+                continue
+            if opcode == 0x0:  # continuation
+                chunks.append(payload)
+                if fin:
+                    return b"".join(chunks).decode("utf-8")
+                continue
+            raise ConnectionError(f"unexpected websocket opcode {opcode}")
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+class CDP:
+    """Blocking CDP client: one request at a time, async events are queued."""
+
+    def __init__(self, ws: WebSocket):
+        self.ws = ws
+        self.next_id = 1
+        self.events: list[dict] = []
+        self.phase = "boot"
+        self._responses: dict[int, dict] = {}
+
+    def _store(self, message: dict) -> None:
+        if "id" in message:
+            self._responses[message["id"]] = message
+        else:
+            message["_phase"] = self.phase
+            self.events.append(message)
+
+    def call(self, method: str, params: dict | None = None, timeout: float = 30.0) -> dict:
+        request_id = self.next_id
+        self.next_id += 1
+        self.ws.send_text(json.dumps({"id": request_id, "method": method, "params": params or {}}))
+        deadline = time.monotonic() + timeout
+        while True:
+            if request_id in self._responses:
+                message = self._responses.pop(request_id)
+                if "error" in message:
+                    raise RuntimeError(f"CDP {method} failed: {message['error']}")
+                return message.get("result", {})
+            raw = self.ws.recv_text(deadline)
+            if raw is None:
+                raise TimeoutError(f"CDP {method} timed out after {timeout:.0f}s")
+            self._store(json.loads(raw))
+
+    def pump(self, seconds: float) -> list[dict]:
+        start = len(self.events)
+        deadline = time.monotonic() + seconds
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            raw = self.ws.recv_text(remaining)
+            if raw is None:
+                break
+            self._store(json.loads(raw))
+        return self.events[start:]
+
+    def wait_event(self, method: str, timeout: float) -> dict | None:
+        deadline = time.monotonic() + timeout
+        while True:
+            for index, message in enumerate(self.events):
+                if message.get("method") == method:
+                    return self.events.pop(index)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            raw = self.ws.recv_text(remaining)
+            if raw is None:
+                continue
+            self._store(json.loads(raw))
+
+    def close(self) -> None:
+        self.ws.close()
+
+
+# ---------------------------------------------------------------------------
+# Report / check bookkeeping
+# ---------------------------------------------------------------------------
+class ScenarioReport:
+    def __init__(self, name: str):
+        self.name = name
+        self.url = ""
+        self.checks: list[dict] = []
+        self.fps: dict = {}
+        self.screenshots: list[dict] = []
+        self.console: dict = {}
+        self.notes: list[str] = []
+        self.environment: dict = {}
+
+    def add(self, check_id: str, status: str, detail: str = "") -> str:
+        if status not in ("pass", "fail", "skip"):
+            raise ValueError(f"bad check status {status!r}")
+        self.checks.append({"id": check_id, "status": status, "detail": _truncate(detail)})
+        return status
+
+    def check(self, condition: bool, check_id: str, ok_detail: str = "", fail_detail: str = "") -> str:
+        if condition:
+            return self.add(check_id, "pass", ok_detail)
+        return self.add(check_id, "fail", fail_detail or ok_detail)
+
+    def skip(self, check_id: str, reason: str) -> str:
+        return self.add(check_id, "skip", reason)
+
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "url": self.url,
+            "checks": self.checks,
+            "fps": self.fps,
+            "screenshots": self.screenshots,
+            "console": self.console,
+            "notes": self.notes,
+            "environment": self.environment,
+        }
+
+
+def _truncate(value: object, limit: int = 2000) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _summarize(scenarios: list[ScenarioReport]) -> dict:
+    counts = {"pass": 0, "fail": 0, "skip": 0}
+    failures = []
+    skips = []
+    for scenario in scenarios:
+        for check in scenario.checks:
+            counts[check["status"]] += 1
+            if check["status"] == "fail":
+                failures.append(f"{scenario.name}.{check['id']}: {check['detail']}")
+            elif check["status"] == "skip":
+                skips.append(f"{scenario.name}.{check['id']}: {check['detail']}")
+    result = "PASS" if counts["fail"] == 0 else "FAIL"
+    return {"counts": counts, "result": result, "failures": failures, "skips": skips}
+
+
+# ---------------------------------------------------------------------------
+# Event classification (page errors / warnings / network)
+# ---------------------------------------------------------------------------
+def _frame_location(stack: dict | None) -> str:
+    frames = (stack or {}).get("callFrames") or []
+    if not frames:
+        return ""
+    frame = frames[0]
+    return f"{frame.get('url', '')}:{frame.get('lineNumber', '')}"
+
+
+def _format_console_call(params: dict) -> dict:
+    parts: list[str] = []
+    for argument in params.get("args") or []:
+        if "value" in argument:
+            value = argument["value"]
+            parts.append(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
+        elif "description" in argument:
+            parts.append(str(argument["description"]))
+        else:
+            parts.append(str(argument.get("type")))
+    return {
+        "kind": "console",
+        "type": params.get("type"),
+        "text": " ".join(parts),
+        "location": _frame_location(params.get("stackTrace")),
+    }
+
+
+def _format_exception(params: dict) -> dict:
+    details = params.get("exceptionDetails") or {}
+    exception = details.get("exception") or {}
+    description = exception.get("description") or details.get("text") or "unknown exception"
+    location = _frame_location(details.get("stackTrace"))
+    if not location:
+        location = f"{details.get('url', '')}:{details.get('lineNumber', '')}"
+    return {"kind": "exception", "type": exception.get("className") or "exception", "text": description, "location": location}
+
+
+def _format_log_entry(params: dict) -> dict:
+    entry = params.get("entry") or {}
+    return {
+        "kind": "log",
+        "level": entry.get("level"),
+        "source": entry.get("source"),
+        "text": entry.get("text"),
+        "location": f"{entry.get('url', '')}:{entry.get('lineNumber', '')}",
+    }
+
+
+def _is_page_origin(item: dict) -> bool:
+    location = str(item.get("location") or "")
+    if not location:
+        return True
+    if location.startswith("file:") or ".html" in location:
+        return True
+    if location.startswith(("extensions::", "chrome-extension:", "devtools:")):
+        return False
+    return True
+
+
+def classify_events(events: list[dict]) -> dict:
+    """Split CDP events into page errors, page warnings, environment logs, network."""
+    result = {"errors": [], "warnings": [], "environment": [], "network": []}
+    for event in events:
+        method = event.get("method")
+        params = event.get("params") or {}
+        if method == "Runtime.exceptionThrown":
+            result["errors"].append(_format_exception(params))
+        elif method == "Runtime.consoleAPICalled":
+            item = _format_console_call(params)
+            kind = item.get("type")
+            if kind in ("error", "assert"):
+                (result["errors"] if _is_page_origin(item) else result["environment"]).append(item)
+            elif kind == "warning":
+                (result["warnings"] if _is_page_origin(item) else result["environment"]).append(item)
+        elif method == "Log.entryAdded":
+            item = _format_log_entry(params)
+            level = item.get("level")
+            if level in ("error", "warning"):
+                (result["warnings"] if level == "warning" else result["errors"]).append(item) if _is_page_origin(item) else result["environment"].append(item)
+            else:
+                result["environment"].append(item)
+        elif method == "Network.requestWillBeSent":
+            request = params.get("request") or {}
+            result["network"].append({
+                "url": request.get("url"),
+                "type": params.get("type"),
+                "method": request.get("method"),
+            })
+    return result
+
+
+def add_console_checks(report: ScenarioReport, prefix: str, console: dict) -> None:
+    errors = console.get("errors") or []
+    warnings = console.get("warnings") or []
+    if errors:
+        report.add(f"{prefix}.console_errors", "fail",
+                   f"{len(errors)} page error(s): " + " | ".join(_truncate(e.get("text", ""), 300) for e in errors[:4]))
+    else:
+        report.add(f"{prefix}.console_errors", "pass", "0 page errors")
+    if warnings:
+        report.add(f"{prefix}.console_warnings", "fail",
+                   f"{len(warnings)} page warning(s): " + " | ".join(_truncate(w.get("text", ""), 300) for w in warnings[:4]))
+    else:
+        report.add(f"{prefix}.console_warnings", "pass", "0 page warnings")
+    requests = console.get("network") or []
+    violations = [r for r in requests if not (r.get("type") == "Document" and str(r.get("url", "")).startswith("file:"))]
+    if violations:
+        report.add(f"{prefix}.network", "fail",
+                   f"{len(violations)} unexpected network request(s): " + " | ".join(str(v.get("url")) for v in violations[:4]))
+    else:
+        report.add(f"{prefix}.network", "pass", f"{len(requests)} request(s), document only")
+
+
+# ---------------------------------------------------------------------------
+# Browser launch / lifecycle
+# ---------------------------------------------------------------------------
+def http_json(url: str, method: str = "GET", timeout: float = 20.0):
+    request = urllib.request.Request(url, method=method)
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+class Browser:
+    def __init__(self, name: str, executable: Path):
+        self.name = name
+        self.executable = executable
+        self.profile = Path(tempfile.mkdtemp(prefix=f"gwqa-{name}-"))
+        self.flags = [
+            "--headless=new",
+            "--remote-debugging-port=0",
+            f"--user-data-dir={self.profile}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            "--disable-component-update",
+            "--disable-sync",
+            "--disable-extensions",
+            "--disable-default-apps",
+            "--disable-popup-blocking",
+            "--disable-hang-monitor",
+            "--disable-prompt-on-repost",
+            "--disable-client-side-phishing-detection",
+            "--metrics-recording-only",
+            "--safebrowsing-disable-auto-update",
+            "--password-store=basic",
+            "--use-mock-keychain",
+            "--allow-file-access-from-files",
+            "--hide-scrollbars",
+            "--mute-audio",
+            f"--window-size={VIEWPORT_WIDTH},{VIEWPORT_HEIGHT}",
+            "--force-device-scale-factor=1",
+            "about:blank",
+        ]
+        self._browser_ws_path = ""
+        self.proc = subprocess.Popen(
+            [str(executable), *self.flags],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            cwd=str(ROOT),
+        )
+        self.port = self._wait_for_port()
+        self.base = f"http://127.0.0.1:{self.port}"
+        self.browser_ws_path = self._browser_ws_path
+        info = http_json(self.base + "/json/version")
+        self.version_info = info
+        self.version = info.get("Browser", "unknown")
+        self.user_agent = info.get("User-Agent", "")
+        self.created_targets: list[str] = []
+
+    def _wait_for_port(self) -> int:
+        port_file = self.profile / "DevToolsActivePort"
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"{self.name} exited during startup (code {self.proc.returncode})")
+            if port_file.exists():
+                try:
+                    lines = port_file.read_text(encoding="utf-8").splitlines()
+                    if lines and lines[0].strip():
+                        self._browser_ws_path = lines[1].strip() if len(lines) > 1 else ""
+                        return int(lines[0].strip())
+                except (OSError, ValueError):
+                    pass
+            time.sleep(0.1)
+        raise RuntimeError(f"{self.name} did not open a remote-debugging port within 30s")
+
+    def new_target(self) -> dict:
+        target = http_json(self.base + "/json/new?" + urllib.parse.quote("about:blank", safe=""), method="PUT")
+        if not target.get("webSocketDebuggerUrl"):
+            raise RuntimeError(f"{self.name}: /json/new returned no webSocketDebuggerUrl: {_truncate(target)}")
+        self.created_targets.append(target.get("id", ""))
+        return target
+
+    def close_target(self, target_id: str) -> None:
+        if not target_id:
+            return
+        try:
+            http_json(f"{self.base}/json/close/{target_id}")
+        except Exception:
+            pass
+
+    def close(self) -> None:
+        try:
+            if self.browser_ws_path:
+                ws = WebSocket(f"ws://127.0.0.1:{self.port}{self.browser_ws_path}", timeout=5)
+                cdp = CDP(ws)
+                try:
+                    cdp.call("Browser.close", timeout=5)
+                except Exception:
+                    pass
+                finally:
+                    cdp.close()
+        except Exception:
+            pass
+        try:
+            self.proc.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(timeout=8)
+        for _ in range(10):
+            try:
+                shutil.rmtree(self.profile)
+                break
+            except FileNotFoundError:
+                break
+            except OSError:
+                time.sleep(0.25)
+        else:
+            shutil.rmtree(self.profile, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# Page session (one CDP page target)
+# ---------------------------------------------------------------------------
+class PageSession:
+    def __init__(self, browser: Browser, name: str):
+        self.browser = browser
+        self.name = name
+        self.target = browser.new_target()
+        self.target_id = self.target.get("id", "")
+        self.ws = WebSocket(self.target["webSocketDebuggerUrl"])
+        self.cdp = CDP(self.ws)
+        for domain in ("Page", "Runtime", "Log", "Network"):
+            self.cdp.call(domain + ".enable", timeout=20)
+        self.cdp.call("Page.bringToFront")
+        self.set_metrics()
+        self.cdp.call("Emulation.setFocusEmulationEnabled", {"enabled": True})
+        self.mouse_x = float(VIEWPORT_WIDTH) / 2
+        self.mouse_y = float(VIEWPORT_HEIGHT) / 2
+
+    # -- generic helpers -------------------------------------------------
+    def set_metrics(self) -> None:
+        self.cdp.call(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": VIEWPORT_WIDTH, "height": VIEWPORT_HEIGHT, "deviceScaleFactor": 1, "mobile": False},
+        )
+
+    def bring_to_front(self) -> None:
+        self.cdp.call("Page.bringToFront")
+        self.cdp.call("Emulation.setFocusEmulationEnabled", {"enabled": True})
+
+    def evaluate(self, expression: str, await_promise: bool = False, timeout: float = 30.0):
+        result = self.cdp.call(
+            "Runtime.evaluate",
+            {"expression": expression, "awaitPromise": await_promise, "returnByValue": True, "userGesture": True},
+            timeout=timeout,
+        )
+        if "exceptionDetails" in result:
+            details = result["exceptionDetails"]
+            text = details.get("text", "JavaScript exception")
+            exception = (details.get("exception") or {}).get("description")
+            raise RuntimeError(f"{text}{': ' + exception if exception else ''}")
+        return result.get("result", {}).get("value")
+
+    def pump(self, seconds: float) -> list[dict]:
+        return self.cdp.pump(seconds)
+
+    def wait_frames(self, seconds: float) -> dict:
+        """Let the page render for `seconds` of wall clock.
+
+        Headless-new only produces animation frames on demand (input, screenshot,
+        or while a CDP Runtime.evaluate is pending), so a plain socket wait does
+        NOT advance the game loop.  A pending page-side rAF wait does, which is
+        what makes synthetic key/mouse holds behave like real play.  The number
+        of frames actually produced is returned and reported by the FPS checks.
+        """
+        milliseconds = max(16, int(round(seconds * 1000)))
+        try:
+            result = self.evaluate(f"__gwqa.fps({milliseconds})", await_promise=True, timeout=120)
+            return result or {}
+        except Exception:
+            return {}
+
+    def wait_until(self, expression: str, timeout: float, poll: float = 0.05, description: str = "",
+                   drive_frames: bool = False):
+        deadline = time.monotonic() + timeout
+        last_error = None
+        while time.monotonic() < deadline:
+            try:
+                value = self.evaluate(expression)
+                if value:
+                    return value
+            except Exception as exc:  # context destroyed while navigating
+                last_error = exc
+            if drive_frames:
+                self.wait_frames(0.05)
+            else:
+                self.cdp.pump(poll)
+        if description:
+            raise TimeoutError(f"timeout waiting for {description}")
+        return None
+
+    def install_helpers(self) -> bool:
+        try:
+            return bool(self.evaluate(HELPERS_JS))
+        except Exception:
+            return False
+
+    def navigate(self, url: str, timeout: float = 30.0) -> bool:
+        self.url = url
+        self.cdp.phase = "load"
+        self.cdp.call("Page.navigate", {"url": url}, timeout=30)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                state = self.evaluate("({readyState: document.readyState, hasGW: !!(window.GW && window.GW.app)})")
+                if state and state.get("readyState") == "complete" and state.get("hasGW"):
+                    return True
+            except Exception:
+                pass
+            self.cdp.pump(0.05)
+        return False
+
+    def screenshot(self, path: Path) -> int:
+        self.bring_to_front()
+        result = self.cdp.call(
+            "Page.captureScreenshot",
+            {"format": "png", "fromSurface": True, "captureBeyondViewport": False},
+            timeout=60,
+        )
+        data = base64.b64decode(result["data"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return len(data)
+
+    # -- input -----------------------------------------------------------
+    def mouse_move(self, x: float, y: float, button: str = "none", buttons: int = 0) -> None:
+        self.mouse_x, self.mouse_y = x, y
+        self.cdp.call(
+            "Input.dispatchMouseEvent",
+            {"type": "mouseMoved", "x": x, "y": y, "button": button, "buttons": buttons},
+        )
+
+    def relative_mouse(self, dx: float, dy: float, button: str = "none", buttons: int = 0) -> None:
+        self.mouse_move(self.mouse_x + dx, self.mouse_y + dy, button=button, buttons=buttons)
+
+    def mouse_press(self, button: str = "left") -> None:
+        buttons = {"left": 1, "right": 2, "middle": 4}.get(button, 1)
+        self.cdp.call(
+            "Input.dispatchMouseEvent",
+            {"type": "mousePressed", "x": self.mouse_x, "y": self.mouse_y, "button": button, "buttons": buttons, "clickCount": 1},
+        )
+
+    def mouse_release(self, button: str = "left") -> None:
+        self.cdp.call(
+            "Input.dispatchMouseEvent",
+            {"type": "mouseReleased", "x": self.mouse_x, "y": self.mouse_y, "button": button, "buttons": 0, "clickCount": 1},
+        )
+
+    def click(self, x: float, y: float, button: str = "left") -> None:
+        self.mouse_move(x, y)
+        self.mouse_press(button)
+        self.mouse_release(button)
+
+    def key_down(self, code: str) -> None:
+        key, vk = KEYS[code]
+        self.cdp.call(
+            "Input.dispatchKeyEvent",
+            {"type": "rawKeyDown", "code": code, "key": key, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk},
+        )
+
+    def key_up(self, code: str) -> None:
+        key, vk = KEYS[code]
+        self.cdp.call(
+            "Input.dispatchKeyEvent",
+            {"type": "keyUp", "code": code, "key": key, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk},
+        )
+
+    def hold_key(self, code: str, milliseconds: int) -> None:
+        self.key_down(code)
+        self.wait_frames(milliseconds / 1000.0)
+        self.key_up(code)
+        self.wait_frames(0.05)
+
+    def close(self) -> None:
+        try:
+            self.cdp.close()
+        finally:
+            self.browser.close_target(getattr(self, "target_id", ""))
+
+
+# ---------------------------------------------------------------------------
+# Shared scenario utilities
+# ---------------------------------------------------------------------------
+def require_helper(value, name: str):
+    if value is None:
+        raise RuntimeError(f"page helper returned null for {name}")
+    return value
+
+
+def snapshot_player(page: PageSession) -> dict | None:
+    return page.evaluate("__gwqa.player()")
+
+
+def snapshot_app(page: PageSession) -> dict | None:
+    return page.evaluate("__gwqa.app()")
+
+
+def snapshot_input(page: PageSession) -> dict | None:
+    return page.evaluate("__gwqa.input()")
+
+
+def snapshot_ui(page: PageSession) -> dict | None:
+    return page.evaluate("__gwqa.ui()")
+
+
+def page_sensitivity(page: PageSession) -> float:
+    return float(page.evaluate("GW.TUNING.layout.look.sensitivity"))
+
+
+def page_pitch_limit(page: PageSession) -> float:
+    degrees = float(page.evaluate("GW.TUNING.layout.look.pitchLimitDeg"))
+    return math.radians(degrees)
+
+
+def set_look(page: PageSession, target_yaw: float, target_pitch: float, tolerance: float = 0.012, attempts: int = 8,
+             button: str = "none", buttons: int = 0) -> bool:
+    """Drive the pointer-lock view to (yaw, pitch) using only synthetic mouse input."""
+    sensitivity = page_sensitivity(page)
+    for _ in range(attempts):
+        player = snapshot_player(page)
+        if not player:
+            return False
+        delta_yaw = math.atan2(math.sin(target_yaw - player["yaw"]), math.cos(target_yaw - player["yaw"]))
+        delta_pitch = target_pitch - player["pitch"]
+        if abs(delta_yaw) <= tolerance and abs(delta_pitch) <= tolerance:
+            return True
+        dx = -delta_yaw / sensitivity
+        dy = -delta_pitch / sensitivity
+        page.relative_mouse(dx, dy, button=button, buttons=buttons)
+        page.wait_frames(0.06)
+    player = snapshot_player(page)
+    return bool(
+        player
+        and abs(math.atan2(math.sin(target_yaw - player["yaw"]), math.cos(target_yaw - player["yaw"]))) <= tolerance * 3
+        and abs(target_pitch - player["pitch"]) <= tolerance * 3
+    )
+
+
+def aim_at(page: PageSession, target: list[float], tolerance: float = 0.012, attempts: int = 8) -> bool:
+    """Rotate the first-person camera so the crosshair points at a world position."""
+    camera = page.evaluate("__gwqa.camera()")
+    if not camera:
+        return False
+    eye_x, eye_y, eye_z = camera[0], camera[1], camera[2]
+    dx = target[0] - eye_x
+    dy = target[1] - eye_y
+    dz = target[2] - eye_z
+    distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if distance < 1e-6:
+        return False
+    yaw = math.atan2(-dx, -dz)
+    pitch = math.asin(max(-1.0, min(1.0, dy / distance)))
+    return set_look(page, yaw, pitch, tolerance=tolerance, attempts=attempts)
+
+
+def table_rect(page: PageSession) -> dict:
+    world = page.evaluate("__gwqa.world()") or {}
+    rect = world.get("tableRect")
+    if rect:
+        return rect
+    # Fallback derived from the frozen tuning contract (table 5.6 x 1.1, inset 0.06).
+    return {"minX": -2.74, "maxX": 2.74, "minZ": -0.49, "maxZ": 0.49}
+
+
+def inside_rect(point: list[float] | None, rect: dict, eps: float = 0.03) -> bool:
+    if not point:
+        return False
+    return (
+        rect["minX"] - eps <= point[0] <= rect["maxX"] + eps
+        and rect["minZ"] - eps <= point[2] <= rect["maxZ"] + eps
+    )
+
+
+# ---------------------------------------------------------------------------
+# First-person helpers: aim with synthetic mouse, drive a right-button drag,
+# and the keyboard-only equivalents for the fallback (no pointer lock) mode.
+# ---------------------------------------------------------------------------
+def page_table_top_y(page: PageSession) -> float:
+    value = page.evaluate("__gwqa.tableTopY()")
+    return float(value) if isinstance(value, (int, float)) else 0.95
+
+
+def page_plane_point(page: PageSession, table_top_y: float) -> tuple[float, float] | None:
+    """Where the current crosshair ray crosses the tabletop plane (x, z)."""
+    player = snapshot_player(page)
+    camera = page.evaluate("__gwqa.camera()")
+    if not player or not camera:
+        return None
+    yaw, pitch = float(player["yaw"]), float(player["pitch"])
+    cos_pitch = math.cos(pitch)
+    forward = (-math.sin(yaw) * cos_pitch, math.sin(pitch), -math.cos(yaw) * cos_pitch)
+    if abs(forward[1]) < 1e-4:
+        return None
+    t = (table_top_y - camera[1]) / forward[1]
+    if t <= 0:
+        return None
+    return (camera[0] + forward[0] * t, camera[2] + forward[2] * t)
+
+
+def look_at_plane_point(page: PageSession, x: float, z: float, table_top_y: float, button: str = "none", buttons: int = 0) -> bool:
+    camera = page.evaluate("__gwqa.camera()")
+    if not camera:
+        return False
+    dx, dy, dz = x - camera[0], table_top_y - camera[1], z - camera[2]
+    distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if distance < 1e-6:
+        return False
+    yaw = math.atan2(-dx, -dz)
+    pitch = math.asin(max(-1.0, min(1.0, dy / distance)))
+    return set_look(page, yaw, pitch, button=button, buttons=buttons)
+
+
+def drag_object_to(page: PageSession, position_expr: str, target_xz: tuple[float, float],
+                   table_top_y: float, tolerance: float = 0.06, iterations: int = 10) -> tuple[list[float] | None, list[list[float]]]:
+    """While a right-button drag is active, steer the crosshair plane point until the
+    dragged object's XZ centre reaches target.  Returns (final position, samples)."""
+    samples: list[list[float]] = []
+    position = page.evaluate(position_expr)
+    for _ in range(iterations):
+        position = page.evaluate(position_expr)
+        if not position:
+            return position, samples
+        samples.append([float(position[0]), float(position[1]), float(position[2])])
+        error_x = target_xz[0] - position[0]
+        error_z = target_xz[1] - position[2]
+        if math.hypot(error_x, error_z) <= tolerance:
+            break
+        plane = page_plane_point(page, table_top_y)
+        if plane is None:
+            break
+        look_at_plane_point(page, plane[0] + error_x, plane[1] + error_z, table_top_y,
+                            button="right", buttons=2)
+        page.wait_frames(0.08)
+    final = page.evaluate(position_expr)
+    if final:
+        samples.append([float(final[0]), float(final[1]), float(final[2])])
+    return final, samples
+
+
+def update_action_state(page: PageSession) -> dict | None:
+    return page.evaluate("__gwqa.rig()")
+
+
+def aim_override(page: PageSession, target: list[float]) -> bool:
+    """Deterministically aim at a world position.
+
+    Uses the interaction-dev recommended hook: temporarily replace
+    GW.input.consumeLook with the required yaw/pitch delta and run
+    GW.interaction.update(0.016) once, so the real controller, raycast and drag
+    update path execute.  No pixel steering, works in fallback mode too.
+    """
+    if not target:
+        return False
+    result = page.evaluate(
+        f"__gwqa.aimAtPoint({float(target[0])}, {float(target[1])}, {float(target[2])})")
+    page.wait_frames(0.08)
+    return bool(result)
+
+
+def path_drag_to(page: PageSession, position_expr: str, target_xz: tuple[float, float],
+                 table_top_y: float, tolerance: float = 0.06, iterations: int = 12) -> tuple[list[float] | None, list[list[float]]]:
+    """Steer an active drag towards target by aiming the real camera/update path.
+
+    Works with pointer lock (trusted synthetic mouse look) and in fallback mode
+    (deterministic consumeLook override) because the object follows the camera
+    ray/tabletop plane intersection owned by src/world/drag.js.
+    """
+    samples: list[list[float]] = []
+    for _ in range(iterations):
+        position = page.evaluate(position_expr)
+        if not position:
+            return position, samples
+        samples.append([float(position[0]), float(position[1]), float(position[2])])
+        error_x = target_xz[0] - position[0]
+        error_z = target_xz[1] - position[2]
+        if math.hypot(error_x, error_z) <= tolerance:
+            break
+        plane = page_plane_point(page, table_top_y)
+        if plane is None:
+            break
+        aim_override(page, [plane[0] + error_x, table_top_y, plane[1] + error_z])
+        page.wait_frames(0.1)
+    final = page.evaluate(position_expr)
+    if final:
+        samples.append([float(final[0]), float(final[1]), float(final[2])])
+    return final, samples
+
+
+def fallback_drag_to(page: PageSession, position_expr: str, target_xz: tuple[float, float],
+                     table_top_y: float, tolerance: float = 0.08, iterations: int = 12) -> tuple[list[float] | None, list[list[float]]]:
+    """Fallback-mode drag steering through the real update path (see aim_override)."""
+    return path_drag_to(page, position_expr, target_xz, table_top_y,
+                        tolerance=tolerance, iterations=iterations)
+
+
+
+# ---------------------------------------------------------------------------
+# Static file checks (independent of the browser)
+# ---------------------------------------------------------------------------
+def run_static_checks(build_path: Path) -> dict:
+    checks: list[dict] = []
+
+    def add(check_id: str, status: str, detail: str) -> None:
+        checks.append({"id": check_id, "status": status, "detail": _truncate(detail)})
+
+    info: dict = {"path": _relative(build_path), "exists": build_path.exists()}
+    if not build_path.exists():
+        add("file.exists", "fail", f"missing build file: {build_path}")
+        return {"checks": checks, "info": info}
+    data = build_path.read_bytes()
+    info.update({"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+    add("file.exists", "pass", f"{info['bytes']:,} bytes, sha256 {info['sha256'][:16]}...")
+    add("file.size_budget", "pass" if len(data) <= 1_100_000 else "fail",
+        f"{len(data):,} bytes (budget 1,100,000)")
+
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        add("file.utf8", "fail", f"not valid UTF-8: {exc}")
+        return {"checks": checks, "info": info}
+    add("file.utf8", "pass", "valid UTF-8")
+
+    lower = text.lower()
+    first_script = lower.find("<script")
+    last_close = lower.rfind("</script")
+    if first_script < 0 or last_close < 0:
+        add("file.single_inline_script", "fail", "no <script> element found")
+        shell = text
+    else:
+        open_end = text.find(">", first_script) + 1
+        # HTML shell = everything except the inline script body (the body would
+        # otherwise pollute tag scans with JS string literals).
+        shell = text[:open_end] + text[last_close:]
+        script_opens = len(re.findall(r"<script\b", shell))
+        script_closes = len(re.findall(r"</script\s*>", shell))
+        opening_tag = text[first_script:open_end]
+        has_src = bool(re.search(r"\bsrc\s*=", opening_tag, re.I))
+        ok = script_opens == 1 and script_closes == 1 and not has_src
+        add("file.single_inline_script", "pass" if ok else "fail",
+            f"script tags={script_opens}/{script_closes}, src attr={has_src}")
+        add("file.no_external_script", "pass" if not has_src else "fail",
+            "no <script src=...>" if not has_src else f"opening tag has src: {opening_tag}")
+        add("file.single_closing_script", "pass" if lower.count("</script") == 1 else "fail",
+            f"closing </script> count={lower.count('</script')}")
+
+    external_tags = re.findall(r"<(?:link|img|iframe|source|audio|video|object|embed)\b[^>]*(?:href|src)\s*=\s*['\"]?http", shell, re.I)
+    add("file.no_external_tags", "pass" if not external_tags else "fail",
+        "no external link/img/iframe/audio/video tags" if not external_tags else f"{len(external_tags)} external tag(s)")
+
+    missing_facts = [f"{fid}:{value}" for fid, _key, value in EXPECTED_FACTS if value not in text]
+    add("file.required_facts", "pass" if not missing_facts else "fail",
+        "F1-F5 present verbatim" if not missing_facts else "missing: " + ", ".join(missing_facts))
+
+    missing_credits = [token for token in EXPECTED_CREDITS if token not in text]
+    add("file.credits", "pass" if not missing_credits else "fail",
+        "three.js r158 + MIT licence text present" if not missing_credits else "missing: " + ", ".join(missing_credits))
+
+    add("file.title_tag", "pass" if "<title>The Golden Wrapper" in text else "fail",
+        "document title tag present" if "<title>The Golden Wrapper" in text else "missing title tag")
+
+    qa_gated = "qa=1" in text and "GW.app.qa" in text
+    add("file.qa_gate", "pass" if qa_gated else "fail",
+        "?qa=1 helper gate present in build" if qa_gated else "no ?qa=1 helper gate found")
+
+    # The game/ directory must stay a single deliverable (checked even when an
+    # alternate .tmp/build file is under test, which is how M1 is verified).
+    game_dir = ROOT / "game"
+    html_files = sorted(p.name for p in game_dir.glob("*.html")) if game_dir.exists() else []
+    expected_game = ["the-golden-wrapper.html"]
+    add("file.single_html", "pass" if html_files == expected_game else "fail",
+        f"game/ contains exactly {expected_game[0]}" if html_files == expected_game else f"game/ html files: {html_files}")
+
+    return {"checks": checks, "info": info}
+
+
+# ---------------------------------------------------------------------------
+# Scenario: normal qa=1 run
+# ---------------------------------------------------------------------------
+def run_normal_scenario(browser: Browser, build_uri: str, fps_seconds: float, out_dir: Path) -> ScenarioReport:
+    report = ScenarioReport("normal")
+    report.url = build_uri + "?qa=1"
+    page = PageSession(browser, "normal")
+    event_start = len(page.cdp.events)
+    try:
+        page.cdp.phase = "load"
+        loaded = page.navigate(report.url)
+        report.add("page.load", "pass" if loaded else "fail",
+                   "document complete and GW.app present" if loaded else "load/ready timeout (document.readyState or GW.app)")
+        if not loaded:
+            return report
+        if not page.install_helpers():
+            report.add("page.helpers", "fail", "could not install ?qa=1 harness helpers")
+            return report
+        report.add("page.helpers", "pass", "harness helpers installed on ?qa=1 page")
+        page.bring_to_front()
+        page.pump(0.4)
+
+        app = snapshot_app(page) or {}
+        input_state = snapshot_input(page) or {}
+        ui = snapshot_ui(page) or {}
+        viewport = page.evaluate("__gwqa.viewport()") or {}
+        fit = page.evaluate("__gwqa.titleFit()") or {}
+        facts = page.evaluate("__gwqa.facts()") or {}
+        renderer = page.evaluate("__gwqa.renderer()")
+
+        report.environment = {"renderer": renderer, "gui_url": report.url}
+        report.add("page.game_ready", "pass" if app.get("renderer") else "fail",
+                   "GW.app renderer created" if app.get("renderer") else "GW.app.renderer is null")
+        report.add("page.webgl_screen_hidden", "pass" if (ui.get("webgl") or {}).get("hidden") else "fail",
+                   "no WebGL failure overlay" if (ui.get("webgl") or {}).get("hidden") else "webgl-screen visible: WebGL unavailable")
+        report.check(bool(app.get("qa")), "page.qa_gate_exposed",
+                     "GW.app.qa exposed on ?qa=1 page", "GW.app.qa missing on ?qa=1 page")
+        report.add("page.title_tag", "pass" if "The Golden Wrapper" in str(page.evaluate("document.title")) else "fail",
+                   f"document.title={page.evaluate('document.title')!r}")
+        report.add("page.ready_state", "pass" if page.evaluate("document.readyState") == "complete" else "fail",
+                   f"readyState={page.evaluate('document.readyState')}")
+
+        # -- viewport / no scrollbars -----------------------------------
+        inner = viewport.get("inner") or [0, 0]
+        de_client = viewport.get("deClient") or [0, 0]
+        de_scroll = viewport.get("deScroll") or [0, 0]
+        body_scroll = viewport.get("bodyScroll") or [0, 0]
+        canvas_rect = viewport.get("canvasRect") or [0, 0, 0, 0]
+        viewport_ok = inner == [VIEWPORT_WIDTH, VIEWPORT_HEIGHT]
+        report.add("viewport.emulated_1280x720", "pass" if viewport_ok else "fail",
+                   f"innerWidth/Height={inner}, devicePixelRatio={viewport.get('dpr')}")
+        no_scroll = de_scroll == de_client and body_scroll[0] <= inner[0] and body_scroll[1] <= inner[1]
+        report.add("viewport.no_scrollbars", "pass" if no_scroll else "fail",
+                   f"documentElement client={de_client} scroll={de_scroll}, body scroll={body_scroll}, scrollX/Y={viewport.get('scroll')}")
+        canvas_ok = (
+            abs(canvas_rect[0]) < 0.5 and abs(canvas_rect[1]) < 0.5
+            and abs(canvas_rect[2] - VIEWPORT_WIDTH) < 0.5 and abs(canvas_rect[3] - VIEWPORT_HEIGHT) < 0.5
+        )
+        report.add("viewport.canvas_fills_window", "pass" if canvas_ok else "fail",
+                   f"canvas rect={canvas_rect}, drawing buffer={viewport.get('canvasSize')}")
+
+        screen = fit.get("screen") or [0, 0, 0, 0]
+        grid = fit.get("grid")
+        screen_scroll = fit.get("screenScroll") or [0, 0]
+        screen_client = fit.get("screenClient") or [0, 0]
+        title_fits = (
+            screen[0] <= 0.5 and screen[1] <= 0.5
+            and screen[2] >= VIEWPORT_WIDTH - 0.5 and screen[3] >= VIEWPORT_HEIGHT - 0.5
+            and screen_scroll[0] <= screen_client[0] + 1 and screen_scroll[1] <= screen_client[1] + 1
+            and (grid is None or (grid[0] >= -0.5 and grid[1] >= -0.5 and grid[2] <= VIEWPORT_WIDTH + 0.5 and grid[3] <= VIEWPORT_HEIGHT + 0.5))
+        )
+        report.add("viewport.title_fits", "pass" if title_fits else "fail",
+                   f"title-screen scroll={screen_scroll} client={screen_client}, title-grid={grid}")
+        report.screenshots.append({**_save_shot(page, out_dir / f"title-{browser.name}.png", report), "label": "title"})
+
+        # -- title screen facts / menu -----------------------------------
+        report.add("title.visible", "pass" if not (ui.get("title") or {}).get("hidden") else "fail",
+                   "title overlay visible")
+        name = ui.get("titleName") or ""
+        report.check(name == "THE GOLDEN WRAPPER", "title.name", f"title name={name!r}",
+                     f"unexpected title name {name!r}")
+        subtitle = ui.get("titleSubtitle") or ""
+        report.check("Winter Concert" in subtitle, "title.subtitle",
+                     f"subtitle={subtitle!r}", f"subtitle missing 'Winter Concert': {subtitle!r}")
+        dom_facts = facts.get("dom") or {}
+        copy_facts = facts.get("copy") or {}
+        bad_dom = []
+        for fact_id, key, value in EXPECTED_FACTS:
+            actual = dom_facts.get(key)
+            if actual != value:
+                bad_dom.append(f"{fact_id} expected {value!r} got {actual!r}")
+        report.add("title.facts_dom", "pass" if not bad_dom else "fail",
+                   "F1-F5 rendered verbatim in title DOM" if not bad_dom else " | ".join(bad_dom))
+        bad_copy = []
+        for fact_id, key, value in EXPECTED_FACTS:
+            actual = copy_facts.get(key) if isinstance(copy_facts, dict) else None
+            if actual != value:
+                bad_copy.append(f"{fact_id} copy={actual!r}")
+        report.add("title.facts_copy", "pass" if not bad_copy else "fail",
+                   "GW.COPY.facts matches F1-F5" if not bad_copy else " | ".join(bad_copy))
+        play_rect = ui.get("playRect")
+        report.add("title.play_button", "pass" if play_rect and (ui.get("play") or {}).get("hidden") is False else "fail",
+                   f"PLAY rect={play_rect}")
+        report.add("title.demo_button", "pass" if ui.get("demoRect") and (ui.get("demo") or {}).get("hidden") is False else "fail",
+                   f"DEMO rect={ui.get('demoRect')}")
+        continue_hidden = bool((ui.get("cont") or {}).get("hidden"))
+        report.add("title.continue_hidden_without_save", "pass" if continue_hidden else "fail",
+                   "CONTINUE hidden (fresh profile, no save)" if continue_hidden else "CONTINUE visible without a save")
+        report.add("title.hud_hidden", "pass" if (ui.get("hud") or {}).get("hidden") else "fail",
+                   "in-game HUD hidden on title screen")
+        controls = ui.get("titleControls") or ""
+        report.check("WASD" in controls and "Mouse" in controls, "title.controls",
+                     f"controls={controls!r}", f"control hint missing WASD/Mouse: {controls!r}")
+        title_fingerprint = page.evaluate("__gwqa.domFingerprint()") or {}
+        report.environment["titleFingerprint"] = title_fingerprint
+
+        # -- FPS on title screen -----------------------------------------
+        report.fps["title"] = _measure_fps(page, fps_seconds)
+        _add_fps_check(report, "fps.title", report.fps["title"], "title screen (idle menu, scene still rendered)")
+
+        # -- PLAY click + pointer lock -----------------------------------
+        page.cdp.phase = "play"
+        page.bring_to_front()
+        if play_rect:
+            clicked_detail = _click_center(page, play_rect)
+            report.add("play.click", "pass", clicked_detail)
+        else:
+            report.add("play.click", "fail", "PLAY button rect unavailable")
+        entered = page.wait_until("!!(window.GW && GW.app && GW.app.playing)", 8, description="GW.app.playing")
+        lock = page.wait_until(
+            "(() => { const i = __gwqa.input(); return i && (i.locked || i.fallback) ? i : null; })()",
+            8, description="pointer lock or fallback",
+        )
+        ui_after = snapshot_ui(page) or {}
+        input_after = lock or snapshot_input(page) or {}
+        report.add("play.enters_game", "pass" if entered else "fail",
+                   "playing=true" if entered else "GW.app.playing never became true after PLAY")
+        report.add("play.title_hidden", "pass" if (ui_after.get("title") or {}).get("hidden") else "fail",
+                   "title overlay hidden after PLAY")
+        report.add("play.hud_visible", "pass" if not (ui_after.get("hud") or {}).get("hidden") else "fail",
+                   "HUD visible after PLAY")
+        report.add("play.pause_hidden", "pass" if (ui_after.get("pause") or {}).get("hidden") else "fail",
+                   "pause overlay hidden")
+        report.add("play.hud_initial_foil", "pass" if ui_after.get("hudFoil") == "0" else "fail",
+                   f"HUD FOIL={ui_after.get('hudFoil')!r} (expected '0')")
+        time_text = ui_after.get("hudTime") or ""
+        report.add("play.hud_initial_time", "pass" if re.fullmatch(r"0:0\d", time_text) else "fail",
+                   f"HUD TIME={time_text!r}")
+        report.add("play.hud_challenge", "pass" if "CHALLENGE 1/3" in (ui_after.get("hudChallenge") or "") else "fail",
+                   f"HUD challenge={ui_after.get('hudChallenge')!r}")
+
+        locked = bool(input_after.get("locked"))
+        fallback = bool(input_after.get("fallback"))
+        lock_element = str(input_after.get("pointerLockTag") or "")
+        lock_detail = json.dumps(input_after)
+        if not locked:
+            console_so_far = classify_events(page.cdp.events[event_start:])
+            error_text = " | ".join(e.get("text", "") for e in console_so_far.get("errors", [])[:3])
+            lock_detail = (json.dumps(input_after) + (f" | errors: {error_text}" if error_text else "")).strip()
+        report.add("play.pointer_lock", "pass" if locked else "fail",
+                   lock_detail if locked else f"pointer lock NOT acquired. {lock_detail}")
+        report.add("play.pointer_lock_target",
+                   "pass" if (not locked or lock_element in ("CANVAS", "BODY")) else "fail",
+                   f"pointerLockElement={lock_element or 'none'} (the game may lock BODY or the #game-canvas CANVAS)")
+        report.add("play.fallback_not_triggered", "pass" if not fallback or locked else "fail",
+                   "pointer lock path used" if locked else f"unexpected fallback mode: {lock_detail}")
+        page.wait_frames(0.5)
+        report.screenshots.append({**_save_shot(page, out_dir / f"play-{browser.name}.png", report), "label": "play"})
+        page.pump(0.2)
+        if locked:
+            # src/input.js skips the first mousemove after a lock change (it is a
+            # synthetic jump from wherever the cursor was).  Consume it here with a
+            # zero-delta move so the mouse-look assertions below are deterministic.
+            page.relative_mouse(0, 0)
+            page.wait_frames(0.05)
+
+        # -- synthetic mouse look / pitch clamp (only meaningful when locked)
+        can_control = bool(input_after.get("canControl"))
+        sensitivity = page_sensitivity(page)
+        limit = page_pitch_limit(page)
+        base_yaw, base_pitch = math.pi, -0.08
+        if locked:
+            page.cdp.phase = "look"
+            if set_look(page, base_yaw, base_pitch):
+                before = snapshot_player(page) or {}
+                page.relative_mouse(200, 80)
+                page.wait_frames(0.12)
+                after = snapshot_player(page) or {}
+                got_yaw = math.atan2(math.sin((after.get("yaw", 0)) - (before.get("yaw", 0))),
+                                     math.cos((after.get("yaw", 0)) - (before.get("yaw", 0))))
+                got_pitch = after.get("pitch", 0) - before.get("pitch", 0)
+                want_yaw = -200 * sensitivity
+                want_pitch = -80 * sensitivity
+                yaw_ok = abs(got_yaw - want_yaw) <= 0.015
+                pitch_ok = abs(got_pitch - want_pitch) <= 0.015
+                report.add("input.mouse_look_yaw", "pass" if yaw_ok else "fail",
+                           f"200px right -> dyaw={got_yaw:.5f} rad (expected {want_yaw:.5f}, sensitivity={sensitivity})")
+                report.add("input.mouse_look_pitch", "pass" if pitch_ok else "fail",
+                           f"80px down -> dpitch={got_pitch:.5f} rad (expected {want_pitch:.5f})")
+                # input.js clamps each look delta to +/-pitchLimit, so drive several
+                # large moves and confirm the accumulated pitch stops at the limit.
+                for _ in range(3):
+                    page.relative_mouse(0, 6000)
+                    page.wait_frames(0.05)
+                over = (snapshot_player(page) or {}).get("pitch", 0)
+                for _ in range(3):
+                    page.relative_mouse(0, -6000)
+                    page.wait_frames(0.05)
+                under = (snapshot_player(page) or {}).get("pitch", 0)
+                limit_ok = abs(over + limit) <= 0.02 and abs(under - limit) <= 0.02
+                report.add("input.pitch_clamped_80deg", "pass" if limit_ok else "fail",
+                           f"pitch after 3x+6000px={over:.4f}, after 3x-6000px={under:.4f}, limit=+/-{limit:.4f} rad")
+                set_look(page, base_yaw, base_pitch)
+            else:
+                report.add("input.mouse_look_yaw", "fail", "could not drive view to reference orientation with synthetic mouse input")
+                report.add("input.mouse_look_pitch", "fail", "could not drive view to reference orientation with synthetic mouse input")
+                report.add("input.pitch_clamped_80deg", "skip", "not attempted: view could not be controlled")
+        else:
+            for check_id in ("input.mouse_look_yaw", "input.mouse_look_pitch", "input.pitch_clamped_80deg"):
+                report.skip(check_id, f"pointer lock unavailable; mouse look not testable (fallback={fallback})")
+
+        # -- WASD movement / collision / bounds / no jump ------------------
+        if can_control:
+            page.cdp.phase = "move"
+            set_look(page, math.pi, -0.08) if locked else None
+            camera_before = page.evaluate("__gwqa.camera()")
+            player_before = snapshot_player(page) or {}
+            page.hold_key("KeyW", 500)
+            player_after = snapshot_player(page) or {}
+            camera_after = page.evaluate("__gwqa.camera()")
+            dx = player_after.get("x", 0) - player_before.get("x", 0)
+            dz = player_after.get("z", 0) - player_before.get("z", 0)
+            distance = math.hypot(dx, dz)
+            speed = float(page.evaluate("GW.TUNING.layout.player.speed"))
+            expected = speed * 0.5
+            moved_ok = 0.20 <= distance <= expected * 2.0 + 0.6
+            report.add("input.wasd_moves", "pass" if moved_ok else "fail",
+                       f"W 500ms moved {distance:.2f}m (speed {speed} m/s, expected ~{expected:.2f}m), pos=({player_after.get('x'):.2f},{player_after.get('z'):.2f})")
+            collision = page.evaluate("__gwqa.collision()") or {}
+            report.add("input.not_inside_colliders", "pass" if collision.get("insideCollider") is None else "fail",
+                       f"insideCollider={collision.get('insideCollider')}, pos={collision.get('pos')}, colliders={collision.get('colliders')}")
+            in_bounds = collision.get("inBounds")
+            report.add("input.in_room_bounds", "pass" if in_bounds else "fail",
+                       f"bounds={collision.get('bounds')}, pos={collision.get('pos')}")
+            eye_y = float(page.evaluate("GW.TUNING.layout.player.eyeY"))
+            camera_y = float(camera_before[1]) if camera_before else -1
+            report.add("input.eye_height_fixed", "pass" if abs(camera_y - eye_y) <= 1e-4 else "fail",
+                       f"camera.y={camera_y} (eyeY={eye_y} m)")
+            page.hold_key("Space", 350)
+            jump_camera = page.evaluate("__gwqa.camera()")
+            report.add("input.no_jump", "pass" if jump_camera and abs(float(jump_camera[1]) - eye_y) <= 1e-4 else "fail",
+                       f"camera.y after Space={jump_camera[1] if jump_camera else None}")
+            page.hold_key("KeyD", 2400)
+            bounds_player = snapshot_player(page) or {}
+            bounds = (page.evaluate("__gwqa.world()") or {}).get("bounds") or {}
+            limit_x = max(abs(bounds.get("minX", 0)), abs(bounds.get("maxX", 0)))
+            bounded = abs(bounds_player.get("x", 0)) <= limit_x + 0.02
+            reached = abs(abs(bounds_player.get("x", 0)) - limit_x) <= 0.3
+            report.add("input.bounds_clamp", "pass" if bounded and reached else "fail",
+                       f"D 2400ms -> x={bounds_player.get('x'):.3f}, room clamp |x|={limit_x:.3f}, bounded={bounded}, reached={reached}")
+            report.add("input.eye_height_after_moves", "pass" if abs(float((page.evaluate('__gwqa.camera()') or [0, -1])[1]) - eye_y) <= 1e-4 else "fail",
+                       "camera stays at fixed eye height while walking")
+            context = page.evaluate(
+                "(() => { const e = new MouseEvent('contextmenu', {bubbles: true, cancelable: true});"
+                " const notPrevented = document.body.dispatchEvent(e);"
+                " return {defaultPrevented: e.defaultPrevented, notPrevented: notPrevented}; })()"
+            ) or {}
+            report.add("input.contextmenu_prevented", "pass" if context.get("defaultPrevented") else "fail",
+                       f"contextmenu defaultPrevented={context.get('defaultPrevented')}")
+            # Restore a known position/orientation for the remaining checks.
+            if locked:
+                set_look(page, math.pi, -0.08)
+        else:
+            for check_id in ("input.wasd_moves", "input.not_inside_colliders", "input.in_room_bounds",
+                             "input.eye_height_fixed", "input.no_jump", "input.bounds_clamp",
+                             "input.eye_height_after_moves", "input.contextmenu_prevented"):
+                report.skip(check_id, "player cannot move: neither pointer lock nor fallback active")
+
+        # -- FPS in game --------------------------------------------------
+        report.fps["play"] = _measure_fps(page, fps_seconds)
+        _add_fps_check(report, "fps.play", report.fps["play"], "in-game (first-person view)")
+
+        # -- world readiness / drag / six-action flow ----------------------
+        page.cdp.phase = "world"
+        world = page.evaluate("__gwqa.world()") or {}
+        mesh_count = world.get("meshCount", -1)
+        report.add("world.mesh_budget", "pass" if 0 <= mesh_count <= 120 else "fail",
+                   f"scene mesh count={mesh_count} (GDD budget <=120); stats={_truncate(world.get('meshStats'))}")
+        _run_integrated_world_checks(report, page, browser, out_dir)
+
+        # -- lock-loss pause handshake (Esc equivalent, standards section 8A) --
+        if locked:
+            page.cdp.phase = "pause"
+            try:
+                page.evaluate("(() => { if (document.pointerLockElement) { document.exitPointerLock(); return true; }"
+                              " return false; })()")
+                paused = page.wait_until("!!(window.GW && GW.app && GW.app.paused)", 4, drive_frames=True)
+                pause_ui = snapshot_ui(page) or {}
+                pause_visible = not (pause_ui.get("pause") or {}).get("hidden")
+                report.add("pause.lock_loss_overlay",
+                           "pass" if paused and pause_visible else "fail",
+                           f"document.exitPointerLock() -> paused={paused}, pauseOverlayVisible={pause_visible}")
+                if paused and pause_visible and (pause_ui.get("pause") or {}).get("rect"):
+                    page.bring_to_front()
+                    _click_center(page, (pause_ui.get("pause") or {}).get("rect"))
+                    resumed = page.wait_until("!!(window.GW && GW.app && !GW.app.paused)", 6, drive_frames=True)
+                    # Lock re-acquisition is asynchronous; give the browser the full
+                    # gesture -> request -> pointerlockchange round trip.
+                    lock_state = None
+                    if resumed:
+                        lock_state = page.wait_until(
+                            "(() => { const s = GW.input.getLockState ? GW.input.getLockState() : null;"
+                            " return s && (s.locked || s.fallback) ? s : null; })()",
+                            5, drive_frames=True)
+                    report.add("pause.resume_click",
+                               "pass" if resumed and lock_state else "fail",
+                               f"click pause overlay -> resumed={bool(resumed)}, lockState={lock_state}")
+                    page.relative_mouse(0, 0)
+                    page.wait_frames(0.1)
+                else:
+                    report.skip("pause.resume_click", "pause overlay was not shown after lock loss")
+            except Exception:
+                report.add("pause.harness_error", "fail", traceback.format_exc(limit=4))
+        else:
+            report.skip("pause.lock_loss_overlay", "pointer lock not acquired in this run")
+            report.skip("pause.resume_click", "pointer lock not acquired in this run")
+
+        # -- closing network/resource assertions --------------------------
+        page.cdp.phase = "final"
+        page.pump(0.4)
+        resources = page.evaluate("performance.getEntriesByType('resource').map((e) => e.name)") or []
+        report.add("page.no_resource_entries", "pass" if not resources else "fail",
+                   f"resource timing entries={resources}")
+        report.check(bool(app.get("renderer")), "page.webgl", "WebGL renderer available",
+                     "no WebGL renderer (webgl-screen path)")
+    except Exception:
+        report.add("scenario.harness_error", "fail", traceback.format_exc(limit=6))
+    finally:
+        try:
+            page.pump(0.3)
+        except Exception:
+            pass
+        report.console = classify_events(page.cdp.events[event_start:])
+        add_console_checks(report, "normal", report.console)
+        page.close()
+    return report
+
+
+def _click_center(page: PageSession, rect: list[float] | None) -> str:
+    if not rect:
+        raise RuntimeError("cannot click: rect missing")
+    x = rect[0] + rect[2] / 2.0
+    y = rect[1] + rect[3] / 2.0
+    page.bring_to_front()
+    page.click(x, y)
+    return f"clicked at ({x:.1f}, {y:.1f})"
+
+
+def _measure_fps(page: PageSession, seconds: float) -> dict:
+    result = page.evaluate(f"__gwqa.fps({int(seconds * 1000)})", await_promise=True, timeout=90) or {}
+    page.pump(0.1)
+    renderer = page.evaluate("__gwqa.renderer()") or {}
+    return {
+        "fps": round(float(result.get("fps", 0.0)), 2),
+        "frames": result.get("frames"),
+        "elapsedMs": round(float(result.get("elapsedMs", 0.0)), 1),
+        "method": f"requestAnimationFrame count over {seconds:.1f}s; headless-new is not vsync-limited",
+        "renderer": renderer.get("unmaskedRenderer") or renderer.get("renderer"),
+        "gpuMode": classify_gpu(renderer),
+        "pixelRatio": renderer.get("pixelRatio"),
+        "drawingBuffer": renderer.get("drawingBufferSize"),
+    }
+
+
+def classify_gpu(renderer: dict | None) -> str:
+    text = " ".join(str(renderer.get(k) or "") for k in ("unmaskedRenderer", "unmaskedVendor", "renderer")) if renderer else ""
+    lowered = text.lower()
+    if "swiftshader" in lowered:
+        return "software (SwiftShader)"
+    if "angle" in lowered or "direct3d" in lowered:
+        return "hardware (ANGLE/D3D11 via headless)"
+    if "llvmpipe" in lowered:
+        return "software (llvmpipe)"
+    return "unknown"
+
+
+def _add_fps_check(report: ScenarioReport, check_id: str, fps: dict, context: str) -> None:
+    value = float(fps.get("fps") or 0.0)
+    detail = (
+        f"{value:.1f} fps over {fps.get('elapsedMs')}ms ({fps.get('frames')} frames) {context}; "
+        f"renderer={fps.get('renderer')!r}; mode={fps.get('gpuMode')}; pixelRatio={fps.get('pixelRatio')}"
+    )
+    if value >= MIN_FPS:
+        report.add(check_id, "pass", detail)
+    else:
+        report.add(check_id, "fail", f"below {MIN_FPS:.0f} fps (headless not vsync-limited; investigate): " + detail)
+
+
+def _save_shot(page: PageSession, path: Path, report: ScenarioReport) -> dict:
+    try:
+        size = page.screenshot(path)
+    except Exception as exc:
+        report.add(f"screenshot.{path.stem}", "fail", f"screenshot failed: {exc}")
+        return {"path": _relative(path), "bytes": 0}
+    report.add(f"screenshot.{path.stem}", "pass", f"{_relative(path)} ({size:,} bytes)")
+    return {"path": _relative(path), "bytes": size}
+
+
+def _approach_crate(page: PageSession, target_distance: float = 1.8) -> list[float] | None:
+    """Walk to the table edge and strafe until the crate is comfortably in reach.
+
+    Uses the live crate position instead of frozen layout numbers so retuned
+    stations keep working.  yaw=PI means D strafes towards -x and A towards +x.
+    """
+    page.hold_key("KeyW", 1500)  # table AABB stops the player at the edge
+    crate = page.evaluate("__gwqa.cratePos()")
+    for _ in range(8):
+        player = snapshot_player(page) or {}
+        crate = page.evaluate("__gwqa.cratePos()") or crate
+        if not crate or player.get("x") is None:
+            return crate
+        distance = math.hypot(float(crate[0]) - float(player["x"]), float(crate[2]) - float(player["z"]))
+        if distance <= target_distance:
+            return crate
+        key = "KeyD" if float(crate[0]) < float(player["x"]) else "KeyA"
+        page.hold_key(key, 200)
+    return page.evaluate("__gwqa.cratePos()")
+
+
+def _walk_to_pallet(page: PageSession) -> list[float] | None:
+    page.evaluate("(() => { if (GW.interaction && GW.interaction.reset) GW.interaction.reset(GW.app.state); return true; })()")
+    page.wait_frames(0.2)
+    return _approach_crate(page)
+
+
+def _left_click(page: PageSession) -> None:
+    page.mouse_press("left")
+    page.mouse_release("left")
+
+
+def _wait_idle(page: PageSession, timeout: float = 6.0) -> bool:
+    return bool(page.wait_until(
+        "(() => { const i = GW.interaction; if (!i || typeof i.isBusy !== 'function') return true;"
+        " return i.isBusy() ? null : true; })()",
+        timeout, drive_frames=True,
+    ))
+
+
+def _zone_center(zone: dict) -> tuple[float, float]:
+    return ((float(zone["minX"]) + float(zone["maxX"])) / 2.0,
+            (float(zone["minZ"]) + float(zone["maxZ"])) / 2.0)
+
+
+def _clamped_to_table(point: list[float] | None, rect: dict, inset: float = 0.06, eps: float = 0.03) -> bool:
+    if not point:
+        return False
+    return (
+        rect["minX"] + inset - eps <= point[0] <= rect["maxX"] - inset + eps
+        and rect["minZ"] + inset - eps <= point[2] <= rect["maxZ"] - inset + eps
+    )
+
+
+def _in_zone(point: list[float] | None, zone: dict, margin: float = 0.12) -> bool:
+    if not point or not zone:
+        return False
+    return (zone["minX"] - margin <= point[0] <= zone["maxX"] + margin
+            and zone["minZ"] - margin <= point[2] <= zone["maxZ"] + margin)
+
+
+def _wait_phase(page: PageSession, phase: str, timeout: float = 5.0):
+    return page.wait_until(
+        f"(() => {{ const r = GW.interaction && GW.interaction.getRig ? GW.interaction.getRig() : null;"
+        f" return r && r.phase === '{phase}' ? r : null; }})()",
+        timeout, drive_frames=True,
+    )
+
+
+def _aim_and_prompt(page: PageSession, target: list[float], tolerance: float = 0.009, timeout: float = 3.0):
+    """Point the crosshair at a world position and return (prompt, hit)."""
+    if not target:
+        return None, None
+    aim_at(page, target, tolerance=tolerance)
+    page.wait_frames(0.1)
+    prompt = page.wait_until("(() => { const p = GW.interaction.getPrompt(); return p || null; })()",
+                              timeout, drive_frames=True)
+    return prompt, page.evaluate("__gwqa.hit()")
+
+
+def _run_integrated_world_checks(report: ScenarioReport, page: PageSession, browser: Browser, out_dir: Path) -> None:
+    """M1 integrated build: world API, right-button drag clamp and the six-action flow."""
+    name = browser.name
+    expected_fns = {"getInteractables", "getCrate", "getTray", "getBars", "getPress"}
+    world = page.evaluate("__gwqa.world()") or {}
+    have = set(world.get("fns") or [])
+    rect = world.get("tableRect")
+    zones = world.get("zones") or {}
+    top_y = world.get("tableTopY")
+    zone_names = {"pallet", "pry", "tear", "press"}
+    api_ok = (expected_fns.issubset(have) and bool(rect) and isinstance(top_y, (int, float))
+              and zone_names.issubset(set(zones)))
+    action_checks = (
+        "world.api", "world.table_rect", "world.zones", "world.spawn", "world.objects_built",
+        "world.interactables_initial", "world.crate_initial", "world.lid_closed_initial",
+        "world.tray_hidden_initial",
+        "drag.hover_prompt", "drag.hover_hit", "drag.begin", "drag.follows_cursor",
+        "drag.clamped_to_table", "drag.release_into_pry_zone", "drag.clamped_outward",
+        "drag.stays_after_release", "drag.return_to_pry_zone",
+        "actions.prompt_pry", "actions.pry", "actions.prompt_lift", "actions.lift",
+        "actions.tray_and_bars_visible", "actions.pick_slots", "actions.pick_prompts",
+        "actions.tear_prompts", "actions.torn_count", "actions.chocolates_landed",
+        "actions.prompt_recycle", "actions.tray_drag", "actions.tray_clamped",
+        "actions.press_started", "actions.foil_plus_3", "actions.hud_foil",
+        "actions.c1_progress", "actions.rig_reset", "actions.crate_back_on_pallet",
+    )
+    if not api_ok:
+        reason = (f"world API not ready: fns={sorted(have)}, interactables={world.get('interactables')}, "
+                  f"tableRect={bool(rect)}, tableTopY={top_y}, zones={sorted(zones)}")
+        for check_id in action_checks:
+            report.skip(check_id, reason)
+        return
+
+    copy_prompts = page.evaluate(
+        "({drag: GW.COPY.prompt.drag, pry: GW.COPY.prompt.pry, lift: GW.COPY.prompt.lift,"
+        " pick: GW.COPY.prompt.pick, tear: GW.COPY.prompt.tear, recycle: GW.COPY.prompt.recycle})"
+    ) or {}
+
+    # -- world API / layout contract ---------------------------------
+    report.add("world.api", "pass", f"fns={sorted(have)}")
+    expected_rect = {"minX": -2.8, "maxX": 2.8, "minZ": -0.55, "maxZ": 0.55}
+    rect_ok = all(abs(float(rect[key]) - value) <= 1e-6 for key, value in expected_rect.items())
+    report.add("world.table_rect", "pass" if rect_ok else "fail",
+               f"tableRect={rect}, tableTopY={top_y} (expected {expected_rect}, 0.95)")
+    # Zones are verified against their own stations and the table footprint rather
+    # than frozen numbers, so world-dev can retune the layout without breaking QA.
+    stations = world.get("stations") or {}
+    station_for_zone = {"pallet": "pallet", "pry": "pry", "tear": "tearPad", "press": "press"}
+    zone_problems = []
+    for zone_name in ("pallet", "pry", "tear", "press"):
+        zone = zones.get(zone_name)
+        if not zone:
+            zone_problems.append(f"{zone_name} missing")
+            continue
+        if not (zone["minX"] < zone["maxX"] and zone["minZ"] < zone["maxZ"]):
+            zone_problems.append(f"{zone_name} inverted")
+        if (zone["minX"] < expected_rect["minX"] - 1e-6 or zone["maxX"] > expected_rect["maxX"] + 1e-6
+                or zone["minZ"] < expected_rect["minZ"] - 1e-6 or zone["maxZ"] > expected_rect["maxZ"] + 1e-6):
+            zone_problems.append(f"{zone_name} outside table")
+        station = stations.get(station_for_zone[zone_name])
+        if station:
+            # 0.12 m is the release tolerance interaction.js uses for zones.
+            if not (zone["minX"] - 0.15 <= station.get("x", 99) <= zone["maxX"] + 0.15
+                    and zone["minZ"] - 0.15 <= station.get("z", 99) <= zone["maxZ"] + 0.15):
+                zone_problems.append(f"station {station_for_zone[zone_name]} not in {zone_name} zone")
+    report.add("world.zones", "pass" if not zone_problems else "fail",
+               f"zones={json.dumps(zones)}; stations={json.dumps(stations)}; problems={zone_problems}")
+    spawn = world.get("spawn") or {}
+    spawn_ok = (
+        abs(float(spawn.get("x", 99))) <= 1e-6
+        and abs(float(spawn.get("z", 0)) + 1.75) <= 0.05
+        and abs(abs(float(spawn.get("yaw", 0))) - math.pi) <= 0.05
+    )
+    report.add("world.spawn", "pass" if spawn_ok else "fail", f"spawn={spawn}")
+    report.add("world.objects_built", "pass" if world.get("built") is True else "fail",
+               f"objects.isBuilt()={world.get('built')}")
+    types = world.get("interactableTypes") or []
+    count = world.get("interactables", -1)
+    report.add("world.interactables_initial",
+               "pass" if count >= 2 and "crate" in types and "press" in types else "fail",
+               f"interactables={count} types={types} (crate + press before the tray exists)")
+    crate = world.get("crate")
+    rig = world.get("rig") or {}
+    pallet_station = stations.get("pallet") or {"x": -2.25, "z": 0}
+    crate_ok = (bool(crate)
+                and abs(float(crate[0]) - float(pallet_station.get("x", 0))) <= 0.25
+                and abs(float(crate[2]) - float(pallet_station.get("z", 0))) <= 0.2)
+    report.add("world.crate_initial", "pass" if crate_ok else "fail",
+               f"crate={crate} (live pallet station is {pallet_station})")
+    report.add("world.lid_closed_initial", "pass" if not rig.get("lidOpen") and not rig.get("lidOpening") else "fail",
+               f"lidOpen={rig.get('lidOpen')}, lidOpening={rig.get('lidOpening')}")
+    report.add("world.tray_hidden_initial", "pass" if not rig.get("trayVisible") else "fail",
+               f"trayVisible={rig.get('trayVisible')}, trayState={rig.get('trayState')}")
+
+    # -- walk to the pallet side and grab the crate --------------------
+    try:
+        crate = _walk_to_pallet(page)
+        player = snapshot_player(page) or {}
+        world = page.evaluate("__gwqa.world()") or {}
+        crate = world.get("crate") or crate
+        prompt, hit = _aim_and_prompt(page, crate)
+        report.add("drag.hover_prompt", "pass" if prompt == copy_prompts.get("drag") else "fail",
+                   f"player={player}, prompt={prompt!r} (expected {copy_prompts.get('drag')!r})")
+        report.add("drag.hover_hit", "pass" if hit and hit.get("type") in ("crate", "lid") else "fail",
+                   f"hit={hit}")
+        report.screenshots.append({**_save_shot(page, out_dir / f"rig-1-grip-{name}.png", report), "label": "rig-grip"})
+        page.mouse_press("right")
+        dragging = page.wait_until("!!(GW.world.drag && GW.world.drag.isDragging())", 2, drive_frames=True)
+        report.add("drag.begin", "pass" if dragging else "fail",
+                   f"right press on crate -> dragActive={bool(dragging)}")
+        if not dragging:
+            page.mouse_release("right")
+            for check_id in action_checks:
+                if check_id.startswith(("drag.follows", "drag.clamped", "drag.release", "drag.stays",
+                                        "drag.return", "actions.")):
+                    report.skip(check_id, "right-button drag never began")
+            return
+
+        pry_zone = zones.get("pry") or {"minX": -1.5, "maxX": -0.8, "minZ": -0.35, "maxZ": 0.35}
+        target = _zone_center(pry_zone)
+        final, samples = drag_object_to(page, "__gwqa.cratePos()", target, float(top_y))
+        travel = math.hypot(final[0] - samples[0][0], final[2] - samples[0][2]) if final and samples else 0.0
+        report.add("drag.follows_cursor", "pass" if travel >= 0.4 else "fail",
+                   f"crate travelled {travel:.2f}m while dragging, final={final}")
+        report.add("drag.clamped_to_table", "pass" if samples and all(_clamped_to_table(s, rect) for s in samples) else "fail",
+                   f"tableRect={rect} inset=0.06, samples={[[round(s[0], 3), round(s[2], 3)] for s in samples]}")
+        page.mouse_release("right")
+        phase = _wait_phase(page, "PRY_ZONE", 5)
+        page.wait_frames(0.7)  # let the snap tween settle
+        crate = page.evaluate("__gwqa.cratePos()")
+        report.add("drag.release_into_pry_zone",
+                   "pass" if phase and _in_zone(crate, pry_zone) else "fail",
+                   f"phase={phase!r}, crate={crate}, pryZone={pry_zone}")
+        report.screenshots.append({**_save_shot(page, out_dir / f"rig-2-pry-zone-{name}.png", report), "label": "rig-pry-zone"})
+
+        # -- clamp: drag far past the table end; the crate must stay on it
+        _wait_idle(page)
+        aim_at(page, crate or page.evaluate("__gwqa.cratePos()"))
+        page.wait_frames(0.1)
+        page.mouse_press("right")
+        dragging = page.wait_until("!!(GW.world.drag && GW.world.drag.isDragging())", 2, drive_frames=True)
+        if dragging:
+            final, samples = drag_object_to(page, "__gwqa.cratePos()", (-5.0, 0.0), float(top_y),
+                                            tolerance=0.03, iterations=12)
+            clamp_ok = bool(samples) and all(_clamped_to_table(s, rect) for s in samples)
+            edge_ok = bool(final) and final[0] <= float(rect["minX"]) + 0.06 + 0.05
+            report.add("drag.clamped_outward", "pass" if clamp_ok and edge_ok else "fail",
+                       f"target=(-5,0), final={final}, clamped={clamp_ok}, reachedLeftEdge={edge_ok}, rect={rect}")
+            page.mouse_release("right")
+            page.wait_frames(0.6)
+            after = page.evaluate("__gwqa.cratePos()")
+            stable = bool(final and after and math.hypot(after[0] - final[0], after[2] - final[2]) < 0.03)
+            report.add("drag.stays_after_release",
+                       "pass" if stable and _clamped_to_table(after, rect) else "fail",
+                       f"released={final}, 0.6s later={after}")
+            # bring it back for the manual sequence
+            _wait_idle(page)
+            aim_at(page, after or page.evaluate("__gwqa.cratePos()"))
+            page.wait_frames(0.1)
+            page.mouse_press("right")
+            dragging = page.wait_until("!!(GW.world.drag && GW.world.drag.isDragging())", 2, drive_frames=True)
+            if dragging:
+                final, _samples = drag_object_to(page, "__gwqa.cratePos()", _zone_center(pry_zone), float(top_y))
+                page.mouse_release("right")
+                phase = _wait_phase(page, "PRY_ZONE", 5)
+                page.wait_frames(0.7)
+                report.add("drag.return_to_pry_zone", "pass" if phase else "fail",
+                           f"phase={phase!r}, crate={page.evaluate('__gwqa.cratePos()')}")
+            else:
+                report.skip("drag.return_to_pry_zone", "could not begin the second drag")
+        else:
+            page.mouse_release("right")
+            report.skip("drag.clamped_outward", "could not begin the outward clamp drag")
+            report.skip("drag.stays_after_release", "could not begin the outward clamp drag")
+            report.skip("drag.return_to_pry_zone", "could not begin the outward clamp drag")
+    except Exception:
+        report.add("drag.harness_error", "fail", traceback.format_exc(limit=6))
+
+    # -- six manual actions -------------------------------------------
+    try:
+        _rig_flow_six_actions(report, page, name, out_dir, copy_prompts, zones, rect,
+                              float(top_y), world.get("stations") or {})
+    except Exception:
+        report.add("actions.harness_error", "fail", traceback.format_exc(limit=6))
+        for check_id in action_checks:
+            if check_id.startswith("actions.") and not any(c["id"] == check_id for c in report.checks):
+                report.skip(check_id, "aborted after harness error (see actions.harness_error)")
+
+
+def _rig_flow_six_actions(report: ScenarioReport, page: PageSession, name: str, out_dir: Path,
+                          copy_prompts: dict, zones: dict, rect: dict, top_y: float,
+                          stations: dict | None = None) -> None:
+    """pry -> lift -> pick x3 -> tear x3 -> drag tray into press -> +3 FOIL -> reset."""
+    stations = stations or {}
+    shots = report.screenshots
+    # The crate must be sitting in the pry zone from the drag checks.
+    phase = _wait_phase(page, "PRY_ZONE", 5)
+    page.wait_frames(0.5)
+    crate = page.evaluate("__gwqa.cratePos()")
+    report.add("actions.crate_in_pry_zone", "pass" if phase else "fail",
+               f"crate ready in pry zone at {crate} (phase={phase!r})")
+    if not phase:
+        for check_id in ("actions.prompt_pry", "actions.pry", "actions.prompt_lift", "actions.lift",
+                         "actions.tray_and_bars_visible", "actions.pick_slots", "actions.pick_prompts",
+                         "actions.tear_prompts", "actions.torn_count", "actions.chocolates_landed",
+                         "actions.prompt_recycle", "actions.tray_drag", "actions.tray_clamped",
+                         "actions.press_started", "actions.foil_plus_3", "actions.hud_foil",
+                         "actions.c1_progress", "actions.rig_reset", "actions.crate_back_on_pallet"):
+            report.skip(check_id, "crate never reached the pry zone")
+        return
+
+    # 2. PRY OPEN (left click)
+    prompt, hit = _aim_and_prompt(page, crate)
+    report.add("actions.prompt_pry", "pass" if prompt == copy_prompts.get("pry") else "fail",
+               f"prompt={prompt!r} (expected {copy_prompts.get('pry')!r}), hit={hit}")
+    shots.append({**_save_shot(page, out_dir / f"rig-3-pry-{name}.png", report), "label": "rig-pry"})
+    _left_click(page)
+    phase = _wait_phase(page, "LID_OPEN", 5)
+    report.add("actions.pry", "pass" if phase else "fail", f"phase after left click={phase!r}")
+    _wait_idle(page)
+
+    # 3. LIFT TRAY (left click)
+    prompt, hit = _aim_and_prompt(page, page.evaluate("__gwqa.cratePos()"))
+    report.add("actions.prompt_lift", "pass" if prompt == copy_prompts.get("lift") else "fail",
+               f"prompt={prompt!r} (expected {copy_prompts.get('lift')!r}), hit={hit}")
+    _left_click(page)
+    phase = _wait_phase(page, "TRAY_ON_TABLE", 5)
+    report.add("actions.lift", "pass" if phase else "fail", f"phase after left click={phase!r}")
+    _wait_idle(page)
+    # Side-step right along the table edge: the open crate sits in the pry zone on
+    # the left and would otherwise occlude the left-most bar.
+    page.hold_key("KeyA", 340)
+    world = page.evaluate("__gwqa.world()") or {}
+    tray = world.get("tray")
+    bars = world.get("bars") or []
+    types = world.get("interactableTypes") or []
+    visible_ok = bool(tray) and len(bars) == 3 and (world.get("rig") or {}).get("trayVisible") is True and len(types) >= 5
+    report.add("actions.tray_and_bars_visible", "pass" if visible_ok else "fail",
+               f"interactables={world.get('interactables')} types={types}, bars={len(bars)}, trayVisible={(world.get('rig') or {}).get('trayVisible')}")
+    if tray:
+        aim_at(page, tray)
+        page.wait_frames(0.25)
+        shots.append({**_save_shot(page, out_dir / f"rig-4-tray-{name}.png", report), "label": "rig-tray"})
+
+    # 4+5. PICK BAR x3 then TEAR WRAPPER x3
+    pick_prompts_ok = 0
+    tear_prompts_ok = 0
+    picked_count = 0
+    torn_count = 0
+    for index in range(3):
+        bars = page.evaluate("__gwqa.bars()") or []
+        if index >= len(bars) or not bars[index]:
+            break
+        prompt, hit = _aim_and_prompt(page, bars[index])
+        pick_ok = prompt == copy_prompts.get("pick")
+        pick_prompts_ok += 1 if pick_ok else 0
+        if pick_ok:
+            _left_click(page)
+            picked = page.wait_until(
+                f"(() => {{ const r = __gwqa.rig(); return r && r.bars[{index}] && r.bars[{index}].picked ? true : null; }})()",
+                5, drive_frames=True)
+        else:
+            picked = False
+            report.add(f"actions.pick_prompt_{index + 1}", "fail",
+                       f"bar {index}: prompt={prompt!r} (expected {copy_prompts.get('pick')!r}), hit={hit}, "
+                       f"barPos={bars[index]}, player={snapshot_player(page)}")
+        picked_count += 1 if picked else 0
+        _wait_idle(page)
+        bars = page.evaluate("__gwqa.bars()") or []
+        if index >= len(bars) or not bars[index]:
+            continue
+        prompt, hit = _aim_and_prompt(page, bars[index])
+        tear_ok = prompt == copy_prompts.get("tear")
+        tear_prompts_ok += 1 if tear_ok else 0
+        if tear_ok:
+            _left_click(page)
+            torn = page.wait_until(
+                f"(() => {{ const r = __gwqa.rig(); return r && r.bars[{index}] && r.bars[{index}].torn ? true : null; }})()",
+                5, drive_frames=True)
+        else:
+            torn = False
+            report.add(f"actions.tear_prompt_{index + 1}", "fail",
+                       f"bar {index}: prompt={prompt!r} (expected {copy_prompts.get('tear')!r}), hit={hit}, "
+                       f"barPos={bars[index]}, player={snapshot_player(page)}")
+        torn_count += 1 if torn else 0
+        _wait_idle(page)
+        page.wait_frames(0.35)
+    report.add("actions.pick_slots", "pass" if picked_count == 3 else "fail",
+               f"{picked_count}/3 bars picked")
+    report.add("actions.pick_prompts", "pass" if pick_prompts_ok == 3 else "fail",
+               f"{pick_prompts_ok}/3 PICK BAR prompts")
+    report.add("actions.tear_prompts", "pass" if tear_prompts_ok == 3 else "fail",
+               f"{tear_prompts_ok}/3 TEAR WRAPPER prompts")
+    report.add("actions.torn_count", "pass" if torn_count == 3 else "fail",
+               f"{torn_count}/3 wrappers torn")
+    dropped = page.wait_until(
+        "(() => { const w = __gwqa.world(); const s = w && w.barStates;"
+        " return s && s.length === 3 && s.every((x) => x === 'dropped') ? s : null; })()",
+        4, drive_frames=True)
+    report.add("actions.chocolates_landed", "pass" if dropped else "fail",
+               f"barStates={page.evaluate('(__gwqa.world() || {}).barStates')}")
+    tray = page.evaluate("__gwqa.trayPos()")
+    if tray:
+        aim_at(page, tray)
+        page.wait_frames(0.2)
+    shots.append({**_save_shot(page, out_dir / f"rig-5-torn-{name}.png", report), "label": "rig-torn"})
+
+    # 6. DRAG TRAY TO THE PRESS
+    prompt, hit = _aim_and_prompt(page, page.evaluate("__gwqa.trayPos()"))
+    report.add("actions.prompt_recycle", "pass" if prompt == copy_prompts.get("recycle") else "fail",
+               f"prompt={prompt!r} (expected {copy_prompts.get('recycle')!r}), hit={hit}")
+    press_zone = zones.get("press") or {"minX": 1.85, "maxX": 2.35, "minZ": -0.38, "maxZ": 0.38}
+    page.mouse_press("right")
+    dragging = page.wait_until("!!(GW.world.drag && GW.world.drag.isDragging())", 2, drive_frames=True)
+    if dragging:
+        target = _zone_center(press_zone)
+        final, samples = drag_object_to(page, "__gwqa.trayPos()", target, top_y, tolerance=0.05, iterations=12)
+        clamped = bool(samples) and all(_clamped_to_table(s, rect) for s in samples)
+        page.mouse_release("right")
+        phase = _wait_phase(page, "PRESSING", 5)
+        report.add("actions.tray_drag", "pass" if final and _in_zone(final, press_zone) else "fail",
+                   f"tray={final}, pressZone={press_zone}, phase={phase!r}")
+        report.add("actions.tray_clamped", "pass" if clamped else "fail",
+                   f"samples={[[round(s[0], 3), round(s[2], 3)] for s in samples]}")
+        report.add("actions.press_started", "pass" if phase else "fail", f"phase={phase!r}")
+    else:
+        page.mouse_release("right")
+        for check_id in ("actions.tray_drag", "actions.tray_clamped", "actions.press_started"):
+            report.skip(check_id, "right-button drag on the tray did not begin")
+    shots.append({**_save_shot(page, out_dir / f"rig-6-press-{name}.png", report), "label": "rig-press"})
+
+    # FOIL +3 on the piston strike, HUD update, challenge progress, rig reset
+    foil_before = page.evaluate("__gwqa.foil()")
+    foil_before = int(foil_before) if isinstance(foil_before, (int, float)) else 0
+    foil_after = page.wait_until(
+        f"(() => {{ const f = __gwqa.foil(); return (typeof f === 'number' && f >= {foil_before + 3}) ? f : null; }})()",
+        10, drive_frames=True)
+    report.add("actions.foil_plus_3", "pass" if foil_after == foil_before + 3 else "fail",
+               f"FOIL {foil_before} -> {foil_after} (expected +3)")
+    if foil_after is not None:
+        expected_hud = str(int(foil_after))
+        hud_ok = page.wait_until(
+            f"(() => {{ const u = __gwqa.ui(); return u && u.hudFoil === '{expected_hud}' ? true : null; }})()",
+            3, drive_frames=True)
+        report.add("actions.hud_foil", "pass" if hud_ok else "fail",
+                   f"HUD FOIL={page.evaluate('__gwqa.ui().hudFoil')!r} (expected {expected_hud!r})")
+    else:
+        report.skip("actions.hud_foil", "FOIL never increased")
+    total = page.evaluate("GW.TUNING.challenge1Bars")
+    ui = snapshot_ui(page) or {}
+    progress = f"{int(foil_after or 0)}/{int(total or 15)}"
+    report.add("actions.c1_progress", "pass" if progress in (ui.get("hudChallenge") or "") else "fail",
+               f"HUD challenge={ui.get('hudChallenge')!r} (expected progress {progress})")
+    reset = _wait_phase(page, "PALLET", 12)
+    page.wait_frames(0.4)
+    crate = page.evaluate("__gwqa.cratePos()")
+    pallet = stations.get("pallet") or {"x": -2.25, "z": 0}
+    pallet_ok = (bool(crate)
+                 and abs(float(crate[0]) - float(pallet.get("x", 0))) <= 0.25
+                 and abs(float(crate[2]) - float(pallet.get("z", 0))) <= 0.2)
+    report.add("actions.rig_reset", "pass" if reset else "fail",
+               f"phase after press cycles back to PALLET: {reset!r}")
+    report.add("actions.crate_back_on_pallet", "pass" if pallet_ok else "fail",
+               f"crate={crate} (live pallet station is {pallet})")
+    shots.append({**_save_shot(page, out_dir / f"rig-7-reset-{name}.png", report), "label": "rig-reset"})
+
+
+
+# ---------------------------------------------------------------------------
+# Scenario: qa gate must be absent without ?qa=1 (and markup unchanged)
+# ---------------------------------------------------------------------------
+GATING_PROBE = r"""
+(() => {
+  const root = document.getElementById('game-root');
+  const title = document.getElementById('title-screen');
+  const fps = window.__gwqa;
+  return {
+    qaApi: typeof (window.GW && window.GW.app && window.GW.app.qa),
+    helperInstalled: !!fps,
+    rootChildren: root ? root.children.length : -1,
+    bodyChildren: document.body ? document.body.children.length : -1,
+    titleText: title ? (title.textContent || '').replace(/\s+/g, ' ').trim() : '',
+    titleVisible: title ? !title.hidden : false,
+    qaMarkers: document.querySelectorAll('[data-qa], [id^="qa-"], [class*="qa-"]').length,
+    readyState: document.readyState,
+  };
+})()
+"""
+
+
+def run_gating_scenario(browser: Browser, build_uri: str, normal_fingerprint: dict | None) -> ScenarioReport:
+    report = ScenarioReport("gating")
+    report.url = build_uri
+    page = PageSession(browser, "gating")
+    event_start = len(page.cdp.events)
+    try:
+        page.cdp.phase = "load"
+        loaded = page.navigate(build_uri)
+        report.add("gating.load", "pass" if loaded else "fail",
+                   "no-query build loaded" if loaded else "load timeout without ?qa=1")
+        if not loaded:
+            return report
+        page.pump(0.3)
+        probe = page.evaluate(GATING_PROBE) or {}
+        report.add("gating.qa_api_absent", "pass" if probe.get("qaApi") == "undefined" else "fail",
+                   f"typeof GW.app.qa={probe.get('qaApi')!r} without ?qa=1"
+                   + ("" if probe.get("qaApi") == "undefined" else " - test helpers leak into normal play"))
+        report.add("gating.title_visible", "pass" if probe.get("titleVisible") else "fail",
+                   "title screen visible without ?qa=1")
+        report.add("gating.no_qa_dom", "pass" if probe.get("qaMarkers") == 0 else "fail",
+                   f"qa DOM markers={probe.get('qaMarkers')}")
+        if normal_fingerprint:
+            same = (
+                probe.get("rootChildren") == normal_fingerprint.get("rootChildren")
+                and probe.get("bodyChildren") == normal_fingerprint.get("bodyChildren")
+                and probe.get("titleText") == normal_fingerprint.get("titleText")
+            )
+            report.add("gating.markup_identical_to_qa_page", "pass" if same else "fail",
+                       f"qa=1 fingerprint={_truncate(normal_fingerprint, 400)} | plain fingerprint={_truncate(probe, 400)}")
+        else:
+            report.skip("gating.markup_identical_to_qa_page", "normal-scenario fingerprint unavailable")
+    except Exception:
+        report.add("scenario.harness_error", "fail", traceback.format_exc(limit=6))
+    finally:
+        try:
+            page.pump(0.2)
+        except Exception:
+            pass
+        report.console = classify_events(page.cdp.events[event_start:])
+        add_console_checks(report, "gating", report.console)
+        page.close()
+    return report
+
+
+# ---------------------------------------------------------------------------
+# Scenario: forced pointer-lock failure -> keyboard fallback
+# ---------------------------------------------------------------------------
+def run_fallback_scenario(browser: Browser, build_uri: str, out_dir: Path) -> ScenarioReport:
+    report = ScenarioReport("fallback")
+    report.url = build_uri + "?qa=1"
+    page = PageSession(browser, "fallback")
+    event_start = len(page.cdp.events)
+    try:
+        page.cdp.phase = "inject"
+        page.cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": FORCE_LOCK_FAILURE_JS})
+        page.cdp.phase = "load"
+        loaded = page.navigate(report.url)
+        report.add("fallback.load", "pass" if loaded else "fail",
+                   "build loaded with forced pointer-lock failure hook" if loaded else "load timeout")
+        if not loaded:
+            return report
+        page.install_helpers()
+        page.pump(0.3)
+        patch_error = page.evaluate("window.__qaPatchError || null")
+        report.add("fallback.injection", "pass" if not patch_error else "fail",
+                   "requestPointerLock override installed" if not patch_error else f"patch failed: {patch_error}")
+        ui = snapshot_ui(page) or {}
+        page.cdp.phase = "play"
+        page.bring_to_front()
+        if ui.get("playRect"):
+            _click_center(page, ui.get("playRect"))
+        else:
+            report.add("fallback.play_click", "fail", "PLAY button rect unavailable")
+        fallback_state = page.wait_until(
+            "(() => { const i = __gwqa.input(); return i && i.fallback ? i : null; })()", 8,
+            description="fallback mode after rejected pointer lock")
+        page.pump(0.2)
+        input_state = fallback_state or snapshot_input(page) or {}
+        forced = page.evaluate("window.__qaForcedLock ? {calls: window.__qaForcedLock.calls} : null") or {}
+        app = snapshot_app(page) or {}
+        ui_after = snapshot_ui(page) or {}
+        report.add("fallback.enters_game", "pass" if app.get("playing") else "fail",
+                   f"playing={app.get('playing')}, paused={app.get('paused')}")
+        report.add("fallback.triggered", "pass" if input_state.get("fallback") else "fail",
+                   f"isFallback={input_state.get('fallback')}, requestPointerLock calls={forced.get('calls')}, "
+                   f"debugLog={json.dumps(input_state.get('debugLog'))}")
+        report.add("fallback.not_locked", "pass" if not input_state.get("locked") else "fail",
+                   f"pointerLockElement={input_state.get('pointerLockTag')}, locked={input_state.get('locked')}")
+        hint_text = ((page.evaluate("GW.COPY.errors.pointerLock") or "") if page.evaluate("!!(GW.COPY && GW.COPY.errors)") else "")
+        hint_ok = input_state.get("hintShown") and ui_after.get("toastVisible") and ui_after.get("toast") == hint_text
+        report.add("fallback.hint_once", "pass" if hint_ok else "fail",
+                   f"hintShown={input_state.get('hintShown')}, toast={ui_after.get('toast')!r}, expected={hint_text!r}, "
+                   f"visible={ui_after.get('toastVisible')}")
+        report.add("fallback.controls_available", "pass" if input_state.get("canControl") else "fail",
+                   f"canControl={input_state.get('canControl')}")
+        # Q/E turning and R/F look.
+        yaw_rate = float(page.evaluate("GW.TUNING.layout.look.fallbackYawRate"))
+        pitch_rate = float(page.evaluate("GW.TUNING.layout.look.fallbackPitchRate"))
+        before = snapshot_player(page) or {}
+        page.hold_key("KeyE", 400)
+        after_e = snapshot_player(page) or {}
+        delta_yaw = after_e.get("yaw", 0) - before.get("yaw", 0)
+        yaw_ok = abs(abs(delta_yaw) - yaw_rate * 0.4) <= 0.25 and delta_yaw < 0
+        report.add("fallback.qe_turns", "pass" if yaw_ok else "fail",
+                   f"E 400ms -> dyaw={delta_yaw:.3f} rad (rate={yaw_rate} rad/s, expected ~{-yaw_rate * 0.4:.3f})")
+        page.hold_key("KeyQ", 300)
+        page.hold_key("KeyR", 350)
+        after_r = snapshot_player(page) or {}
+        delta_pitch = after_r.get("pitch", 0) - after_e.get("pitch", 0)
+        pitch_ok = abs(delta_pitch - pitch_rate * 0.35) <= 0.2
+        report.add("fallback.rf_look", "pass" if pitch_ok else "fail",
+                   f"R 350ms -> dpitch={delta_pitch:.3f} rad (rate={pitch_rate} rad/s, expected ~{pitch_rate * 0.35:.3f})")
+        page.hold_key("KeyF", 200)
+        # WASD must work without pointer lock.
+        before_move = snapshot_player(page) or {}
+        page.hold_key("KeyW", 400)
+        after_move = snapshot_player(page) or {}
+        moved = math.hypot(after_move.get("x", 0) - before_move.get("x", 0), after_move.get("z", 0) - before_move.get("z", 0))
+        report.add("fallback.wasd_moves", "pass" if moved >= 0.15 else "fail",
+                   f"W 400ms moved {moved:.2f}m in fallback mode")
+        pause_after = (snapshot_app(page) or {}).get("paused")
+        report.add("fallback.not_paused", "pass" if not pause_after else "fail",
+                   f"paused={pause_after} (a rejected lock must not trigger the Esc pause overlay)")
+        report.screenshots.append({**_save_shot(page, out_dir / f"fallback-{browser.name}.png", report), "label": "fallback"})
+
+        # -- fallback keeps the six-action controls (keyboard look + mouse buttons)
+        flow_checks = ("fallback.aim_prompt", "fallback.drag_begins", "fallback.drag_clamped",
+                       "fallback.drag_into_pry_zone", "fallback.aim_after_drag", "fallback.left_click_action")
+        try:
+            world = page.evaluate("__gwqa.world()") or {}
+            if not (world.get("zones") and world.get("tableRect") and "pallet" in (world.get("zones") or {})):
+                for check_id in flow_checks:
+                    report.skip(check_id, "world API not ready in fallback build")
+            else:
+                page.evaluate("(() => { if (GW.interaction && GW.interaction.reset) GW.interaction.reset(GW.app.state); return true; })()")
+                page.wait_frames(0.2)
+                _approach_crate(page)
+                crate = page.evaluate("__gwqa.cratePos()") or world.get("crate")
+                top_y = float(world.get("tableTopY") or 0.95)
+                rect = world.get("tableRect") or {}
+                zones = world.get("zones") or {}
+                copy_drag = page.evaluate("GW.COPY.prompt.drag")
+                copy_pry = page.evaluate("GW.COPY.prompt.pry")
+                aimed = aim_override(page, crate) if crate else False
+                page.wait_frames(0.2)
+                prompt = page.wait_until("(() => { const p = GW.interaction.getPrompt(); return p || null; })()",
+                                         3, drive_frames=True)
+                report.add("fallback.aim_prompt", "pass" if prompt == copy_drag else "fail",
+                           f"deterministic aim (consumeLook override + real interaction.update): aimed={aimed}, "
+                           f"player={snapshot_player(page)}, crate={crate}, prompt={prompt!r} (expected {copy_drag!r})")
+                if prompt == copy_drag:
+                    page.mouse_press("right")
+                    dragging = page.wait_until("!!(GW.world.drag && GW.world.drag.isDragging())", 2,
+                                               drive_frames=True)
+                    report.add("fallback.drag_begins", "pass" if dragging else "fail",
+                               f"right press in fallback mode -> dragActive={bool(dragging)}")
+                    if dragging:
+                        target = _zone_center(zones["pry"])
+                        final, samples = fallback_drag_to(page, "__gwqa.cratePos()", target, top_y)
+                        report.add("fallback.drag_clamped",
+                                   "pass" if samples and all(_clamped_to_table(s, rect) for s in samples) else "fail",
+                                   f"tableRect={rect} inset=0.06, samples={[[round(s[0], 3), round(s[2], 3)] for s in samples]}")
+                        page.mouse_release("right")
+                        phase = _wait_phase(page, "PRY_ZONE", 6)
+                        page.wait_frames(0.7)
+                        report.add("fallback.drag_into_pry_zone", "pass" if phase else "fail",
+                                   f"phase={phase!r}, crate={page.evaluate('__gwqa.cratePos()')}")
+                        if phase:
+                            _wait_idle(page)
+                            aim_override(page, page.evaluate("__gwqa.cratePos()"))
+                            page.wait_frames(0.2)
+                            prompt = page.wait_until(
+                                "(() => { const p = GW.interaction.getPrompt(); return p || null; })()",
+                                3, drive_frames=True)
+                            report.add("fallback.aim_after_drag", "pass" if prompt == copy_pry else "fail",
+                                       f"prompt={prompt!r} (expected {copy_pry!r})")
+                            if prompt == copy_pry:
+                                _left_click(page)
+                                opened = _wait_phase(page, "LID_OPEN", 5)
+                                report.add("fallback.left_click_action", "pass" if opened else "fail",
+                                           f"left click in fallback mode -> phase={opened!r}")
+                            else:
+                                report.skip("fallback.left_click_action",
+                                            "crosshair prompt was not PRY OPEN after keyboard aim")
+                        else:
+                            for check_id in ("fallback.aim_after_drag", "fallback.left_click_action"):
+                                report.skip(check_id, "keyboard drag did not get the crate into the pry zone")
+                    else:
+                        for check_id in ("fallback.drag_clamped", "fallback.drag_into_pry_zone",
+                                         "fallback.aim_after_drag", "fallback.left_click_action"):
+                            report.skip(check_id, "right-button drag did not begin in fallback mode")
+                else:
+                    for check_id in flow_checks[1:]:
+                        report.skip(check_id, "deterministic aim did not reach the crate; drag/click flow not attempted")
+                page.wait_frames(0.2)
+                report.screenshots.append({**_save_shot(page, out_dir / f"fallback-pry-{browser.name}.png", report),
+                                           "label": "fallback-pry"})
+        except Exception:
+            report.add("fallback.flow_error", "fail", traceback.format_exc(limit=6))
+            for check_id in flow_checks:
+                if not any(c["id"] == check_id for c in report.checks):
+                    report.skip(check_id, "aborted after harness error")
+    except Exception:
+        report.add("scenario.harness_error", "fail", traceback.format_exc(limit=6))
+    finally:
+        try:
+            page.pump(0.3)
+        except Exception:
+            pass
+        report.console = classify_events(page.cdp.events[event_start:])
+        add_console_checks(report, "fallback", report.console)
+        page.close()
+    return report
+
+
+# ---------------------------------------------------------------------------
+# Browser driver + report output
+# ---------------------------------------------------------------------------
+def _relative(path: Path) -> str:
+    try:
+        return path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def find_browser(name: str, override: str | None) -> Path:
+    if override:
+        path = Path(override)
+        if not path.exists():
+            raise SystemExit(f"[qa] {name} executable not found: {path}")
+        return path
+    tried = []
+    for candidate in BROWSER_CANDIDATES.get(name, ()):
+        tried.append(str(candidate))
+        if candidate.exists():
+            return candidate
+    raise SystemExit(f"[qa] {name} executable not found. Tried:\n  " + "\n  ".join(tried))
+
+
+def run_browser(name: str, executable: Path, build_path: Path, build_uri: str, static_section: dict,
+                fps_seconds: float, out_dir: Path, verbose: bool) -> dict:
+    started = time.time()
+    browser = Browser(name, executable)
+    scenarios: list[ScenarioReport] = []
+    try:
+        print(f"[qa] {name}: {browser.version}")
+        print(f"[qa] {name}: headless=new, temp profile, file:// build, {VIEWPORT_WIDTH}x{VIEWPORT_HEIGHT}")
+        normal = run_normal_scenario(browser, build_uri, fps_seconds, out_dir)
+        scenarios.append(normal)
+        fingerprint = (normal.environment or {}).get("titleFingerprint")
+        gating = run_gating_scenario(browser, build_uri, fingerprint)
+        scenarios.append(gating)
+        fallback = run_fallback_scenario(browser, build_uri, out_dir)
+        scenarios.append(fallback)
+    finally:
+        browser.close()
+    summary = _summarize(scenarios)
+    build_info = dict(static_section.get("info") or {})
+    build_info["sha256_after_run"] = hashlib.sha256(build_path.read_bytes()).hexdigest() if build_path.exists() else None
+    build_info["changed_during_run"] = bool(
+        build_info.get("sha256") and build_info.get("sha256_after_run") and build_info["sha256"] != build_info["sha256_after_run"]
+    )
+    report = {
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "harness": {
+            "python": sys.version.split()[0],
+            "platform": platform.platform(),
+            "args": {"fps_seconds": fps_seconds, "viewport": [VIEWPORT_WIDTH, VIEWPORT_HEIGHT]},
+            "duration_s": round(time.time() - started, 1),
+        },
+        "browser": {
+            "name": name,
+            "executable": str(executable),
+            "version": browser.version,
+            "user_agent": browser.user_agent,
+            "headless": True,
+            "flags": [flag for flag in browser.flags if not flag.startswith("--user-data-dir")],
+        },
+        "build": build_info,
+        "static_checks": static_section.get("checks", []),
+        "scenarios": [scenario.to_dict() for scenario in scenarios],
+        "summary": summary,
+    }
+    report_path = out_dir / f"report-{name}.json"
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    report["_report_path"] = _relative(report_path)
+    if verbose:
+        for scenario in scenarios:
+            print(f"[qa]   scenario {scenario.name}: {len(scenario.checks)} checks")
+    return report
+
+
+def print_browser_report(report: dict) -> None:
+    summary = report["summary"]
+    counts = summary["counts"]
+    name = report["browser"]["name"]
+    print(f"[qa] === {name} ({report['browser']['version']}) ===")
+    print(f"[qa]   PASS {counts['pass']}  FAIL {counts['fail']}  SKIP {counts['skip']}")
+    fps_title = _scenario_fps(report, "normal", "title")
+    fps_play = _scenario_fps(report, "normal", "play")
+    if fps_title:
+        print(f"[qa]   fps title: {fps_title['fps']:.1f} ({fps_title['gpuMode']}, {fps_title['renderer']})")
+    if fps_play:
+        print(f"[qa]   fps play:  {fps_play['fps']:.1f} ({fps_play['gpuMode']})")
+    for failure in summary["failures"]:
+        print(f"[qa]   FAIL {failure}")
+    for skip in summary["skips"]:
+        print(f"[qa]   SKIP {skip}")
+    if report.get("build", {}).get("changed_during_run"):
+        print("[qa]   WARNING build file changed while tests were running; results may be inconsistent")
+    print(f"[qa]   report: {report['_report_path']}")
+    for scenario in report["scenarios"]:
+        for shot in scenario.get("screenshots") or []:
+            print(f"[qa]   screenshot {shot['label']}: {shot['path']} ({shot['bytes']:,} bytes)")
+    print(f"[qa]   RESULT: {summary['result']}")
+
+
+def _scenario_fps(report: dict, scenario_name: str, key: str):
+    for scenario in report["scenarios"]:
+        if scenario["name"] == scenario_name:
+            return (scenario.get("fps") or {}).get(key)
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    sys.stdout.reconfigure(errors="replace")
+    parser = argparse.ArgumentParser(description="The Golden Wrapper stdlib browser acceptance harness (M1).")
+    parser.add_argument("--browsers", default="chrome,edge", help="comma separated: chrome,edge (default both)")
+    parser.add_argument("--build", default=str(DEFAULT_BUILD), help="single-file build to test")
+    parser.add_argument("--out", default=str(DEFAULT_OUT), help="output directory for reports/screenshots")
+    parser.add_argument("--fps-seconds", type=float, default=3.0, help="FPS measurement window in seconds (2-5)")
+    parser.add_argument("--chrome-path", default=None, help="override chrome.exe path")
+    parser.add_argument("--edge-path", default=None, help="override msedge.exe path")
+    parser.add_argument("--verbose", action="store_true", help="print extra harness progress")
+    args = parser.parse_args(argv)
+
+    build_path = Path(args.build)
+    if not build_path.is_absolute():
+        build_path = (ROOT / build_path).resolve()
+    out_dir = Path(args.out)
+    if not out_dir.is_absolute():
+        out_dir = (ROOT / out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fps_seconds = max(2.0, min(5.0, args.fps_seconds))
+
+    static_section = run_static_checks(build_path)
+    static_failures = [check for check in static_section["checks"] if check["status"] == "fail"]
+    print(f"[qa] build: {_relative(build_path)}")
+    if static_section.get("info", {}).get("sha256"):
+        info = static_section["info"]
+        print(f"[qa] build: {info['bytes']:,} bytes, sha256 {info['sha256']}")
+    for check in static_section["checks"]:
+        if check["status"] == "fail":
+            print(f"[qa] STATIC FAIL {check['id']}: {check['detail']}")
+    if not build_path.exists():
+        print("[qa] RESULT: FAIL (missing build)")
+        return 1
+    static_ok = not static_failures
+
+    build_uri = build_path.as_uri()
+    names = [part.strip().lower() for part in args.browsers.split(",") if part.strip()]
+    if not names:
+        parser.error("--browsers is empty")
+    reports: list[dict] = []
+    exit_code = 0 if static_ok else 1
+    for name in names:
+        if name not in BROWSER_CANDIDATES:
+            print(f"[qa] unknown browser {name!r}; expected chrome or edge")
+            exit_code = 1
+            continue
+        override = args.chrome_path if name == "chrome" else args.edge_path
+        try:
+            executable = find_browser(name, override)
+        except SystemExit as exc:
+            print(str(exc))
+            exit_code = 1
+            continue
+        try:
+            report = run_browser(name, executable, build_path, build_uri, static_section, fps_seconds, out_dir, args.verbose)
+        except Exception:
+            print(f"[qa] {name}: harness crashed")
+            traceback.print_exc()
+            exit_code = 1
+            continue
+        reports.append(report)
+        print_browser_report(report)
+        if report["summary"]["counts"]["fail"]:
+            exit_code = 1
+
+    if reports:
+        combined = {
+            "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "build": static_section.get("info"),
+            "browsers": {
+                report["browser"]["name"]: {
+                    "version": report["browser"]["version"],
+                    "summary": report["summary"],
+                    "fps": {
+                        scenario["name"]: scenario.get("fps")
+                        for scenario in report["scenarios"] if scenario.get("fps")
+                    },
+                    "screenshots": [
+                        shot["path"] for scenario in report["scenarios"] for shot in scenario.get("screenshots") or []
+                    ],
+                    "report": report["_report_path"],
+                }
+                for report in reports
+            },
+        }
+        (out_dir / "summary.json").write_text(json.dumps(combined, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"[qa] combined summary: {_relative(out_dir / 'summary.json')}")
+    if not static_ok:
+        print("[qa] RESULT: FAIL (static build checks)")
+        return 1
+    print(f"[qa] RESULT: {'PASS' if exit_code == 0 else 'FAIL'}")
+    return exit_code
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print("[qa] interrupted")
+        sys.exit(130)
