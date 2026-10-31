@@ -3,7 +3,7 @@
 版本 v0.5.2 · 2026-10-31 · 状态：**下一轮执行**（本轮仅保存检查点，未执行以下优化）
 
 > 用法：新对话 → 计划模式 → 把下面「提示词正文」整段复制发送。
-> 当前检查点（本轮保存）：commit `6e54a2d`，tag `v0.7.1-checkpoint`，build `game/the-golden-wrapper.html` 1,087,135 B / sha256 `96277dde…`。
+> 当前检查点（上一轮保存）：tag `v0.7.1-checkpoint`（checkpoint commit `67d8c9f`；代码 build 对应 `6e54a2d`），build `game/the-golden-wrapper.html` 1,087,135 B / sha256 `96277dde…`。
 > **注意**：Chrome/Edge 运行验收仍为 **HELD**（此前自动创建大量浏览器 profile 触发 Windows 登录/密码提示，导致用户账号被锁；之后禁止任何新 profile/headed 自动浏览器测试）。用户可手动验收，或明确授权**单个既有/持久 profile**后再跑。
 
 ---
@@ -14,7 +14,7 @@
 
 你是这个项目的 Lead 工程师。工作目录：`C:\Users\Chace IV\OneDrive\桌面\EAP Project`（Windows，OneDrive）。仓库 `main` 分支。**token、工具调用、时间均无限制**；请做详细调试、逐项对齐需求、真机反复验证，不要为了省时间走捷径或凭猜测改代码。
 
-当前检查点：tag `v0.7.1-checkpoint`，build `game/the-golden-wrapper.html` 1,087,135 B / sha256 `96277dde…`，commit `6e54a2d`。最近稳定历史 tag：`v0.6-inspection`。M1–M3 自动验收已通过；M4 仍暂停/未完成；真人 5 局、教室 fps、M1/M2 手工修改仍未做（不得代填/声称）。**本轮不宣布最终完成，浏览器运行验收还需按下面约束进行。**
+当前检查点：tag `v0.7.1-checkpoint`（checkpoint commit `67d8c9f`；代码 build 对应 commit `6e54a2d`），build `game/the-golden-wrapper.html` 1,087,135 B / sha256 `96277dde…`。最近稳定历史 tag：`v0.6-inspection`。M1–M3 自动验收已通过；M4 仍暂停/未完成；真人 5 局、教室 fps、M1/M2 手工修改仍未做（不得代填/声称）。**本轮不宣布最终完成，浏览器运行验收还需按下面约束进行。**
 
 ## 必须遵守的约束（不要重开）
 
@@ -33,7 +33,7 @@
 4. `src/` 当前实现、`game/the-golden-wrapper.html` 检查点、`tools/`（build/check_copy/core_test/balance_sim/e2e_v07）
 5. `docs/04-prompt-log.md`（真实 prompt 记录；M1/M2 手工修改待用户）
 
-## 本轮优化点（都在下一轮执行；当前检查点未实现）
+## 本轮优化点（当前检查点未实现，本轮执行）
 
 1. **物体按物理比例**
    - 板条箱、巧克力箱、巧克力等按真实物理比例确定：60 个巧克力（3×2×10）决定巧克力箱尺寸，8 个巧克力箱决定板条箱尺寸，50 个板条箱决定箱堆体积；不要再为了省空间做“反物理直觉”的缩放/比例。
@@ -82,7 +82,7 @@
 - **不创建新浏览器 profile、不触发 Windows 登录、不自动尝试密码**；这是账号安全红线。
 - 不伪造测试/结果/演出信息；不代填 M1/M2 手工修改、真人 5 局、教室 fps、M4。
 - 不把 M4 harness 五连跑失败当游戏玩法 bug。
-- 本轮只保存检查点，不执行以上优化点（优化点在下一对话执行）。
+- 当前检查点只代表上一轮保存的代码；本轮执行以上优化点。
 
 （提示词正文结束）
 
