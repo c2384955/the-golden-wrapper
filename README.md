@@ -11,7 +11,7 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 | 形式 | Individual（个人独立完成） |
 | 演出信息 | 12 月 11 日 · Grand Theater（学校） |
 | 主题 | Charlie and the Chocolate Factory |
-| 当前阶段 | 前期设计 v0.2（3D 改版，代码尚未开始） |
+| 当前阶段 | 前期设计 v0.3（3D 改版，代码尚未开始） |
 
 ## 文档
 
@@ -20,6 +20,8 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 | [docs/03-gdd.md](docs/03-gdd.md) | **游戏到底怎么做**：世界、操做、工序、科技树、挑战、存档、技术方案（主文档） |
 | [docs/01-project.md](docs/01-project.md) | 交付什么、范围、里程碑、风险、待确认信息 |
 | [docs/02-standards.md](docs/02-standards.md) | 代码/交互/文案/素材/Prompt 记录/Git/测试规范 |
+| [docs/04-prompt-log.md](docs/04-prompt-log.md) | 实现阶段边做边填的 Prompt 记录模板 |
+| [docs/05-handoff-prompt.md](docs/05-handoff-prompt.md) | 新对话开始提示词（计划模式交接用） |
 
 ## 课程要求交付 4 项
 
@@ -65,12 +67,14 @@ EAP Project/
 
 ## 技术说明
 
+- **3D 是硬性交付内容**：没有 2D 降级方案；遇到问题靠分级降载（像素比/粒子/箱子数/雾）与真机反复调试保帧率，不裁场景与玩法。
 - **3D 引擎**：three.js **r158**（MIT 许可），构建时由 `tools/vendor_three.py` **内联**进 HTML；运行时无任何网络请求。
 - 单文件预计约 0.9–1.1 MB。
 - **不使用物理引擎**：碰撞是矩形边界夹取 + AABB 推出，无重力、无跳跃。
 - 无图片 / 音频 / 字体文件：场景全部为几何体 + Canvas 程序纹理；字体用系统字体。
 - Python 3.13（本机系统 `python`），工具脚本只用标准库。
 - Git 2.54，主分支 `main`。
+- 环境已核实：Chrome 与 Edge 已安装；Node v24.21 / pnpm 11.28 可用；`three@0.158.0` 可从 npm / unpkg / jsdelivr 获取（构建期内联）。
 
 ## 版权与致谢原则
 
@@ -83,7 +87,8 @@ EAP Project/
 
 - [x] 产品选型（Game：3D 第一人称单场景增量游戏）
 - [x] 合规性核对（3–5 分钟、3 个挑战、演出信息嵌入玩法）
-- [x] 文档 v0.2（项目 / 规范 / GDD）
+- [x] 文档 v0.3（项目 / 规范 / GDD）
+- [x] 前期准备：Prompt 记录模板、新对话交接提示词、环境核查
 - [ ] 垂直切片（M1：可走、可看、可拆一只箱子）
 - [ ] 科技板与三层挑战
 - [ ] 检查模式与金色糖纸
