@@ -1,0 +1,19 @@
+# OS 生成文件
+Thumbs.db
+Desktop.ini
+.DS_Store
+*~
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# 临时与日志
+.tmp/
+*.log
+
+# 编辑器 / IDE
+.vscode/
+.idea/
+*.swp
