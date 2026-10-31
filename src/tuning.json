@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "crateBars": 3,
+  "challenge1Bars": 15,
+  "challenge1UnlockChallenge": 2,
+  "challenge2UnlockChallenge": 3,
+  "sugarRushMs": 120000,
+  "sugarActionMult": 1.6,
+  "sugarAutoMult": 1.25,
+  "autoRates": {
+    "t2-conveyor": 2,
+    "t2-winder": 3,
+    "t2-chute": 5
+  },
+  "autoMultipliers": {
+    "t2-pulley": 2.0,
+    "t2-secondline": 1.5
+  },
+  "checkCratesPerSec": 2.0,
+  "magnetCheckCratesPerSec": 3.5,
+  "golden": {
+    "pBase": 0.004,
+    "growthDivisor": 40,
+    "cap": 0.35,
+    "guard": 260,
+    "goldenTongsGuard": 200,
+    "xrayMult": 2,
+    "ratchetGrowthMult": 1.5
+  },
+  "challenge2Nodes": ["t2-conveyor", "t2-winder", "t2-chute"],
+  "nodes": [
+    {"id": "t1-crowbar", "column": "tools", "cost": 12, "requires": [], "unlockChallenge": 2},
+    {"id": "t1-tongs", "column": "tools", "cost": 26, "requires": ["t1-crowbar"], "unlockChallenge": 2},
+    {"id": "t1-peeler", "column": "tools", "cost": 45, "requires": ["t1-tongs"], "unlockChallenge": 2},
+    {"id": "t1-gloves", "column": "tools", "cost": 60, "requires": ["t1-crowbar"], "unlockChallenge": 2},
+    {"id": "t2-conveyor", "column": "machines", "cost": 90, "requires": ["t1-crowbar"], "unlockChallenge": 1},
+    {"id": "t2-winder", "column": "machines", "cost": 150, "requires": ["t1-peeler"], "unlockChallenge": 1},
+    {"id": "t2-chute", "column": "machines", "cost": 220, "requires": ["t2-winder"], "unlockChallenge": 1},
+    {"id": "t2-pulley", "column": "machines", "cost": 320, "requires": ["t2-chute"], "unlockChallenge": 1},
+    {"id": "t2-secondline", "column": "machines", "cost": 480, "requires": ["t2-pulley"], "unlockChallenge": 1},
+    {"id": "t3-magnet", "column": "detectors", "cost": 60, "requires": [], "unlockChallenge": 3},
+    {"id": "t3-ratchet", "column": "detectors", "cost": 100, "requires": ["t3-magnet"], "unlockChallenge": 3},
+    {"id": "t3-xray", "column": "detectors", "cost": 150, "requires": ["t3-ratchet"], "unlockChallenge": 3},
+    {"id": "t3-goldentongs", "column": "detectors", "cost": 240, "requires": ["t3-xray"], "unlockChallenge": 3}
+  ],
+  "layout": {
+    "room": {"width": 8.0, "depth": 6.0, "height": 4.0},
+    "table": {"length": 5.6, "width": 1.1, "topY": 0.95, "legHeight": 0.9},
+    "player": {"eyeY": 1.6, "speed": 3.0, "radius": 0.3, "boundsInset": 0.35},
+    "look": {"fov": 70, "sensitivity": 0.0022, "pitchLimitDeg": 80, "fallbackYawRate": 1.8, "fallbackPitchRate": 1.2},
+    "interact": {"range": 2.4, "raycastEveryNFrames": 2, "dragInset": 0.06}
+  },
+  "timings": {
+    "pryMs": 420,
+    "liftMs": 420,
+    "pickMs": 300,
+    "tearMs": 520,
+    "peelMs": 650,
+    "pressMs": 700,
+    "eatMs": 500,
+    "buyMs": 250,
+    "actionLockMs": 120,
+    "glovesMult": 0.6
+  },
+  "save": {
+    "intervalMs": 3000,
+    "version": 1
+  },
+  "render": {
+    "pixelRatioCap": 1.5,
+    "lowFpsThreshold": 30,
+    "pixelRatioSteps": [1.5, 1.25, 1.0],
+    "particleMultiplierLow": 0.55
+  },
+  "demo": {
+    "goldenAfterMs": 6000,
+    "state": {
+      "version": 1,
+      "started": true,
+      "foil": 80,
+      "chocolatesRecycled": 96,
+      "cratesOpened": 32,
+      "nodes": [
+        "t1-crowbar", "t1-tongs", "t1-peeler", "t1-gloves",
+        "t2-conveyor", "t2-winder", "t2-chute",
+        "t3-magnet", "t3-ratchet"
+      ],
+      "challenge": 3,
+      "huntCrates": 160,
+      "huntGolden": 0,
+      "elapsedMs": 154000,
+      "sugarRushMsLeft": 0
+    }
+  },
+  "sim": {
+    "profiles": {
+      "slow": {"name": "slow", "actionIntervalMs": 2000, "aimMs": 550, "purchaseTripMs": 2600},
+      "normal": {"name": "normal", "actionIntervalMs": 1200, "aimMs": 380, "purchaseTripMs": 2200},
+      "fast": {"name": "fast", "actionIntervalMs": 700, "aimMs": 260, "purchaseTripMs": 1900}
+    },
+    "dragMs": 900,
+    "runsPerProfile": 1000,
+    "seeds": [1, 2, 3]
+  }
+}
