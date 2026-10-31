@@ -116,7 +116,7 @@
     "factTicketsLabel": "Tickets"
   },
   "credits": {
-    "design": "Design: Chace IV",
+    "design": "Design: Chace",
     "aiTools": "AI tools: DeepSeek Harness (deepseek-flash model), 2026",
     "engine": "3D engine: three.js r158 (MIT licence), bundled inline",
     "art": "Art: primitives and procedural Canvas textures only.",
