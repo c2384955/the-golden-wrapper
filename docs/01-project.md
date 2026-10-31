@@ -142,6 +142,7 @@ EAP AI Foundations 课程的 Winter Concert AI Project，个人作业。学生�
 - **M4 暂停**：1920/DPR、长时/离线部分证据通过；QA 五连跑仍有 WIP 失败（已独立验证不是可复现的玩法 bug）；M4 未完成。
 - **v0.7.1 实施中**：计划/验收修改已批准；设计 docs/03 v0.5.1、接口 docs/09、v0.7.1 增补 docs/10；代码/静态完成，**Chrome/Edge 运行验收因用户账号安全事件暂停（HELD）**，最终 build hash 待浏览器验收后回填。
 - **v0.7.1 当前集成 build**：`game/the-golden-wrapper.html` 1,087,135 B / sha256 `96277dde…`；core_test 435/0、balance PASS（normal p50 3:37、p95 3:45；slow p95 4:52；fast p50 2:51）、静态 gate 27/0、cursor-control guards 12/12、world Node 238/238、interaction Node 186/186；**浏览器运行验收 HELD，不是完成**。
+- **阶段性检查点**：commit `6e54a2d`，tag **`v0.7.1-checkpoint`**（WIP；不是最终提交）。**下一对话用 [docs/11-next-conversation-prompt-v0.7.2.md](11-next-conversation-prompt-v0.7.2.md)**（物理比例/拆纸动画/箱内巧克力堆/窗外建模/冷却/拾取修复；本轮不执行）。
 - **未完成的硬验收**：普通玩家真人 5 局计时、教室机器 fps（用户明确暂时不能测）；Prompt log 的 M1/M2 手工修改（用户稍后做）。**不得代填或声称已验证。**
 - **v0.7 需求/决策**：见 [docs/06-v0.7-revision-backlog.md](06-v0.7-revision-backlog.md)；实施合同 [docs/09](09-v0.7-interface-contract.md)；鼠标诊断 [docs/08](08-mouse-diagnosis.md)。
 

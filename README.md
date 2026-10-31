@@ -29,6 +29,7 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 | [docs/08-mouse-diagnosis.md](docs/08-mouse-diagnosis.md) | 鼠标复现记录、工程加固、用户环境待验证 |
 | [docs/09-v0.7-interface-contract.md](docs/09-v0.7-interface-contract.md) | v0.7 冻结接口/数据/API/写作用域 |
 | [docs/10-v0.7.1-acceptance-changes.md](docs/10-v0.7.1-acceptance-changes.md) | v0.7.1 验收修改：带糖纸/拆纸垫、多开箱、掀板、盒内渲染、拿箱手模、save v3 |
+| [docs/11-next-conversation-prompt-v0.7.2.md](docs/11-next-conversation-prompt-v0.7.2.md) | **下一对话启动提示词 v0.7.2**：物理比例/拆纸动画/箱内巧克力堆/窗外建模/冷却/拾取修复 |
 
 ## 课程要求交付 4 项
 
