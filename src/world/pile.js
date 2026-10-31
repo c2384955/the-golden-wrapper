@@ -1007,22 +1007,38 @@
     if (!Number.isInteger(crateIndex) || crateIndex !== openCrateIndex) return false;
     const remaining = pile[crateIndex] || 0;
     let target = null;
-    for (const mesh of openBoxes) {
-      if (mesh.visible && mesh.userData.boxIndex === boxIndex) {
-        target = mesh;
-        break;
+    /* Prefer the exact box the player hit; otherwise animate out the box that
+     * just left the logical count (highest now-removed index), even if the
+     * per-frame sync already hid it, so the visible removal matches the rule. */
+    if (Number.isInteger(boxIndex) && boxIndex >= 0) {
+      for (const mesh of openBoxes) {
+        if (mesh.userData.boxIndex === boxIndex && !mesh.userData.animating) {
+          target = mesh;
+          break;
+        }
+      }
+    }
+    if (!target) {
+      for (const mesh of openBoxes) {
+        if (mesh.userData.boxIndex === remaining && !mesh.userData.animating) {
+          target = mesh;
+          break;
+        }
       }
     }
     if (!target) {
       for (let i = openBoxes.length - 1; i >= 0; i -= 1) {
-        if (openBoxes[i].visible) {
-          target = openBoxes[i];
+        const mesh = openBoxes[i];
+        if (mesh.visible && !mesh.userData.animating) {
+          target = mesh;
           break;
         }
       }
     }
     if (!target) return false;
     target.userData.animating = true;
+    target.visible = true;
+    target.scale.setScalar(1);
     if (GW.world.fx && GW.world.fx.burst) {
       const world = new THREE.Vector3();
       target.getWorldPosition(world);
@@ -1095,8 +1111,9 @@
     refreshFromState();
     if (!Number.isInteger(slot) || slot < 0 || slot >= 5) return false;
     const body = tableBodies[slot];
-    if (!body || !body.visible) return false;
+    if (!body || !body.visible || body.userData.animating) return false;
     body.userData.pickingUp = true;
+    body.userData.animating = true;
     const start = body.position.clone();
     tween(scaled(getActionDuration("takeBox")), (k) => {
       body.position.y = start.y + k * 0.14;
@@ -1104,6 +1121,7 @@
     }, () => {
       body.visible = false;
       body.userData.pickingUp = false;
+      body.userData.animating = false;
       body.position.copy(start);
       body.scale.setScalar(1);
     }, "outCubic");

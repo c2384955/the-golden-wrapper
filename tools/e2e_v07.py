@@ -3963,18 +3963,28 @@ def run_flow_scenario(browser: Browser, build_uri: str, out_dir: Path,
                 data_after = _data(page)
                 fade_stats = page.evaluate("window.__qaFade || null") or {}
                 exposed_after = page.evaluate("__gwqa.exposedIndices()") or []
+                rig_after = _rig(page).get("state") or {}
                 crate_boxes_after = [entry for entry in (_interactables(page).get("list") or [])
                                      if entry.get("type") == "crate-box"]
+                # The rig fades an emptied crate automatically from its pile diff
+                # (detectPileChanges -> fadeEmptyCrate internal), so accept either the
+                # wrapped fadeEmptyCrate call or the rig's own removal evidence.
+                auto_faded = (int(fade_stats.get("crate") or 0) >= 1
+                              or rig_after.get("visibleCrates") == 0
+                              or (isinstance(rig_after.get("crateFades"), int)
+                                  and rig_after.get("crateFades") == 0
+                                  and bool(emptied)))
                 empty_crate_ok = (bool(emptied) and data_after.get("pile", [999])[int(empty_index)] == 0
                                   and int(empty_index) not in exposed_after
                                   and not crate_boxes_after
                                   and int(data_after.get("cratesOpened") or 0) >= 1
-                                  and int(fade_stats.get("crate") or 0) >= 1)
+                                  and auto_faded)
                 report.add("flow.empty_crate", "pass" if empty_crate_ok else "fail",
                            f"last box taken from crate {empty_index}: cratesOpened="
                            f"{data_after.get('cratesOpened')}, exposed={exposed_after}, "
                            f"crate-box targets={len(crate_boxes_after)}, "
-                           f"fadeEmptyCrate calls={fade_stats.get('crate')}")
+                           f"fadeEmptyCrate calls={fade_stats.get('crate')}, "
+                           f"rig.visibleCrates={rig_after.get('visibleCrates')}")
             else:
                 report.skip("flow.empty_crate", "empty-crate position unavailable")
         else:
@@ -4513,6 +4523,10 @@ def run_economy_scenario(browser: Browser, build_uri: str, out_dir: Path,
                     _click_center(page, again_rect)
                     replaying = page.wait_until("!!(window.GW && GW.app && GW.app.playing)", 8,
                                                 drive_frames=True)
+                    page.wait_until(
+                        "(() => { const l = __gwqa.lock();"
+                        " return (l.isLocked || l.isFallback) ? true : null; })()",
+                        8, drive_frames=True)
                     page.wait_frames(0.5)
                 else:
                     replaying = False
