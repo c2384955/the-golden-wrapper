@@ -841,6 +841,43 @@
       grain(ctx, w, h, rng, 2600, 0.09);
     },
 
+    /* Dark rubber conveyor belt with chevron treads (u scrolls with motion). */
+    belt(ctx, w, h, rng) {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, "#151618");
+      grad.addColorStop(0.18, "#2b2d31");
+      grad.addColorStop(0.5, "#232529");
+      grad.addColorStop(0.82, "#2b2d31");
+      grad.addColorStop(1, "#141517");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+      /* chevron treads */
+      ctx.strokeStyle = "rgba(122,128,136,0.28)";
+      ctx.lineWidth = 7;
+      for (let x = -h; x < w + h; x += 26) {
+        ctx.beginPath();
+        ctx.moveTo(x, h);
+        ctx.lineTo(x + h, 0);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = "rgba(90,94,100,0.2)";
+      ctx.lineWidth = 2;
+      for (let x = -h; x < w + h; x += 26) {
+        ctx.beginPath();
+        ctx.moveTo(x + 8, h);
+        ctx.lineTo(x + h + 8, 0);
+        ctx.stroke();
+      }
+      /* centre groove and edge wear */
+      ctx.fillStyle = "rgba(0,0,0,0.45)";
+      ctx.fillRect(0, h / 2 - 1, w, 2);
+      ctx.fillStyle = "rgba(0,0,0,0.5)";
+      ctx.fillRect(0, 0, w, 3);
+      ctx.fillRect(0, h - 3, w, 3);
+      splotches(ctx, w, h, rng, 8, [12, 12, 12], 6, 24, 0.25);
+      grain(ctx, w, h, rng, 800, 0.07);
+    },
+
     /* Illuminated EXIT sign above the door. */
     exitSign(ctx, w, h) {
       ctx.fillStyle = "#0d0f0d";
@@ -877,6 +914,7 @@
     zonePry: [256, 128],
     zonePress: [256, 128],
     exitSign: [128, 64],
+    belt: [128, 128],
     snowDrift: [256, 256],
     glow: [64, 64],
     dust: [32, 32],
@@ -942,6 +980,8 @@
     lampShade: () => lambert({ color: 0x2c3a3c, emissive: 0x1a1206, side: THREE.DoubleSide }),
     bulb: () => basic({ color: 0xffe3ac }),
     snow: () => basic({ color: 0xdfeaf8 }),
+    belt: () => lambert({ map: repeated("belt", 8, 1), color: 0xffffff }),
+    indicator: () => basic({ color: 0x8dffb0 }),
     windowGlass: () => basic({ map: texture("windowNight") }),
     exitSign: () => basic({ map: texture("exitSign") }),
     gold: () => basic({ color: 0xffd76a }),

@@ -75,6 +75,15 @@
         if (data.sugarRushMsLeft === 0) emit(state, { type: "sugarEnd" });
       }
 
+      // A CONTINUE load can restore a golden wrapper that had already spawned
+      // (huntGolden=1). The presentation layer is stateless across reloads, so
+      // re-announce it once on the first tick after the load (GDD 12.1: the
+      // golden wrapper must reappear on a safe tray instead of being lost).
+      if (data.challenge === 3 && data.huntGolden === 1 && !state.goldenNotified) {
+        state.goldenNotified = true;
+        emit(state, { type: "goldenSpawn", crates: data.huntCrates, restored: true });
+      }
+
       const info = GW.core.derived(state);
       const seconds = dt / 1000;
       if (info.challenge === 3) {

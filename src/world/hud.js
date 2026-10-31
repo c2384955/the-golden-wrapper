@@ -40,6 +40,14 @@
     bannerUntil = performance.now() + (durationMs || 1600);
   }
 
+  // One small line just under the crosshair: +N FOIL, tool installed, etc.
+  function showFlash(text, durationMs) {
+    if (!elements) return;
+    if (elements.flash) setText(elements.flash, text);
+    flashUntil = performance.now() + (durationMs || 1200);
+    promptPulseUntil = performance.now() + 400;
+  }
+
   // A small "+3 FOIL" line under the crosshair prompt; inline styles keep the
   // shell untouched (the HUD must not add clickable elements).
   function makeFlash() {
@@ -209,12 +217,7 @@
       for (const event of events) {
         if (!event || !event.type) continue;
         if (event.type === "recycle" && event.count) {
-          const text = `+${event.count} ${COPY.hud.foil}`;
-          if (elements.flash) {
-            setText(elements.flash, text);
-            flashUntil = nowMs + 1200;
-          }
-          promptPulseUntil = nowMs + 400;
+          showFlash(`+${event.count} ${COPY.hud.foil}`, 1200);
         } else if (event.type === "sugarStart") {
           showBanner("SUGAR RUSH", 1200);
         } else if (event.type === "challenge" && event.text) {
@@ -235,6 +238,11 @@
 
   GW.hud.banner = function banner(text, durationMs) {
     showBanner(text, durationMs);
+  };
+
+  // Small crosshair-adjacent line: "+3 FOIL", "INSTALLED · CROWBAR", ...
+  GW.hud.flash = function flash(text, durationMs) {
+    showFlash(text, durationMs);
   };
 
   GW.hud.toast = function toast(text, durationMs) {

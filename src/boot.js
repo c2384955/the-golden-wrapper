@@ -96,6 +96,7 @@
     GW.world.reset(state);
     GW.interaction.reset(state);
     if (GW.world.objects && GW.world.objects.reset) GW.world.objects.reset(state);
+    if (GW.world.objects && GW.world.objects.setAutomation) GW.world.objects.setAutomation(state);
     if (GW.world.fx && GW.world.fx.init) GW.world.fx.init(GW.world.scene);
     GW.world.board.update(state);
     GW.hud.setVisible(true);

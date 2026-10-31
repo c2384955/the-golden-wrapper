@@ -32,10 +32,11 @@
   }
 
   function spawnGolden(state) {
-    if (!state || !state.data) return false;
+    if (!state || !state.data || state.ended) return false;
     const data = state.data;
     if (data.challenge !== 3 || data.huntGolden) return false;
     data.huntGolden = 1;
+    state.goldenNotified = true;
     ensureEvents(state).push({ type: "goldenSpawn", crates: data.huntCrates });
     return true;
   }
@@ -43,7 +44,7 @@
   // Resolves `crates` newly inspected crates. Only runs in inspection mode and
   // only until the golden wrapper has spawned (it then waits for a player claim).
   function huntTick(state, crates) {
-    if (!state || !state.data) return false;
+    if (!state || !state.data || state.ended) return false;
     const data = state.data;
     if (data.challenge !== 3 || data.huntGolden) return false;
     const total = Math.max(0, Math.floor(Number(crates) || 0));

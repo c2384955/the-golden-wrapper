@@ -96,6 +96,7 @@
       demoStartedAt: 0,
       demoElapsedMs: 0,
       goldenAfterMs: mode === "demo" && T.demo ? T.demo.goldenAfterMs || 0 : 0,
+      goldenNotified: false,
       autoBarRemainder: 0,
       checkCrateRemainder: 0,
       rng: typeof options.rng === "function" ? options.rng : Math.random,
