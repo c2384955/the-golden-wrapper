@@ -13,7 +13,7 @@
     "play": "PLAY",
     "continue": "CONTINUE",
     "demo": "DEMO",
-    "controls": "WASD to walk · Mouse to look · Left click to work · Right click to carry boxes",
+    "controls": "WASD to walk · Mouse to look · Left click to work · Right click to carry and drag",
     "continueHint": "Continue your shift",
     "demoHint": "Late-shift demonstration",
     "factsHeading": "YOU ARE INVITED",
@@ -77,6 +77,12 @@
     "pressWrapped": "UNWRAP FIRST",
     "trayFull": "TRAY FULL · RECYCLE",
     "dragTray": "DRAG THE TRAY TO THE PRESS",
+    "pourBox": "POUR THE CHOCOLATES",
+    "dragChocolate": "HOLD RIGHT TO DRAG",
+    "dropPad": "DROP ON THE TEAR PAD",
+    "dropTray": "DROP IN THE TRAY",
+    "boxPouring": "POURING",
+    "pileEmpty": "EMPTY PILE",
     "blocked": "NOT REACHABLE",
     "crateEmpty": "EMPTY",
     "layer": "LAYER {n}/{total}"
@@ -113,8 +119,8 @@
   },
   "nodes": {
     "t1-crowbar": {"label": "Crowbar", "blurb": "Pry a crate and take the first box."},
-    "t1-tongs": {"label": "Tongs", "blurb": "Take two chocolates at once."},
-    "t1-peeler": {"label": "Peeler", "blurb": "Take a whole chocolate layer at once."},
+    "t1-tongs": {"label": "Tongs", "blurb": "Drag a chocolate straight to the tray, already unwrapped."},
+    "t1-peeler": {"label": "Peeler", "blurb": "Drag a whole layer of six chocolates at once."},
     "t1-gloves": {"label": "Work Gloves", "blurb": "All manual actions are faster."},
     "t1-stack": {"label": "Box Stack", "blurb": "Carry up to 3 chocolate boxes."},
     "t2-conveyor": {"label": "Conveyor", "blurb": "Crates arrive and open automatically."},
@@ -173,6 +179,8 @@
     "visibility": "VISIBILITY",
     "error": "LAST ERROR",
     "cursor": "CURSOR HIDDEN",
+    "latency": "CLICK TO ACTION",
+    "dispatch": "DISPATCH FRAME",
     "waiting": "PLAY THE GAME TO START RECORDING"
   },
   "misc": {

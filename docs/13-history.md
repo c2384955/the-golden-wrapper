@@ -1,0 +1,85 @@
+# 历史记录（归档）— v0.7.2 之前
+
+> 本文件只存放历史版本、历史验收修改、历史模拟/测试与检查点。**除本文件与 [docs/04-prompt-log.md](04-prompt-log.md) 外，其他文档只记录当前状态。**
+> 当前实现合同：[docs/12-v0.7.2-contract.md](12-v0.7.2-contract.md)。
+> 历史专项文档（保留）：[docs/10-v0.7.1-acceptance-changes.md](10-v0.7.1-acceptance-changes.md)（v0.7.1 验收，已归档）、[docs/08-mouse-diagnosis.md](08-mouse-diagnosis.md)（鼠标诊断记录）。
+
+## 1. GDD 版本变更（v0.1–v0.5.1）
+
+| 版本 | 日期 | 变更 |
+|---|---|---|
+| v0.1 | 2026-10-31 | 初版 2D 设计 |
+| v0.2 | 2026-10-31 | 改 3D 第一人称、无按钮、单货币 |
+| v0.3 | 2026-10-31 | three.js 内联、Sugar Rush 120s、3D 不可降级 |
+| v0.4 | 2026-10-31 | M1–M3 实现合同、数值/存档/测试 |
+| v0.4.1 | 2026-10-31 | balance 校准 T2 156、金券 pBase/guard |
+| v0.4.2 | 2026-10-31 | M3 检查点、v0.7 需求入口 |
+| v0.4.3 | 2026-10-31 | 用户确认 v0.7 可见/经济/左右键 |
+| v0.5.0 | 2026-10-31 | v0.7 实施设计：箱堆+正常墙、24,000 库存、可见实例化、左右键新流程、14 节点（stack 18）、金券块单位、save v2、单窗假景深、单点准星、鼠标工程加固（用户环境未验证）、自动化保留但未整合 |
+| v0.5.1 | 2026-10-31 | v0.7.1 验收修改：箱内巧克力带糖纸+独立拆纸垫（12）+拆纸（裸巧克力托盘 24）、Tongs/Peeler 合并；多开板条箱（openCrates[]，数据不限+实例化开壳/箱内箱）、侧板脚本化抛物掀飞+持久化；盒内渲染优化；拿箱手模；save v3（v1/v2 迁移）；balance 重校 |
+
+## 2. v0.7.1 验收修改（2026-10-31，已被 v0.7.2 取代）
+
+原始记录见 [docs/10-v0.7.1-acceptance-changes.md](10-v0.7.1-acceptance-changes.md)。要点：
+
+- 箱内巧克力带糖纸 → 独立拆纸垫（容量 12，位置 x=2.45,z=0.85）→ 左键拆 1 块 → 裸巧克力托盘（24）→ 压机只结算裸巧克力。
+- Tongs：拿 1 + 拆 1 直接进托盘；Peeler：拿一层 6 + 全部拆纸；基础流程每块两次动作。
+- Hunt 只在拆纸/自动产出计数；C1 只算回收的裸巧克力。
+- openCrates[] 多开、持久化；开壳/箱内箱实例化（≤50 / ≤400）；侧板脚本化掀飞。
+- 盒内渲染补内衬/侧壁/底板；桌面打开箱显示顶层 6 块 + `LAYER n/10`。
+- 拿箱手模 0–3 个；HUD `IN HAND n/3`。
+- save v3（openCrates[]、tearPad.wrapped）；DEMO fixture 更新。
+- 当时代码/静态：core 435/0、balance PASS（normal p50 3:37/p95 3:45、slow p95 4:52、fast p50 2:51）、static 27/0；Chrome/Edge 运行验收 HELD。
+
+## 3. v0.7.1 检查点
+
+- commit `6e54a2d`，tag `v0.7.1-checkpoint` 指向其后文档提交 `2679cdf`。
+- build `game/the-golden-wrapper.html` 1,087,135 B / sha256 `96277dde…`。
+- 当时未做：Chrome/Edge 运行验收（HELD）、真人 5 局、教室 fps、M4、M1/M2 手工修改；V0.7.2 起按 docs/11/docs/12 执行。
+
+## 4. 历史浏览器验收（M1–M3，Chrome/Edge）
+
+| 日期 | 浏览器 | 分辨率 | 帧率 | 结果 | 备注 |
+|---|---|---|---|---|---|
+| 2026-10-31 | Chrome 156.0.8078.48 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 200.6 / play 240.2 | PASS 130 / FAIL 0 / SKIP 0 | M1 build 895,674 B sha256 `42f43402…`；file:// + 断网等价（0 网络资源）；六动作 +3 FOIL、drag clamp、pointer lock/fallback、暂停恢复、0 console error/warning |
+| 2026-10-31 | Edge 156.0.4314.56 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 196.1 / play 240.2 | PASS 130 / FAIL 0 / SKIP 0 | 同上；headless FPS 不是 vsync 限制，教室机器实测留到 M6 |
+| 2026-10-31 | Chrome 156.0.8078.48 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 115.3 / play 188.5 | PASS 232 / FAIL 0 / SKIP 0 | M2 build 936,797 B sha256 `211b80d1…`；13/13 节点、C1→C2→T3 解锁、Sugar Rush 120s、save/CONTINUE、DEMO 只读、pending-golden 恢复、0 console/network |
+| 2026-10-31 | Edge 156.0.4314.56 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 115.2 / play 190.9 | PASS 232 / FAIL 0 / SKIP 0 | 同上；M2 门禁完成 |
+| 2026-10-31 | Chrome 156.0.8078.48 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 83.2 / play 132.7 | PASS 280 / FAIL 0 / SKIP 0 | M3 build 959,069 B sha256 `623dd026…`；真实 C1→C2→C3、金券 spawn/beam/claim、结局 facts/credits/no-scroll/PLAY AGAIN、DEMO、pending-golden、M2/M1 回归；0 console/network |
+| 2026-10-31 | Edge 156.0.4314.56 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 118.0 / play 192.9 | PASS 280 / FAIL 0 / SKIP 0 | 同上；M3 门禁完成 |
+| 2026-10-31 | Chrome / Edge（v0.7.1） | 1280×720 / 1920×1080 | 浏览器运行 **HELD** | **未跑** | 用户账号安全事件后暂停；不得预填 |
+| 2026-10-31 | 静态 / Node / Python（无浏览器） | — | — | core 435/0；balance PASS；static 27/0；world Node 238/238；interaction Node 186/186 | v0.7.1 build 1,087,135 B / `96277dde…`；`check_copy` 14 节点/50×8×60/save v3/拆纸垫 12/托盘 24/cursor guards 12；**不是 Chrome/Edge 运行验收** |
+
+## 5. v0.7.1 balance 结果（历史）
+
+`tools/balance_sim.py --runs 1000`（v0.7.1 模型，**模拟是下界，不是真人实测**）：
+
+| 玩家档位 | 中位数 | p05 | p95 | 最长 | 达标 |
+|---|---|---|---|---|---|
+| 慢 | 4:45 | 4:03 | 4:52 | 4:54 | 是（p95 ≤5:00） |
+| 普通 | **3:37** | 2:58 | **3:45** | 3:47 | 是（3:20–3:40；p95 ≤4:40） |
+| 快 | **2:51** | 2:24 | 3:00 | 3:01 | 是（中位数 ≥2:50） |
+
+可选的“全部 24,000 清空”（不是验收门槛）：慢 241:24 / 普通 172:55 / 快 130:07。
+
+## 6. v0.7 backlog 版本记录（v0.4.2–v0.5.2）
+
+| 版本 | 日期 | 变更 |
+|---|---|---|
+| v0.4.2 | 2026-10-31 | 初版 v0.7 需求/影响/待确认（板条箱墙草案） |
+| v0.4.3 | 2026-10-31 | 确认只渲染可见部分、经济不重算、可慢玩、左/右键职责 |
+| v0.5.0 | 2026-10-31 | 计划批准：改为箱堆+正常墙；自动化保留/延后；stack 14 节点 18 FOIL；鼠标工程加固但用户环境未验证；接口合同 docs/09；M5.0–M5.4 实施中 |
+| v0.5.1 | 2026-10-31 | 用户验收反馈：带糖纸+独立拆纸垫、盒内渲染优化、多开箱+脚本化掀板+持久化、拿箱手模；save v3；数据不限+实例化多开；balance 重校，代码/静态完成，浏览器验收 HELD |
+| v0.5.2 | 2026-10-31 | 保存阶段性检查点 commit `6e54a2d` / tag `v0.7.1-checkpoint`；写入下一轮 v0.7.2 提示词 docs/11 |
+
+## 7. v0.7.2 之前的稳定 tag
+
+| tag | 内容 |
+|---|---|
+| `v0.1-docs` | v0.1 文档基线 |
+| `v0.2-3d-docs` | v0.2 3D 第一人称设计基线 |
+| `v0.3-prep` | v0.3 实施前基线 |
+| `v0.4-vertical-slice` | M1 垂直切片：可走仓库、pointer lock、六动作、FOIL、双浏览器 130/130 |
+| `v0.5-tech-tree` | M2 科技树、C1/C2、Sugar Rush、存档/CONTINUE/DEMO；Chrome+Edge 232/232 |
+| `v0.6-inspection` | M3 检查模式、金色糖纸、结局、DEMO；Chrome+Edge 280/280 |
+| `v0.7.1-checkpoint` | v0.7.1 阶段性检查点（WIP，非最终） |

@@ -1,6 +1,6 @@
 # Prompt Log — The Golden Wrapper
 
-版本：M3 检查点 v0.4.2 · 2026-10-31 · 手工修改/真人测试待办
+版本：v0.7.2 检查点 · 2026-10-31 · 手工修改/真人测试待办
 
 作业要求：至少 **8 条** prompt，含至少 **2 次**改进示例。评分表 Excellent 档要求 **3+ 次迭代**，所以我们按 **10–12 条、3 条迭代（R1–R3）** 准备，另记 **≥2 条手工修改（M1–M2）**。
 
@@ -47,8 +47,12 @@
 | 24 | 分工 | 10-31 | DeepSeek Harness Lead → qa-dev | "You are qa-dev… task-6 … create tools/e2e_v07.py … static/scene/input/flow/economy/save/layout/offline … do not modify e2e_test.py …"（完整 prompt 存于 task-6 description） | qa-dev 认领 task-6；搭建 e2e_v07 框架；向 Lead 要 scene QA hook、input 字段、golden pause 信号。 | 补齐 `GW.world.getSceneQA()`；input requestCount 语义明确；golden 以 objects.getInspectionState 为准；size budget 1.1MB；M4 五连跑不纳入。 | 等 Lead v0.7 快照；先 static/pointer-lock 脚手架。 |
 | 25 | 测试 | 10-31 | DeepSeek Harness Lead（无浏览器） | 用户："继续按计划推进"（此前："确保没有代码主动移动鼠标…不用继续排查这个了"） | Lead 运行 browser-free 验证：build 1,041,141 B / `08af8e56…`；`node --check` 全绿；`core_test` 397/0；`balance_sim` PASS（normal p50 3:35/p95 3:39，slow p95 4:49，fast p50 3:01）；`check_copy` 14 节点 / 50×8×60 / save v2 / **12 cursor-control guards PASS**；`e2e_v07 --static-only` 24 PASS/0 FAIL；world Node 158/158；interaction Node 73+22+57=152。用户账号安全事件后 Chrome/Edge 运行验收 HELD。 | 接受浏览器无关结果；不把 static/Node 当 Chrome/Edge 验收；鼠标只审计“不主动移动/夹取”并停止进一步排查。 | 代码/静态完成；完整 Chrome/Edge 验收等待用户明确授权或用户自行按 §11.2 冒烟。 |
 | 26 | 需求变更/修复 | 10-31 | 用户 → DeepSeek Harness Lead（验收反馈） | "验收发现几个修改点：1.箱子里的巧克力改成有糖纸的，需要拿出来再拆糖纸。删掉的拆糖纸环节加回来。2.箱子的内部渲染需要优化。3.打开板条箱的木板可以做个物理引擎直接向上或向侧面掀飞然后虚化消失，打开状态持久化不刷新。支持同时打开多个板条箱。4.拿箱子时在视角中心放个箱子模型之类的，表现出正在拿着一个箱子。" Lead 追问后用户选择：独立拆纸垫；数据不限+实例化多开渲染；脚本化抛物线掀飞（不引入真实物理引擎）。 | Lead 新增 docs/10 v0.7.1 增补；core save v3/openCrates/tearPad/拆纸/工具合并；world 多开实例化/掀板/盒内优化/手模；interaction 拆纸垫流程/多开/工具/HUD；QA static 升级；最终 build 1,087,135 B / `96277dde…`；static 27/0、core 435/0、balance PASS、world Node 238/238、interaction Node 186/186。 | 接受用户验收反馈；物理引擎改为脚本化假物理以维持“无物理引擎/无外部库”硬约束；浏览器验收仍 HELD。 | 用户手动打开新 build 验收；浏览器授权后再跑 Chrome/Edge 全量。 |
+| 27 | 需求变更/计划 | 10-31 | 用户 → DeepSeek Harness Lead | 文档 docs/11 全文（本轮任务提示词）："v0.7.2 — 物理比例、动画连贯、箱内巧克力堆、窗外建模、冷却与拾取修复…… 先只读探索并复现问题，给出可执行计划；用户批准后再改代码……"（原文见 docs/11） | Lead 只读探索：核对 checkpoint build 1,087,135 B / `96277dde…`；实际跑 core 435/0、check_copy OK、static 27/0、balance PASS；数值复现拾取 bug（开壳后壁 x=-4.91 与后排箱前脸重合、8 箱只覆盖 0.76×0.48、shell 无射线）；列出冷却 320–1260 ms 表；确认 v0.7 巧克力体积仅 M3 的 32.6%；给出物理尺寸/平面图/动画/数据 v4/窗户外景/测试/工期计划。 | 接受用户 6 项优化；唯一物理假设=M3 长条 0.18×0.032×0.095；不启动浏览器、不打 tag、人工项留白。 | 用户批准计划；按 M5.0–M5.6 分工实施。 |
+| 28 | 分工/实施 | 10-31 | DeepSeek Harness Lead → rules-dev / world-scene-dev / world-rig-dev / interaction-dev / qa-dev | 六条共享任务（task-1..task-6，完整 description 在 task board；均指向 docs/12 冻结合同）：tuning v4/core v4/select；15×10×5 场景+4.4×2.8 窗+3D 窗外；倒箱/桌面堆/垫/托/拆糖/遮挡开壳；去冷却/1 帧去重/遮挡拾取；e2e_v07 v4；interaction_test。 | 组员真实交付：core 605/0；select 122/0；interaction 138/138；balance PASS（normal 3:36/p95 3:39；slow p95 4:35；fast 2:57）；static 29/0；check_copy OK；build 1,243,080 B / `99c84f11…`。修复两个真实问题：pile.js 被 PowerShell GBK 写坏（改回 UTF-8）；core cellCenter 的 r=0 朝墙导致开箱不可达（origin -5.505 + 负号修正）。 | 接受组员交付；Lead 亲自复跑所有门禁并记录真实数字；不把自动/静态当浏览器验收。 | 最终 build 已生成；Chrome/Edge 验收 HELD；待用户手动冒烟后决定 tag。 |
+| 29 | 需求变更/文档 | 10-31 | 用户 → DeepSeek Harness Lead | "顺便总体精简一下文档，历史信息可以单独放到历史文档，历史文档以外只记录现状，压缩一下长度。" | Lead 新建 docs/13-history.md 归档 v0.1–v0.5.1 变更、v0.7.1 验收/检查点/历史浏览器记录/历史 balance；docs/03/06/02/01/README 精简为当前状态；docs/12 为当前合同；docs/09/10 标注为历史/被取代。 | 接受精简要求；不删除真实历史，只迁移到 history；人工项与 HELD 状态保留。 | 最终文档只保留当前状态 + history 链接。 |
+| 30 | 测试 | 10-31 | DeepSeek Harness Lead（无浏览器） | 用户要求"所有测试数字真实；人工项缺失不声称" | Lead 最终门禁（game/the-golden-wrapper.html 1,243,080 B / `99c84f11…`）：check_copy OK；core 605/0；select 122/0；interaction 138/138；static 29/0；balance 1000×3 PASS（normal 3:36/3:39；slow 4:35；fast 2:57）；node --check 17/17。 | 接受为代码/静态完成；Chrome/Edge、真人 5 局、教室 fps、M4、M1/M2 手工均未做/HELD，不声称。 | 用户手动打开 build 验收；通过后才考虑 tag。 |
 
-**v0.7 状态说明**：第 19–26 条为真实发生中的条目；实现/静态测试有结果，但 **Chrome/Edge 运行验收 HELD**，不预填浏览器 PASS 数字。M1/M2 手工修改仍未发生（M1/M2 行保持“待用户手改”）。
+**v0.7.2 状态说明**：第 27–30 条为本轮真实记录；代码/静态门禁有真实结果，但 **Chrome/Edge 运行验收 HELD**，不预填浏览器 PASS 数字。M1/M2 手工修改仍未发生（M1/M2 行保持“待用户手改”）。
 
 阶段取值建议：`垂直切片` / `交互` / `手感` / `数值` / `内容` / `修复` / `测试` / `需求变更` / `需求确认` / `设计/决策` / `诊断` / `分工`。
 
@@ -72,8 +76,8 @@
 
 ## 4. 提交前自检
 
-- [x] 主表 ≥ 8 条，实际目标 10–12 条（当前 24 条，v0.7 条目 19–24 为进行中）
+- [x] 主表 ≥ 8 条（当前 30 条；v0.7.2 条目 27–30 为真实记录）
 - [x] 迭代记录 ≥ 3 条（R1–R4；R4 为用户环境未验证的工程迭代）
 - [ ] 手工修改 ≥ 2 条（M1–M2）——**待用户亲手做**，当前未完成
 - [x] 所有 prompt 均为原文，没有事后补写（节选处标注原文节选/任务板 description 引用）
-- [ ] 与最终代码对得上（v0.7 实施中；完成时重新核对）
+- [x] 与最终代码对得上（v0.7.2 代码/静态完成；build `99c84f11…`；浏览器验收 HELD）

@@ -177,7 +177,14 @@
         if (GW.world.fx) GW.world.fx.goldenBeam();
       } else if (event.type === "goldenClaimed") {
         showEnd();
-      } else if (event.type === "saveRequested") {
+      } else if (
+        event.type === "boxPoured" ||
+        event.type === "pileEmptied" ||
+        event.type === "saveRequested"
+      ) {
+        // v0.7.2 progress checkpoints: a poured box / emptied pile is worth a
+        // write without waiting for the 3 s interval. Per-chocolate picks are
+        // covered by the interval and the challenge/node saves.
         saveNow();
       }
     }
@@ -200,6 +207,14 @@
     const stateInfo = (GW.input.getLockState && GW.input.getLockState()) || {};
     const locked = !!stateInfo.locked;
     const first = Array.isArray(info.firstDeltas) ? info.firstDeltas.slice(0, 6) : [];
+    let manual = {};
+    try {
+      manual = (GW.interaction && GW.interaction.getDebug && GW.interaction.getDebug()) || {};
+    } catch (error) {
+      manual = {};
+    }
+    const latency = typeof manual.lastClickLatencyMs === "number" ? manual.lastClickLatencyMs : -1;
+    const dispatchFrame = typeof manual.lastDispatchFrame === "number" ? manual.lastDispatchFrame : -1;
     const lines = [
       `${labels.target || "LOCK TARGET"}: ${info.targetId || stateInfo.targetId || "game-canvas"}`,
       `${labels.raw || "RAW INPUT"}: ${info.rawMode ? "yes" : "no"}`,
@@ -211,6 +226,8 @@
       `${labels.focus || "FOCUS"}: ${info.focusCount != null ? info.focusCount : 0} / ${info.blurCount != null ? info.blurCount : 0}`,
       `${labels.visibility || "VISIBILITY"}: ${document.hidden ? "hidden" : "visible"}`,
       `${labels.cursor || "CURSOR HIDDEN"}: ${locked ? "yes" : "no"}`,
+      `${labels.latency || "CLICK TO ACTION"}: ${latency >= 0 ? latency + " ms" : "—"}`,
+      `${labels.dispatch || "DISPATCH FRAME"}: ${dispatchFrame >= 0 ? dispatchFrame : "—"}`,
       `${labels.error || "LAST ERROR"}: ${info.lastError || "—"}`
     ];
     body.textContent = lines.join("\n");

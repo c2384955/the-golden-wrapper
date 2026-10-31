@@ -1,6 +1,8 @@
 # 下一对话开始提示词 — v0.7.2 物理比例 / 动画连贯 / 箱内堆叠 / 窗外建模 / 冷却与拾取
 
-版本 v0.5.2 · 2026-10-31 · 状态：**下一轮执行**（本轮仅保存检查点，未执行以下优化）
+版本 v0.5.2 · 2026-10-31 · 状态：**已执行（代码/静态完成，浏览器验收 HELD）**
+
+> **执行结果（2026-10-31）**：六项优化已实现；build `1,243,080 B / sha256 99c84f11…`；check_copy OK、core 605/0、select 122/0、interaction 138/138、static 29/0、balance PASS（normal 3:36/3:39；slow p95 4:35；fast 2:57）。Chrome/Edge 运行验收仍 **HELD**，未打新 tag；人工项留白。
 
 > 用法：新对话 → 计划模式 → 把下面「提示词正文」整段复制发送。
 > 当前检查点（上一轮保存）：tag `v0.7.1-checkpoint`（代码 build 对应 commit `6e54a2d`），build `game/the-golden-wrapper.html` 1,087,135 B / sha256 `96277dde…`。

@@ -37,6 +37,7 @@ GAME_FILES = [
     "core/challenges.js",
     "core/hunt.js",
     "core/save.js",
+    "core/select.js",
     "world/materials.js",
     "world/scene.js",
     "world/objects.js",
@@ -227,7 +228,7 @@ def check_final(html: str, output: Path) -> dict:
         # only check our generated wrapper and shell before the vendor marker.
         pass
     size = len(html.encode("utf-8"))
-    if size > 1_100_000:
+    if size > 1_250_000:
         fail(f"final file is unexpectedly large: {size:,} bytes")
     meta = {
         "output": str(output.relative_to(ROOT)) if output.is_relative_to(ROOT) else str(output),

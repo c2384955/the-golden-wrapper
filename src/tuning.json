@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "challenge1Bars": 15,
   "challenge1UnlockChallenge": 2,
   "challenge2UnlockChallenge": 3,
@@ -44,22 +44,24 @@
     {"id": "t3-goldentongs", "column": "detectors", "cost": 240, "requires": ["t3-xray"], "unlockChallenge": 3}
   ],
   "layout": {
-    "room": {"width": 14.0, "depth": 10.0, "height": 5.0},
+    "room": {"width": 15.0, "depth": 10.0, "height": 5.0},
     "table": {
-      "length": 6.4,
-      "width": 1.2,
+      "length": 8.4,
+      "width": 1.6,
       "topY": 0.95,
       "legHeight": 0.9,
+      "center": {"x": 0.9, "z": 0.6},
       "boxSlots": [
-        {"x": -1.5, "z": 0.45},
-        {"x": -0.6, "z": 0.45},
-        {"x": 0.3, "z": 0.45},
-        {"x": 1.2, "z": 0.45},
-        {"x": 2.1, "z": 0.45}
+        {"x": 0.35, "z": 0.95},
+        {"x": 1.40, "z": 0.95},
+        {"x": 2.45, "z": 0.95},
+        {"x": 3.50, "z": 0.95},
+        {"x": 4.55, "z": 0.95}
       ],
-      "tray": {"x": 2.8, "z": 0.45},
-      "tearPad": {"x": 2.45, "z": 0.85},
-      "press": {"x": 3.8, "z": 0.45}
+      "pileOffset": {"z": -0.50},
+      "tray": {"x": -1.75, "z": 0.45},
+      "tearPad": {"x": -2.60, "z": 0.95},
+      "press": {"x": -0.55, "z": 0.60}
     },
     "player": {"eyeY": 1.6, "speed": 3.0, "radius": 0.3, "boundsInset": 0.35},
     "look": {
@@ -78,19 +80,29 @@
       "fallbackYawRate": 1.8,
       "fallbackPitchRate": 1.2
     },
-    "interact": {"range": 2.4, "raycastEveryNFrames": 2, "dragInset": 0.06},
+    "interact": {"range": 2.6, "raycastEveryNFrames": 2, "dragInset": 0.06},
     "hand": {"baseCapacity": 1, "stackCapacity": 3},
     "tray": {"capacity": 24},
-    "pad": {"capacity": 12}
+    "pad": {"capacity": 12},
+    "pile": {"origin": {"x": -5.505, "z": -3.0}, "gap": 0.01},
+    "spawn": {"x": 0.9, "z": -1.9, "yaw": 3.141592653589793, "pitch": -0.06},
+    "window": {"x": -4.2, "y": 3.0, "width": 4.4, "height": 2.8},
+    "door": {"x": 4.8},
+    "anchors": {
+      "techBoard": {"x": 1.6, "y": 2.6, "z": 4.995, "rotationY": 3.141592653589793, "width": 2.4, "height": 1.6},
+      "noticeBoard": {"x": 6.4, "y": 1.9, "z": -4.995, "rotationY": 0, "width": 1.3, "height": 0.9}
+    }
   },
-  "crate": {"w": 0.84, "h": 0.56, "d": 0.62},
-  "chocolateBox": {"w": 0.38, "h": 0.24, "d": 0.28},
-  "chocolate": {"w": 0.11, "h": 0.018, "d": 0.09},
+  "crate": {"w": 1.19, "h": 0.74, "d": 0.49},
+  "chocolateBox": {"w": 0.572, "h": 0.35, "d": 0.222},
+  "chocolate": {"w": 0.18, "h": 0.032, "d": 0.095},
+  "wrappedChocolate": {"w": 0.182, "h": 0.034, "d": 0.097},
   "pile": {
     "crates": 50,
     "boxesPerCrate": 8,
     "chocolatesPerBox": 60,
     "grid": [3, 2, 10],
+    "heapLayers": [12, 11, 10, 9, 8, 6, 4],
     "tiers": [
       {"rows": [0, 3], "cols": [0, 5]},
       {"rows": [1, 3], "cols": [0, 4]},
@@ -99,27 +111,22 @@
     ]
   },
   "timings": {
-    "pryMs": 930,
-    "pryAndTakeMs": 1140,
-    "takeBoxMs": 630,
-    "placeBoxMs": 660,
-    "openBoxMs": 810,
-    "takeWrappedMs": 200,
-    "unwrapMs": 260,
-    "takeAndUnwrapMs": 620,
-    "unwrapLayerMs": 760,
-    "takeChocolateMs": 360,
-    "takeTwoMs": 540,
-    "takeLayerMs": 810,
+    "pryPanelMs": 1200,
+    "pourMs": 1400,
+    "takeBoxMs": 600,
+    "placeBoxMs": 600,
+    "dropArcMs": 180,
+    "unwrapMs": 640,
+    "tongsMergeMs": 620,
+    "peelerMergeMs": 760,
     "pressMs": 1050,
-    "eatMs": 750,
+    "eatMs": 500,
     "buyMs": 375,
-    "actionLockMs": 120,
     "glovesMult": 0.6
   },
   "save": {
     "intervalMs": 3000,
-    "version": 3
+    "version": 4
   },
   "render": {
     "pixelRatioCap": 1.5,
@@ -130,7 +137,7 @@
   "demo": {
     "goldenAfterMs": 6000,
     "state": {
-      "version": 3,
+      "version": 4,
       "started": true,
       "foil": 80,
       "chocolatesRecycled": 96,
@@ -159,15 +166,15 @@
       ],
       "openCrates": [4, 5],
       "hand": [],
-      "table": [
+      "table": [null, null, null, null, null],
+      "tablePiles": [
         null,
-        null,
-        {"chocolates": 42, "open": true},
+        {"seed": 12345, "remaining": "00003ffffffffff"},
+        {"seed": 67890, "remaining": "00000003fffffff"},
         null,
         null
       ],
-      "openTableBox": 2,
-      "tearPad": {"wrapped": 5},
+      "tearPad": {"wrapped": 5, "slots": [0, 1, 2, 3, 4]},
       "tray": {"chocolates": 18}
     }
   },
@@ -178,6 +185,9 @@
       "fast": {"name": "fast", "actionIntervalMs": 700, "aimMs": 260, "purchaseTripMs": 1900}
     },
     "dragMs": 900,
+    "dragChocolateMs": 650,
+    "dropSettleMs": 140,
+    "pourSettleMs": 1400,
     "runsPerProfile": 1000,
     "seeds": [1, 2, 3]
   }

@@ -124,9 +124,25 @@
   let firstDeltas = [];
   const recentDeltas = [];
 
+  // v0.7.2 manual-flow diagnostics (docs/12 §4.1): interaction.getDebug()
+  // reports click -> core-dispatch latency; the input layer only exposes the
+  // timestamp/high-water mark of the last accepted action click.  No pointer
+  // lock request, cursor change or movement filtering happens on action clicks.
+  let lastActionAt = 0;
+  let actionClickCount = 0;
+
   const keys = Object.create(null);
   const callbacks = {};
   const debugLog = [];
+
+  function noteActionClick(event) {
+    actionClickCount += 1;
+    const stamp =
+      event && typeof event.timeStamp === "number" && event.timeStamp > 0
+        ? event.timeStamp
+        : performance.now();
+    lastActionAt = stamp;
+  }
 
   function note(message) {
     debugLog.push(message);
@@ -454,6 +470,7 @@
         return;
       }
       secondaryHeld = true;
+      noteActionClick(event);
       if (callbacks.onSecondaryDown) callbacks.onSecondaryDown();
       return;
     }
@@ -462,6 +479,7 @@
         if (awaitingGesture && !fallback && !pauseOverlayVisible()) requestFromGesture("primaryGesture");
         return;
       }
+      noteActionClick(event);
       if (callbacks.onPrimary) callbacks.onPrimary();
     }
   }
@@ -647,6 +665,14 @@
     return hintShown;
   };
   GW.input.getTargetId = targetId;
+  // v0.7.2: interaction reads this to report lastClickLatencyMs (ms from the DOM
+  // action event to the same-frame core dispatch).  No behavioural side effects.
+  GW.input.getLastActionAt = function getLastActionAt() {
+    return lastActionAt;
+  };
+  GW.input.getActionClickCount = function getActionClickCount() {
+    return actionClickCount;
+  };
 
   GW.input.getLockState = function getLockState() {
     return {

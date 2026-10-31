@@ -152,11 +152,11 @@ def main() -> int:
                 fail(f"{label} in fact {name}: {value!r}")
 
     size = len(html.encode("utf-8"))
-    if size > 1_100_000:
+    if size > 1_250_000:
         fail(f"built HTML is too large for the single-file target: {size:,} bytes")
 
-    # v0.7 frozen tuning contract (docs/09).  Values that are deliberately
-    # calibrated (timings) are not asserted here; the structural ones are.
+    # v0.7.2 frozen tuning contract (docs/12).  Values that are deliberately
+    # calibrated (gesture timings) are not asserted here; the structural ones are.
     nodes = tuning.get("nodes", [])
     if len(nodes) != 14:
         fail(f"tuning.json must define exactly 14 v0.7 tech nodes, found {len(nodes)}")
@@ -169,9 +169,11 @@ def main() -> int:
         fail("tuning.json pile must be 50 x 8 x 60")
     if pile.get("grid") != [3, 2, 10]:
         fail("tuning.json pile.grid must be [3,2,10]")
+    if pile.get("heapLayers") != [12, 11, 10, 9, 8, 6, 4]:
+        fail("tuning.json pile.heapLayers must be [12,11,10,9,8,6,4] (60)")
     save_cfg = tuning.get("save", {})
-    if save_cfg.get("version") != 3:
-        fail(f"tuning.json save.version must be 3 (v0.7.1), found {save_cfg.get('version')!r}")
+    if save_cfg.get("version") != 4:
+        fail(f"tuning.json save.version must be 4 (v0.7.2), found {save_cfg.get('version')!r}")
     tear_pad = tuning.get("layout", {}).get("pad", {})
     if tear_pad.get("capacity") != 12:
         fail(f"tuning.json layout.pad.capacity must be 12, found {tear_pad.get('capacity')!r}")
@@ -181,12 +183,42 @@ def main() -> int:
     tray_cfg = tuning.get("layout", {}).get("tray", {})
     if tray_cfg.get("capacity") != 24:
         fail(f"tuning.json layout.tray.capacity must be 24, found {tray_cfg.get('capacity')!r}")
+    layout = tuning.get("layout", {})
+    room = layout.get("room", {})
+    if (room.get("width"), room.get("depth"), room.get("height")) != (15.0, 10.0, 5.0):
+        fail(f"tuning.json room must be 15x10x5, found {room!r}")
+    table = layout.get("table", {})
+    if (table.get("length"), table.get("width"), table.get("topY")) != (8.4, 1.6, 0.95):
+        fail(f"tuning.json table must be 8.4x1.6x0.95, found {table!r}")
+    slots = table.get("boxSlots", [])
+    if len(slots) != 5 or [round(slot.get("x", -1), 2) for slot in slots] != [0.35, 1.40, 2.45, 3.50, 4.55]:
+        fail(f"tuning.json table.boxSlots must be 5 at x 0.35/1.40/2.45/3.50/4.55, found {slots!r}")
+    if layout.get("interact", {}).get("range") != 2.6:
+        fail(f"tuning.json layout.interact.range must be 2.6, found {layout.get('interact', {}).get('range')!r}")
+    pile_origin = layout.get("pile", {})
+    if round(pile_origin.get("origin", {}).get("x", 0), 3) != -5.505 or round(pile_origin.get("origin", {}).get("z", 0), 3) != -3.0:
+        fail(f"tuning.json layout.pile.origin must be (-5.505,-3.0) [r=0 front/east], found {pile_origin!r}")
+    sizes = {
+        "crate": (tuning.get("crate", {}), ("w", "h", "d"), (1.19, 0.74, 0.49)),
+        "chocolateBox": (tuning.get("chocolateBox", {}), ("w", "h", "d"), (0.572, 0.35, 0.222)),
+        "chocolate": (tuning.get("chocolate", {}), ("w", "h", "d"), (0.18, 0.032, 0.095)),
+    }
+    for name, (value, keys, expected) in sizes.items():
+        found = tuple(round(float(value.get(key, -1)), 3) for key in keys)
+        if found != expected:
+            fail(f"tuning.json {name} must be {expected}, found {found}")
+    timings = tuning.get("timings", {})
+    if "actionLockMs" in timings:
+        fail("tuning.json timings.actionLockMs must be removed in v0.7.2")
+    for key in ("pourMs", "unwrapMs", "takeBoxMs", "placeBoxMs", "pressMs", "eatMs"):
+        if not isinstance(timings.get(key), (int, float)) or timings.get(key) <= 0:
+            fail(f"tuning.json timings.{key} missing/not positive")
     prompt = copy.get("prompt", {})
-    for key in ("takeWrapped", "takeAndUnwrap", "unwrap", "unwrapLayer", "padFull", "pressWrapped"):
+    for key in ("pourBox", "dragChocolate", "dropPad", "dropTray", "unwrap", "padFull", "pressWrapped", "trayFull"):
         if key not in prompt:
-            fail(f"copy.json prompt.{key} missing (v0.7.1 wrapped flow)")
+            fail(f"copy.json prompt.{key} missing (v0.7.2 pour/drag flow)")
     if "pad" not in copy.get("hud", {}):
-        fail("copy.json hud.pad missing (v0.7.1 tear pad HUD)")
+        fail("copy.json hud.pad missing (v0.7 tear pad HUD)")
     look = tuning.get("layout", {}).get("look", {})
     if look.get("lockGraceMs") != 400:
         fail(f"tuning.json lockGraceMs must be 400, found {look.get('lockGraceMs')!r}")
@@ -196,7 +228,7 @@ def main() -> int:
 
     print(f"[copy] OK: {target.relative_to(ROOT) if target.is_relative_to(ROOT) else target}")
     print(f"[copy] {size:,} bytes; 1 inline <script>; facts=5; credits tokens={len(CREDIT_TOKENS)}; cursor-control guards={len(FORBIDDEN_CURSOR_CONTROL)}")
-    print(f"[copy] nodes={len(nodes)}; pile=50x8x60; save v3; tear pad 12/tray 24; copy keys={len(copy)}")
+    print(f"[copy] nodes={len(nodes)}; pile=50x8x60; save v4; heap 60/pad 12/tray 24; room 15x10x5; copy keys={len(copy)}")
     return 0
 
 

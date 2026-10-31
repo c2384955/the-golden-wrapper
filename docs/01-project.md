@@ -89,7 +89,7 @@ EAP AI Foundations 课程的 Winter Concert AI Project，个人作业。学生�
 | 交付物 | 验收标准 |
 |---|---|
 | 游戏文件 | Edge/Chrome 双击可玩；普通玩家中位数 3:20–3:40、最长 ≤ 5:00（v0.7 目标，真人 5 局未做）；3 个挑战可完成；4 条事实 + 1 条指路句可见；控制台无报错；断网可运行；教室机器 fps ≥ 30（未测） |
-| v0.7 专项 | 14×10×5 仓库；50 箱堆（非箱墙）；50×8×60=24,000 数据、只渲染可见实例；左右键新流程、手 1/3、桌面 5 槽、托盘 24；14 节点；单主窗/无门玻璃/点准星；鼠标工程加固（用户环境未验证） |
+| v0.7.2 专项 | 15×10×5 仓库；50 箱堆（非箱墙）；50×8×60=24,000 数据、只渲染可见实例；物理比例（0.18 长条/0.572 箱/1.19 板条箱）；倒箱成堆 + 逐块拖拽 + 拆糖动画；左右键新流程、手 1/3、桌面 5 槽/堆、垫 12、托盘 24；14 节点；单主窗 4.4×2.8 + 3D 窗外景深/无门玻璃/点准星；去冷却 + 遮挡拾取；save v4；鼠标工程加固（用户环境未验证） |
 | Prompt log | 10–12 行，列齐全；≥ 3 条 R 迭代；≥ 2 条手工修改；记录真实（v0.7 轮 M1/M2 手工修改仍未做） |
 | Design rationale | 300–400 词；6 个要求点全覆盖（受众/设计选择/主题/AI 优点/AI 缺点/手工修改）；≥ 5 个课程词汇；本人写作 |
 | Presentation | 3–5 分钟；有现场演示；能回答"AI 哪里错、你怎么改" |
@@ -133,18 +133,15 @@ EAP AI Foundations 课程的 Winter Concert AI Project，个人作业。学生�
 | R14 | 24,000 数据/可见实例性能 | 帧率下降 | 中 | 只建可见实例；mesh/draw 预算；QA 断言；不砍场景 |
 | R15 | 自动化保留旧行为但视觉/语义与新分层不一致 | 玩家困惑/评分观感 | 中 | 用户明确本轮保留；文档列为临时限制；不声称已整合 |
 
-### 7.1 当前检查点（2026-10-31 收尾 / v0.7 实施中）
+### 7.1 当前检查点（2026-10-31，v0.7.2）
 
-- **稳定 tag**：`v0.4-vertical-slice` → `v0.5-tech-tree` → `v0.6-inspection`。
-- **已完成**：M1 垂直切片、M2 科技树/C1/C2/Sugar/存档/DEMO、M3 检查模式/金色糖纸/结局/PLAY AGAIN/DEMO。
-- **自动验收**：M3 冻结 build 959,069 B / sha256 `623dd026…`，Chrome/Edge 各 280 PASS；0 console error/warning；零网络。
-- **检查点 build**：959,063 B / sha256 `c38fd3df…`（仅 credits 设计者名改为 `Chace`；尚未重新跑完整 M3 套件）。
-- **M4 暂停**：1920/DPR、长时/离线部分证据通过；QA 五连跑仍有 WIP 失败（已独立验证不是可复现的玩法 bug）；M4 未完成。
-- **v0.7.1 实施中**：计划/验收修改已批准；设计 docs/03 v0.5.1、接口 docs/09、v0.7.1 增补 docs/10；代码/静态完成，**Chrome/Edge 运行验收因用户账号安全事件暂停（HELD）**，最终 build hash 待浏览器验收后回填。
-- **v0.7.1 当前集成 build**：`game/the-golden-wrapper.html` 1,087,135 B / sha256 `96277dde…`；core_test 435/0、balance PASS（normal p50 3:37、p95 3:45；slow p95 4:52；fast p50 2:51）、静态 gate 27/0、cursor-control guards 12/12、world Node 238/238、interaction Node 186/186；**浏览器运行验收 HELD，不是完成**。
-- **阶段性检查点**：commit `6e54a2d`，tag **`v0.7.1-checkpoint`**（WIP；不是最终提交）。**下一对话用 [docs/11-next-conversation-prompt-v0.7.2.md](11-next-conversation-prompt-v0.7.2.md)**（物理比例/拆纸动画/箱内巧克力堆/窗外建模/冷却/拾取修复；本轮不执行）。
-- **未完成的硬验收**：普通玩家真人 5 局计时、教室机器 fps（用户明确暂时不能测）；Prompt log 的 M1/M2 手工修改（用户稍后做）。**不得代填或声称已验证。**
-- **v0.7 需求/决策**：见 [docs/06-v0.7-revision-backlog.md](06-v0.7-revision-backlog.md)；实施合同 [docs/09](09-v0.7-interface-contract.md)；鼠标诊断 [docs/08](08-mouse-diagnosis.md)。
+- **稳定 tag**：`v0.4-vertical-slice` → `v0.5-tech-tree` → `v0.6-inspection`；上一轮检查点 `v0.7.1-checkpoint`。
+- **已完成**：M1/M2/M3；v0.7.1（糖纸/拆纸垫/多开箱/盒内渲染/手模/save v3）；v0.7.2 代码/静态（物理比例、倒箱成堆/逐块拖拽、拆糖动画、窗外 3D、去冷却、遮挡拾取、save v4）。
+- **当前 build**：`game/the-golden-wrapper.html` **1,243,080 B / sha256 `99c84f11…`**（16,374 行，1 inline script）。
+- **浏览器无关门禁**：check_copy OK；core_test **605/0**；select_test **122/0**；interaction_test **138/138**（9/9）；`e2e_v07 --static-only` **29/0/0**；balance_sim 1000×3 **PASS**（normal p50 3:36 / p95 3:39；slow p95 4:35；fast p50 2:57）。
+- **Chrome/Edge 运行验收：HELD**（用户账号安全事件后默认不启动浏览器；待用户手动或明确授权一个既有/持久 profile）。通过前**不 tag、不宣布最终完成**。
+- **未完成的硬验收**：普通玩家真人 5 局、教室机器 fps、M4、Prompt log 的 M1/M2 手工修改。**不得代填或声称已验证。**
+- **当前合同**：[docs/12-v0.7.2-contract.md](12-v0.7.2-contract.md)；设计 [docs/03-gdd.md](03-gdd.md)；需求/待办 [docs/06](06-v0.7-revision-backlog.md)；历史 [docs/13](13-history.md)；鼠标 [docs/08](08-mouse-diagnosis.md)。
 
 ## 8. AI 协作方式与诚信边界
 
@@ -164,3 +161,5 @@ EAP AI Foundations 课程的 Winter Concert AI Project，个人作业。学生�
 | v0.4 | 2026-10-31 | 实现合同：统一源码/构建/单文件边界；更新 P0+M1–M6 分工与 Gate；同步数值/存档/DEMO 文档冲突；补充浏览器与单文件验收 |
 | v0.4.2 | 2026-10-31 | M3 检查点：记录 M1–M3 tag/验收、M4 暂停与未完成硬项；新增 v0.7 需求入口 docs/06–07 |
 | v0.5.0 | 2026-10-31 | v0.7 实施：14×10×5 仓库/50 箱堆（非箱墙）/箱中箱/左右键新流程/14 节点（stack 18）/单主窗假景深/点准星/鼠标加固；新增 docs/08–09；M4 仍暂停；人工项仍未做 |
+| v0.5.1 | 2026-10-31 | v0.7.1 验收修改 + 检查点 `v0.7.1-checkpoint`；历史见 [docs/13-history.md](13-history.md) |
+| v0.6.0 | 2026-10-31 | v0.7.2：物理比例（15×10×5 / 8.4×1.6 桌 / 4.4×2.8 窗 / 50 箱堆 / 60 块桌面堆）、逐块拖拽、拆糖动画、窗外 3D、去冷却、遮挡拾取、save v4；代码/静态完成，浏览器验收 HELD，不 tag |

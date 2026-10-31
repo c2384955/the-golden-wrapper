@@ -1,21 +1,23 @@
-/* OWNER: world-dev — v0.7 owned-node automation visuals only.
+/* OWNER: world-scene-dev — v0.7.2 owned-node automation visuals only.
  *
  * The old manual crate/pallet/tray/bars/press/tear-pad/golden rig lived here in
  * M1-M3; v0.7 moved every manual visual into `src/world/pile.js` (GW.world.rig)
  * per docs/09 §3.2. What remains here is the automation presentation layer,
- * kept visually and behaviourally as it was in M3, just repositioned for the
- * larger 14x10x5 warehouse and the new 6.4 m table:
+ * kept visually and behaviourally as it was, just re-anchored for the v0.7.2
+ * 15x10x5 warehouse and the new 8.4x1.6 table (docs/12 §1.2 / §6.2):
  *
- *   - tool rack on the north wall (T1 tools, incl. the v0.7 box-stack node)
- *   - conveyor belt feeding the left table bay
- *   - winder over the table
- *   - auto chute over the table-end press
- *   - turbo pulley on the east wall
- *   - second line table on the north floor bay
+ *   - tool rack on the north wall x~3.9 (T1 tools, incl. the v0.7 box-stack node)
+ *   - conveyor belt + winder on the table's east storage bay at z=1.25
+ *   - auto chute over the table press (-0.55, 0.60)
+ *   - turbo pulley on the east wall at x=7.35
+ *   - second line on the floor north of the table at (2.2, 3.2)
  *   - T3 foil magnet / ratchet oil / X-ray lamp / golden tongs detectors
+ *     above the tray and press stations
  *   - AUTO badges + status indicator lights + scrolling belt textures
  *
- * Public API (interaction/core own the rules; this module only animates):
+ * Behaviour, rates and stock are untouched (autoRates/autoMultipliers still
+ * come from GW.TUNING); this module only animates. Public API (interaction and
+ * core own the rules):
  *   objects.init(state) / reset(state) / update(dt, state, events)
  *   objects.setAutomation(state) / getAutomationState() / isAutomationNode(id)
  *   objects.getInspectionState()   -> {inspecting, goldenActive, lineScale}
@@ -93,6 +95,19 @@
 
   const dummy = new THREE.Object3D();
 
+  /* v0.7.2 automation anchors (docs/12 §6.2). The conveyors/winder sit on the
+   * table's east storage bay at z=1.25 (clear of the box stations and the tear
+   * pad at z=0.95); the chute hangs over the press; the pulley is on the east
+   * wall at x=7.35; the second line stands on the floor at (2.2, 3.2). */
+  const ANCHOR = {
+    conveyor: { x: 3.05, z: 1.25 },
+    winder: { x: 4.62, z: 1.25 },
+    chute: { x: -0.55, z: 0.6 },
+    pulley: { wallX: 7.35, y: 2.35, z: 0.4 },
+    secondLine: { x: 2.2, z: 3.2 },
+    toolRack: { x: 3.9, wallZ: 4.94 },
+  };
+
   function tableTop() {
     return typeof GW.world.tableTopY === "number" ? GW.world.tableTopY : 0.95;
   }
@@ -100,9 +115,9 @@
   function stations() {
     return (
       GW.world.stations || {
-        tray: { x: 2.8, z: 0.45 },
-        press: { x: 3.8, z: 0.45 },
-        pile: { x: -5.5, z: 0 },
+        tray: { x: -1.75, z: 0.45 },
+        press: { x: -0.55, z: 0.6 },
+        pile: { x: -7.005, z: -3.0 },
       }
     );
   }
@@ -246,8 +261,8 @@
    * ------------------------------------------------------------------ */
 
   function buildToolRack(box, cyl) {
-    const wallZ = 4.94;
-    const cx = 3.8;
+    const wallZ = ANCHOR.toolRack.wallZ;
+    const cx = ANCHOR.toolRack.x;
     /* rack backing always visible, tools gated per node */
     box.add({ x: cx, y: 1.66, z: wallZ, sx: 1.78, sy: 0.92, sz: 0.045, color: M2_COLORS.woodDark });
     for (const x of [-0.62, -0.31, 0, 0.31, 0.62]) {
@@ -290,8 +305,8 @@
 
   function buildConveyor(box, cyl) {
     const top = tableTop();
-    const railZ = 0.9;
-    const x = -0.95;
+    const railZ = ANCHOR.conveyor.z;
+    const x = ANCHOR.conveyor.x;
     const beltMaterial = makeBeltMaterial(8);
     const belt = new THREE.Mesh(MAT.box(2.2, 0.028, 0.32), beltMaterial.material);
     belt.position.set(x, top + 0.085, railZ);
@@ -324,8 +339,8 @@
 
   function buildWinder(box, cyl) {
     const top = tableTop();
-    const x = 0.85;
-    const z = 0.92;
+    const x = ANCHOR.winder.x;
+    const z = ANCHOR.winder.z;
     box.add({ x, y: top + 0.13, z, sx: 0.44, sy: 0.22, sz: 0.2, color: M2_COLORS.steelDark, node: M2_NODES.winder });
     box.add({ x, y: top + 0.255, z, sx: 0.3, sy: 0.025, sz: 0.16, color: M2_COLORS.steel, node: M2_NODES.winder });
     for (const dx of [-0.12, 0.12]) {
@@ -335,7 +350,7 @@
 
   function buildChute(box, cyl, cone) {
     const top = tableTop();
-    const mouth = stations().press || { x: 3.8, z: 0.45 };
+    const mouth = stations().press || ANCHOR.chute;
     const z = mouth.z;
     cone.add({ x: mouth.x - 0.1, y: top + 1.16, z, sx: 0.5, sy: 0.4, sz: 0.5, rz: Math.PI, color: M2_COLORS.tin, node: M2_NODES.chute });
     cyl.add({ x: mouth.x + 0.13, y: top + 1.4, z, sx: 0.11, sy: 0.6, sz: 0.11, color: M2_COLORS.steel, node: M2_NODES.chute });
@@ -345,16 +360,18 @@
   }
 
   function buildPulley(box, cyl) {
-    const wallX = 6.9;
-    box.add({ x: wallX, y: 2.35, z: 0.4, sx: 0.1, sy: 0.56, sz: 0.56, color: M2_COLORS.steelDark, node: M2_NODES.pulley });
-    box.add({ x: wallX - 0.12, y: 2.35, z: 0.4, sx: 0.14, sy: 0.1, sz: 0.1, color: M2_COLORS.steel, node: M2_NODES.pulley });
-    cyl.add({ x: wallX - 0.24, y: 2.35, z: 0.4, sx: 0.62, sy: 0.07, sz: 0.62, rz: Math.PI / 2, color: M2_COLORS.brass, node: M2_NODES.pulley, dynamic: true, spin: "y", spinSpeed: 2.2 });
-    cyl.add({ x: wallX - 0.29, y: 2.35, z: 0.4, sx: 0.16, sy: 0.12, sz: 0.16, rz: Math.PI / 2, color: M2_COLORS.steel, node: M2_NODES.pulley });
+    const wallX = ANCHOR.pulley.wallX;
+    const pulleyY = ANCHOR.pulley.y;
+    const pulleyZ = ANCHOR.pulley.z;
+    box.add({ x: wallX, y: pulleyY, z: pulleyZ, sx: 0.1, sy: 0.56, sz: 0.56, color: M2_COLORS.steelDark, node: M2_NODES.pulley });
+    box.add({ x: wallX - 0.12, y: pulleyY, z: pulleyZ, sx: 0.14, sy: 0.1, sz: 0.1, color: M2_COLORS.steel, node: M2_NODES.pulley });
+    cyl.add({ x: wallX - 0.24, y: pulleyY, z: pulleyZ, sx: 0.62, sy: 0.07, sz: 0.62, rz: Math.PI / 2, color: M2_COLORS.brass, node: M2_NODES.pulley, dynamic: true, spin: "y", spinSpeed: 2.2 });
+    cyl.add({ x: wallX - 0.29, y: pulleyY, z: pulleyZ, sx: 0.16, sy: 0.12, sz: 0.16, rz: Math.PI / 2, color: M2_COLORS.steel, node: M2_NODES.pulley });
   }
 
   function buildSecondLine(box, cyl) {
-    const z = 3.0;
-    const x = 1.8;
+    const z = ANCHOR.secondLine.z;
+    const x = ANCHOR.secondLine.x;
     box.add({ x, y: 0.93, z, sx: 2.4, sy: 0.07, sz: 0.6, color: M2_COLORS.wood, node: M2_NODES.secondLine });
     for (const dx of [-1.1, 1.1]) {
       for (const dz of [-0.24, 0.24]) {
@@ -393,8 +410,8 @@
   function buildDetectors(box, cyl, torus) {
     const top = tableTop();
     const spots = stations();
-    const tray = spots.tray || { x: 2.8, z: 0.45 };
-    const press = spots.press || { x: 3.8, z: 0.45 };
+    const tray = spots.tray || { x: -1.75, z: 0.45 };
+    const press = spots.press || ANCHOR.chute;
 
     /* foil magnet hanging above the tray station */
     cyl.add({ x: tray.x, y: 3.2, z: tray.z, sx: 0.03, sy: 1.55, sz: 0.03, color: M2_COLORS.steelDark, node: M2_NODES.magnet });
@@ -472,14 +489,14 @@
   function buildIndicators() {
     const top = tableTop();
     const spots = stations();
-    const press = spots.press || { x: 3.8, z: 0.45 };
+    const press = spots.press || ANCHOR.chute;
     const material = new THREE.MeshBasicMaterial({ color: 0x7dffa8 });
     const kit = createKit(MAT.sphere(0.5, 8), 6, "m2-indicators", material);
-    kit.add({ x: 0.14, y: top + 0.16, z: 0.9, sx: 0.06, sy: 0.06, sz: 0.06, color: 0x7dffa8, node: M2_NODES.conveyor });
-    kit.add({ x: 0.85, y: top + 0.29, z: 0.92, sx: 0.06, sy: 0.06, sz: 0.06, color: 0x7dffa8, node: M2_NODES.winder });
+    kit.add({ x: ANCHOR.conveyor.x + 0.98, y: top + 0.16, z: ANCHOR.conveyor.z, sx: 0.06, sy: 0.06, sz: 0.06, color: 0x7dffa8, node: M2_NODES.conveyor });
+    kit.add({ x: ANCHOR.winder.x, y: top + 0.29, z: ANCHOR.winder.z, sx: 0.06, sy: 0.06, sz: 0.06, color: 0x7dffa8, node: M2_NODES.winder });
     kit.add({ x: press.x, y: top + 0.95, z: press.z, sx: 0.07, sy: 0.07, sz: 0.07, color: 0xffd76a, node: M2_NODES.chute });
-    kit.add({ x: 6.72, y: 1.98, z: 0.4, sx: 0.06, sy: 0.06, sz: 0.06, color: 0x7dffa8, node: M2_NODES.pulley });
-    kit.add({ x: 3.22, y: 1.012, z: 3.0, sx: 0.06, sy: 0.06, sz: 0.06, color: 0x7dffa8, node: M2_NODES.secondLine });
+    kit.add({ x: ANCHOR.pulley.wallX - 0.42, y: 1.98, z: ANCHOR.pulley.z, sx: 0.06, sy: 0.06, sz: 0.06, color: 0x7dffa8, node: M2_NODES.pulley });
+    kit.add({ x: ANCHOR.secondLine.x + 1.02, y: 1.012, z: ANCHOR.secondLine.z, sx: 0.06, sy: 0.06, sz: 0.06, color: 0x7dffa8, node: M2_NODES.secondLine });
     M2.kits.indicators = kit;
     return kit;
   }
@@ -501,10 +518,10 @@
     });
     const top = tableTop();
     const spots = stations();
-    const press = spots.press || { x: 3.8, z: 0.45 };
+    const press = spots.press || ANCHOR.chute;
     const specs = [
-      { id: M2_NODES.conveyor, x: -0.95, y: top + 0.52, z: 0.9 },
-      { id: M2_NODES.winder, x: 0.85, y: top + 0.62, z: 0.92 },
+      { id: M2_NODES.conveyor, x: ANCHOR.conveyor.x, y: top + 0.52, z: ANCHOR.conveyor.z },
+      { id: M2_NODES.winder, x: ANCHOR.winder.x, y: top + 0.62, z: ANCHOR.winder.z },
       { id: M2_NODES.chute, x: press.x, y: top + 1.35, z: press.z },
     ];
     for (const spec of specs) {
@@ -617,14 +634,15 @@
       M3.ratchetTimer += dt;
       if (M3.ratchetTimer > 2.2) {
         M3.ratchetTimer = 0;
-        if (fx) fx.burst("glint", new THREE.Vector3(6.16, top + 0.34, 0.29), 2);
+        const press = spots.press || ANCHOR.chute;
+        if (fx) fx.burst("glint", new THREE.Vector3(press.x - 0.42, top + 0.34, press.z - 0.16), 2);
       }
     }
     if (M2.flags[M2_NODES.goldenTongs]) {
       M3.tongsTimer += dt;
       if (M3.tongsTimer > 2.8) {
         M3.tongsTimer = 0;
-        if (fx) fx.burst("sparkle", new THREE.Vector3(4.35, 1.66, 4.86), 2);
+        if (fx) fx.burst("sparkle", new THREE.Vector3(ANCHOR.toolRack.x + 0.55, 1.66, ANCHOR.toolRack.wallZ - 0.08), 2);
       }
     }
   }
@@ -652,7 +670,7 @@
       if (M2.chuteTimer > 1.5) {
         M2.chuteTimer = 0;
         if (GW.world.fx && GW.world.fx.burst) {
-          const press = spots.press || { x: 3.8, z: 0.45 };
+          const press = spots.press || ANCHOR.chute;
           GW.world.fx.burst("glint", new THREE.Vector3(press.x, top + 0.55, press.z), 3);
         }
       }

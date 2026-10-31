@@ -189,15 +189,15 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 - [ ] Edge/Chrome 双击打开能玩，控制台无 error/warning
 - [ ] 指针锁定成功在 `#game-canvas`；raw/普通模式；锁定时光标隐藏；失败时键盘转向可用
 - [ ] WASD 不穿墙、不穿桌、不穿箱堆、无跳跃
-- [ ] 箱堆：50 箱、暴露规则、空箱淡出/移除碰撞与 raycast
-- [ ] 左键：掀板/开巧克力箱/拿 1/2/6 块/吃/买/夺金券
-- [ ] 右键：拿巧克力箱、只桌面放下、桌面满/手上满提示；托盘拖拽到压机
-- [ ] 手 1/3（Box Stack）、桌面 5 槽、托盘 24、只能打开 1 个板条箱/巧克力箱
+- [ ] 箱堆：50 箱、暴露规则、空箱淡出/移除碰撞与 raycast；18 初始暴露
+- [ ] 左键：掀板/拿箱/拆纸垫拆糖/吃/买/夺金券
+- [ ] 右键：拿巧克力箱、只桌面放下、桌面满/手上满提示；**关闭桌面箱右键倒箱成堆**；**堆中巧克力按住拖拽到垫/托/回堆**；托盘拖到压机
+- [ ] 手 1/3（Box Stack）、桌面 5 槽、拆纸垫 12、托盘 24、桌面堆 60/堆、多开板条箱
 - [ ] 1 巧克力 = 1 FOIL；Sugar Rush 120 秒；期间不能再吃
 - [ ] 科技板 14 节点可买、买不起/前置未满足有反馈
 - [ ] 三个挑战可完成，挑战 2 为 3 台机器；金券可被准星命中并夺取
 - [ ] 结局页 4 条事实 + 指路句 + credits 完整
-- [ ] CONTINUE / DEMO 都能载入，且互不覆盖；v1 存档可迁移
+- [ ] CONTINUE / DEMO 都能载入，且互不覆盖；v1/v2/v3 存档可迁移到 v4
 
 ### B. 规格与演示
 
@@ -212,11 +212,11 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 
 - [ ] 视角上下限正常（±80°），不翻转
 - [ ] 摄像机高度固定，无抖动/无穿地
-- [ ] 单主窗、无门玻璃/门上方窗；窗外 3 层景 + 视差/雾，无后处理
+- [ ] 单主窗、无门玻璃/门上方窗；窗外 3D 近/中/远景 + 雾/视差/雪，无后处理
 - [ ] 准星只有一个点
-- [ ] 箱堆/箱/巧克力可见实例上限；无 24,000 个 mesh
-- [ ] 拖动时准星射线与托盘位置一致（无偏移）
-- [ ] 快速转视角时射线命中正确（不误选）
+- [ ] 箱堆/箱/巧克力/桌面堆可见实例上限；无 24,000 个 mesh
+- [ ] 拖动时准星射线与托盘/手持巧克力位置一致（无偏移）
+- [ ] 快速转视角时射线命中正确（不误选）；开壳/桌面/关闭箱作为遮挡，不选到内层板条箱
 - [ ] 低帧率下降级策略生效（像素比降低）
 - [ ] 鼠标：单次请求、raw/灵敏度、首尖峰过滤、暂停恢复；**用户环境未验证**
 
@@ -261,40 +261,34 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 
 ---
 
-## 11. 测试记录（提交前填写）
+## 11. 测试记录（当前）
 
-| 日期 | 浏览器 | 分辨率 | 帧率 | 结果 | 通关时间 | 备注 |
-|---|---|---|---|---|---|---|
-| 2026-10-31 | Chrome 156.0.8078.48 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 200.6 / play 240.2 | PASS 130 / FAIL 0 / SKIP 0 | — | M1 build 895,674 B sha256 `42f43402…`；file:// + 断网等价（0 网络资源）；六动作 +3 FOIL、drag clamp、pointer lock/fallback、暂停恢复、0 console error/warning |
-| 2026-10-31 | Edge 156.0.4314.56 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 196.1 / play 240.2 | PASS 130 / FAIL 0 / SKIP 0 | — | 同上；headless FPS 不是 vsync 限制，教室机器实测留到 M6 |
-| 2026-10-31 | Chrome 156.0.8078.48 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 115.3 / play 188.5 | PASS 232 / FAIL 0 / SKIP 0 | — | M2 build 936,797 B sha256 `211b80d1…`；13/13 节点、C1→C2→T3 解锁、Sugar Rush 120s、save/CONTINUE、DEMO 只读、pending-golden 恢复、0 console/network |
-| 2026-10-31 | Edge 156.0.4314.56 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 115.2 / play 190.9 | PASS 232 / FAIL 0 / SKIP 0 | — | 同上；M2 门禁完成 |
-| 2026-10-31 | Chrome 156.0.8078.48 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 83.2 / play 132.7 | PASS 280 / FAIL 0 / SKIP 0 | — | M3 build 959,069 B sha256 `623dd026…`；真实 C1→C2→C3、金券 spawn/beam/claim、结局 facts/credits/no-scroll/PLAY AGAIN、DEMO、pending-golden、M2/M1 回归；0 console/network |
-| 2026-10-31 | Edge 156.0.4314.56 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 118.0 / play 192.9 | PASS 280 / FAIL 0 / SKIP 0 | — | 同上；M3 门禁完成 |
-| 2026-10-31 | Chrome / Edge（v0.7.1） | 1280×720 / 1920×1080 | 浏览器运行 **HELD**（用户账号安全事件后暂停） | **未跑** | — | v0.7.1 浏览器验收尚未执行；不得预填 |
-| 2026-10-31 | 静态 / Node / Python（无浏览器） | — | — | core 435/0；balance PASS；static 27/0；world Node 238/238；interaction Node 186/186 | — | 当前 build `game/the-golden-wrapper.html` 1,087,135 B / sha256 `96277dde…`；`node --check` 全绿；`check_copy` 14 节点/50×8×60/save v3/拆纸垫 12/托盘 24/cursor-control 12 guards PASS；`e2e_v07 --static-only` 27 PASS；balance normal p50 3:37/p95 3:45、slow p95 4:52、fast p50 2:51；**不是 Chrome/Edge 运行验收** |
+| 日期 | 环境 | 结果 | 备注 |
+|---|---|---|---|
+| 2026-10-31 | 浏览器无关（build/check_copy/core_test/select_test/interaction_test/balance_sim/e2e_v07 --static-only） | core 605/0；select 122/0；interaction 138/138；static 29/0；check_copy OK；balance PASS（normal p50 3:36/p95 3:39；slow p95 4:35；fast p50 2:57） | build 1,243,080 B / sha256 `99c84f11…`；`node --check` 17/17；1000 局×3 seeds；**不是 Chrome/Edge 运行验收** |
+| HELD | Chrome/Edge 运行 | 未跑 | 用户手动或明确授权后进行；1280×720 无滚动/console/断网/FPS/C1–C3 由用户验证 |
+| 历史 | M1–M3 Chrome/Edge、v0.7.1 静态/Node | 归档 | 见 [docs/13-history.md](13-history.md) §4 |
 
-### 11.1 当前检查点（2026-10-31，v0.7 实施中，不是最终验收）
+### 11.1 当前检查点补充（v0.7.2）
 
-- **M1–M3 自动验收**：见上表；M3 冻结 build 959,069 B / `623dd026…`，Chrome/Edge 各 280 PASS。
-- **M4 部分证据（Chrome）**：1280×720 与 1920×1080、DPR 1/1.5/2 共 6 组合布局 **51 PASS**；重复 CONTINUE→DEMO→金券→ending、600s engine-time soak、离线 file:// **23 PASS**；`balance_sim.py --runs 300` normal p50 3:28 / p95 3:38 / max 3:41。Edge M4 未跑。
-- **M4 未完成**：QA five-run 脚本仍有 1 次“crate cycle 2 pry 失败”；独立 6 连续 cycles + 3 crowbar cycles 已证明不可复现为玩法 bug，但 harness 修复未验证。**不要把它写成游戏 bug 或 M4 PASS。**
-- **v0.7.1 当前集成 build**：`game/the-golden-wrapper.html` 1,087,135 B / `96277dde…`（core v3 + scene 14×10×5 + rig v0.7.1 + interaction v0.7.1 + input settle；浏览器未跑）。core 435/0、balance PASS、static 27/0、world Node 238/238、interaction Node 186/186；**Chrome/Edge 运行验收 HELD**，不得当成完成。
+- **M4 未完成**：历史 Chrome 证据（1920/DPR 布局 51 PASS、长时/DEMO/离线 23 PASS）保留；QA five-run 脚本有一次 “crate cycle 2 pry” 失败，已独立证明不可复现为玩法 bug，但 harness 修复未验证。**不写成游戏 bug 或 M4 PASS；Edge M4 未跑。**
 - **鼠标**：工程加固 + `?diag=1`；用户真实环境**未验证**；用户已明确不继续排查，代码审计确认不主动移动/夹取光标（`check_copy` 12 条 cursor-control guard PASS）。不得写“已修复”。
-- **自动化**：保留旧行为/视觉/速率；不扣库存、不映射新分层；已知临时限制。
-- **人工项未完成**：普通玩家真人 5 局计时、教室机器 fps；Prompt log 的 M1/M2 手工修改用户表示稍后再做。**不得代填/伪造。**
+- **自动化**：保留旧行为/视觉/速率；不扣库存、不映射新分层；已知临时限制，后续重做。
+- **人工项未完成**：普通玩家真人 5 局计时、教室机器 fps；Prompt log 的 M1/M2 手工修改用户稍后做。**不得代填/伪造。**
 
-### 11.2 v0.7.1 浏览器冒烟清单（HELD；只用于用户手动）
+### 11.2 v0.7.2 浏览器冒烟清单（HELD；只用于用户手动/授权）
 
-> 不新建浏览器 profile、不登录任何账号；用平时那个 Chrome/Edge 窗口直接打开 `game/the-golden-wrapper.html`。这一步只算冒烟，不是真人 5 局/教室 fps。
+> 不新建浏览器 profile、不登录任何账号；用平时那个 Chrome/Edge 窗口直接打开 `game/the-golden-wrapper.html`。只算冒烟，不是真人 5 局/教室 fps。
 
-1. 1280×720 与 1920×1080 各一次；确认无滚动条；F12 控制台清空后进入。
-2. 标题页：F1–F5 一字不差；`PLAY / DEMO` 可用；`WASD…Right click to carry boxes` 文案。
-3. PLAY → 鼠标能否看、准星是否只有一个点；走到箱堆，左键掀暴露箱（侧板应掀飞后淡出）；右键拿箱（手上 1/3；视角下方应有叠箱手模）；右键只在桌面放下；左键开箱 → 左键箱内带糖纸巧克力 → 到拆纸垫（HUD PAD n/12）→ 左键拆纸 → 裸巧克力进托盘（HUD TRAY n/24）→ 左键托盘可吃 → 右键拖托盘到压机 → FOIL +N。
-4. 同时打开至少 2 个板条箱：掀开箱 A 和箱 B，侧板都飞走、都保持打开；走远再回来/按 CONTINUE 后仍保持打开；箱内箱渲染不应爆量或闪烁。
-5. C1 15 块 → 科技板买 T1；Tongs 一次拿+拆、Peeler 一次一层；买 `t1-stack` 后手上 3；继续攒 156 买齐 C2 三机器；检查模式注视托盘/产线，左键夺取金券 → 结局 F1–F5/credits/PLAY AGAIN。
-6. CONTINUE / DEMO 各一次（旧 v2 存档应自动迁移到 v3）；断网（file://）再开一次；1280×720 无滚动。
-7. 记录实际控制台 error/warning 数、截图/录屏、每步是否通过；**不要填真人 5 局计时**。把结果发给 Lead 后再决定是否可写“Chrome/Edge 冒烟通过”。
+1. 1280×720 与 1920×1080 各一次；无滚动条；F12 控制台清空后进入；file:// 断网可玩。
+2. 标题页：F1–F5 一字不差；controls 为 `WASD…Right click to carry and drag`；PLAY/DEMO 可用。
+3. PLAY：鼠标看/单点准星；WASD 不穿墙/桌/箱堆；箱堆 18 暴露、掀板、空箱淡出。
+4. 右键拿箱（手模 0–3）→ 桌面放下 → **右键倒箱**：箱倾倒、60 块倒出成堆；**右键按住堆中一块**拖到拆纸垫 → 左键拆糖动画（抬起/糖纸飞散/裸巧克力落托盘）→ 拖托盘压机 FOIL；Tongs 1 块、Peeler 6 块；多箱/多堆共存；取消拖拽回原堆位。
+5. **拾取**：准星/右键对准已开板条箱内部，应提示拿箱/拖块，不得选到后排板条箱；同时打开 ≥2 个板条箱、走远/CONTINUE 后仍保持；开壳/桌面/关闭箱遮挡正确。
+6. **冷却**：`?diag=1` 看 `CLICK TO ACTION`；连续左右键不应有全局卡顿；倒箱只锁该槽、压机只在压头落下时结算。
+7. **窗外**：只有一个主窗、无门玻璃/门上方窗；近/中/远 3D 景 + 雾/雪/视差，无后处理。
+8. C1 15 → 买 T1；攒 156 买齐 C2 三机器；检查模式找金券 → 结局 F1–F5/credits/PLAY AGAIN；CONTINUE/DEMO 各一次；记录 console error/warning、截图/录屏、FPS。
+9. **不要填真人 5 局计时/教室 fps**；把结果发给 Lead 后再决定是否可写“Chrome/Edge 冒烟通过”与 tag。
 
 **当前状态**：未执行（HELD）。任何自动化浏览器运行需用户明确授权；不得用新的 `--user-data-dir` 反复启动。
 
@@ -309,3 +303,4 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 | v0.4.2 | 2026-10-31 | M3 检查点：记录 M4 暂停/未完成证据、五连跑待复现、人工测试与手工修改未完成；v0.7 改版入口 docs/06–07 |
 | v0.5.0 | 2026-10-31 | v0.7 实施：新文件 pile.js/e2e_v07/core_test；pointer lock raw/隐藏光标/无夹取；箱堆/箱中箱/左右键/手/托盘规则；14 节点；测试项与 tag v0.7-warehouse；M4/人工项仍未完成 |
 | v0.5.1 | 2026-10-31 | v0.7.1 验收修改：带糖纸+独立拆纸垫、Tongs/Peeler 合并、多开箱+实例化、侧板脚本化掀飞+持久化、盒内渲染、拿箱手模、save v3；static 27/0、core 435/0、balance PASS；浏览器验收仍 HELD |
+| v0.6.0 | 2026-10-31 | v0.7.2：物理比例/倒箱成堆/逐块拖拽/拆糖动画/窗外 3D/去冷却/遮挡拾取/save v4/单文件预算 1.25 MB；核心与静态门禁全绿（core 605/0、select 122/0、interaction 138/138、static 29/0、balance PASS），浏览器验收 HELD；新增 docs/12–13 |

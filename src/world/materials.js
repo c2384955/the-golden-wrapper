@@ -18,6 +18,12 @@
  *   materials.outlineMaterial()         -> shared gold outline material
  *   materials.unitBoxEdges()            -> shared unit-box EdgesGeometry
  *   materials.disposeAll()              -> QA/teardown helper (unused in game)
+ *
+ * v0.7.2 window depth (docs/12 6.1): the old windowNear/windowMid canvas
+ * painters are gone; only the windowFar backdrop canvas + windowHaze sheet are
+ * still painted here. The near/mid/far city geometry is real low-poly 3D in
+ * scene.js and colours its instances through the outsideNear/outsideFar/
+ * outsideGlow Basic materials.
  */
 (() => {
   const GW = window.GW;
@@ -461,34 +467,48 @@
       grain(ctx, w, h, rng, 1200, 0.05);
     },
 
-    /* Crate stencil label: original artwork, generic factory wording. */
+    /* Crate stencil label: original artwork, generic factory wording. Painted
+     * with chunky high-contrast shapes because v0.7.2 maps it onto a small
+     * 0.20 x 0.12 m crate plane (docs/12 6.2) where fine detail turns to mud. */
     crateLabel(ctx, w, h, rng) {
-      painters.paper(ctx, w, h, rng);
+      ctx.fillStyle = "#d9c9a8";
+      ctx.fillRect(0, 0, w, h);
+      /* burgundy header band with a cream rule */
       ctx.fillStyle = "#7c2b26";
-      ctx.fillRect(0, 0, w, 12);
-      ctx.fillStyle = "#3a2216";
-      ctx.font = "700 30px 'Segoe UI', system-ui, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("NIGHT SHIFT", w / 2, h * 0.42);
-      ctx.font = "600 15px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillStyle = "#5a3a26";
-      ctx.fillText("HANDLE WITH CARE", w / 2, h * 0.63);
+      ctx.fillRect(0, 0, w, Math.round(h * 0.2));
+      ctx.fillStyle = "#e8d7b4";
+      ctx.fillRect(0, Math.round(h * 0.2) - 3, w, 3);
+      /* heavy outer frame so the plane still reads as a label at distance */
       ctx.strokeStyle = "#7c2b26";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(10, 20, w - 20, h - 34);
-      /* small snowflake stamp, drawn from lines */
-      ctx.strokeStyle = "rgba(124,43,38,0.75)";
-      ctx.lineWidth = 1.4;
-      const cx = w * 0.5;
-      const cy = h * 0.83;
-      for (let i = 0; i < 6; i += 1) {
-        const a = (i * Math.PI) / 3;
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(cx + Math.cos(a) * 10, cy + Math.sin(a) * 10);
-        ctx.stroke();
+      ctx.lineWidth = 7;
+      ctx.strokeRect(4, 4, w - 8, h - 8);
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#f0e0bc";
+      ctx.font = "700 " + Math.round(h * 0.14) + "px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText("NIGHT SHIFT", w / 2, Math.round(h * 0.155));
+      ctx.fillStyle = "#3a2216";
+      ctx.font = "700 " + Math.round(h * 0.26) + "px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText("WINTER", w / 2, Math.round(h * 0.5));
+      ctx.font = "700 " + Math.round(h * 0.16) + "px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "#7c2b26";
+      ctx.fillText("CHOCOLATE", w / 2, Math.round(h * 0.7));
+      ctx.fillStyle = "rgba(58,34,22,0.6)";
+      ctx.font = "600 " + Math.round(h * 0.1) + "px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText("HANDLE WITH CARE", w / 2, Math.round(h * 0.87));
+      /* two chunky snowflake stamps in the header band */
+      ctx.strokeStyle = "#e8d7b4";
+      ctx.lineWidth = 2.4;
+      for (const cx of [w * 0.12, w * 0.88]) {
+        const cy = h * 0.1;
+        for (let i = 0; i < 6; i += 1) {
+          const a = (i * Math.PI) / 3;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + Math.cos(a) * h * 0.06, cy + Math.sin(a) * h * 0.06);
+          ctx.stroke();
+        }
       }
-      splotches(ctx, w, h, rng, 8, [120, 96, 66], 4, 20, 0.14);
+      splotches(ctx, w, h, rng, 7, [120, 96, 66], 5, 22, 0.12);
     },
 
     /* Wrapped chocolate bar: burgundy paper, foil ends, cream label. */
@@ -692,9 +712,11 @@
       grain(ctx, w, h, rng, 1200, 0.07);
     },
 
-    /* v0.7 fake-depth window, FAR layer: deep sky, moon, distant skyline, haze.
-     * Blur is baked into the CanvasTexture (offscreen composite), never a
-     * runtime post-processing pass. */
+    /* v0.7.2 window backdrop: deeper sky, moon, distant skyline, haze. Painted
+     * once into a CanvasTexture and mapped onto the 48x32 far background plane
+     * at z~=+28 (docs/12 6.1). Blur is baked into the texture (offscreen
+     * composite), never a runtime post-processing pass. The near/mid 3D layers
+     * in front of this plane are real geometry (scene.js buildOutside). */
     windowFar(ctx, w, h, rng) {
       blurredPass(ctx, w, h, 1.3, (c) => {
         const sky = c.createLinearGradient(0, 0, 0, h);
@@ -764,115 +786,9 @@
       });
     },
 
-    /* v0.7 fake-depth window, MID layer: warehouse roofs, chimneys, lamps. */
-    windowMid(ctx, w, h, rng) {
-      ctx.clearRect(0, 0, w, h);
-      blurredPass(ctx, w, h, 2.6, (c) => {
-        c.clearRect(0, 0, w, h);
-        const roofs = [
-          { x: -0.06, y: 0.62, w: 0.36 },
-          { x: 0.3, y: 0.55, w: 0.3 },
-          { x: 0.58, y: 0.66, w: 0.28 },
-          { x: 0.86, y: 0.6, w: 0.28 },
-        ];
-        for (const roof of roofs) {
-          const x = roof.x * w;
-          const y = roof.y * h;
-          const rw = roof.w * w;
-          c.fillStyle = "#080f18";
-          c.fillRect(x, y, rw, h - y + 20);
-          c.fillStyle = "rgba(198,216,240,0.42)";
-          c.fillRect(x - 2, y - 3, rw + 4, 3.5);
-          c.fillStyle = "rgba(150,172,204,0.18)";
-          c.fillRect(x, y + 3.5, rw, 2);
-          const cx = x + rw * (0.2 + rng() * 0.55);
-          c.fillStyle = "#060b13";
-          c.fillRect(cx, y - h * 0.085, rw * 0.1, h * 0.09);
-          c.fillStyle = "rgba(206,224,248,0.55)";
-          c.fillRect(cx - 1.5, y - h * 0.085, rw * 0.1 + 3, 2.5);
-          if (rng() > 0.3) {
-            c.fillStyle = "rgba(248,192,110,0.55)";
-            c.fillRect(x + rw * (0.15 + rng() * 0.6), y + h * 0.06, 6, 8);
-            c.fillStyle = "rgba(255,206,136,0.12)";
-            c.beginPath();
-            c.arc(x + rw * 0.5, y + h * 0.08, 15, 0, Math.PI * 2);
-            c.fill();
-          }
-        }
-        /* dark gutter strip at the bottom + thin street lamp bloom */
-        c.fillStyle = "rgba(6,9,14,0.85)";
-        c.fillRect(0, h * 0.9, w, h * 0.1);
-        const lamp = c.createRadialGradient(w * 0.16, h * 0.84, 2, w * 0.16, h * 0.84, w * 0.1);
-        lamp.addColorStop(0, "rgba(255,192,110,0.38)");
-        lamp.addColorStop(1, "rgba(255,192,110,0)");
-        c.fillStyle = lamp;
-        c.fillRect(0, h * 0.6, w, h * 0.4);
-        const haze = c.createLinearGradient(0, h * 0.72, 0, h);
-        haze.addColorStop(0, "rgba(120,148,184,0)");
-        haze.addColorStop(1, "rgba(140,168,200,0.26)");
-        c.fillStyle = haze;
-        c.fillRect(0, h * 0.72, w, h);
-      });
-    },
-
-    /* v0.7 fake-depth window, NEAR layer: foreground rooftops + railing. */
-    windowNear(ctx, w, h, rng) {
-      ctx.clearRect(0, 0, w, h);
-      blurredPass(ctx, w, h, 5.2, (c) => {
-        c.clearRect(0, 0, w, h);
-        /* foreground roofs stay low in frame so the mid/far city reads through */
-        c.fillStyle = "#04070b";
-        c.beginPath();
-        c.moveTo(0, h * 0.84);
-        c.lineTo(w * 0.2, h * 0.76);
-        c.lineTo(w * 0.42, h * 0.83);
-        c.lineTo(w * 0.64, h * 0.72);
-        c.lineTo(w * 0.84, h * 0.8);
-        c.lineTo(w, h * 0.74);
-        c.lineTo(w, h);
-        c.lineTo(0, h);
-        c.closePath();
-        c.fill();
-        /* thin snow light along the near ridge */
-        c.strokeStyle = "rgba(214,232,252,0.5)";
-        c.lineWidth = Math.max(1.5, w * 0.0026);
-        c.beginPath();
-        c.moveTo(0, h * 0.84);
-        c.lineTo(w * 0.2, h * 0.76);
-        c.lineTo(w * 0.42, h * 0.83);
-        c.lineTo(w * 0.64, h * 0.72);
-        c.lineTo(w * 0.84, h * 0.8);
-        c.lineTo(w, h * 0.74);
-        c.stroke();
-        /* near chimney */
-        c.fillStyle = "#03060a";
-        c.fillRect(w * 0.68, h * 0.6, w * 0.045, h * 0.14);
-        c.fillStyle = "rgba(214,232,252,0.34)";
-        c.fillRect(w * 0.678, h * 0.6, w * 0.05, 2);
-        /* foreground fire-escape railing on the left */
-        c.strokeStyle = "rgba(4,7,11,0.95)";
-        c.lineWidth = Math.max(2, w * 0.0044);
-        c.beginPath();
-        c.moveTo(w * 0.035, 0);
-        c.lineTo(w * 0.035, h * 0.56);
-        c.moveTo(w * 0.035, h * 0.2);
-        c.lineTo(w * 0.2, h * 0.22);
-        c.moveTo(w * 0.035, h * 0.4);
-        c.lineTo(w * 0.2, h * 0.42);
-        c.stroke();
-        c.lineWidth = Math.max(1.3, w * 0.0026);
-        for (let i = 0; i < 4; i += 1) {
-          const x = w * (0.06 + i * 0.037);
-          c.beginPath();
-          c.moveTo(x, h * 0.2);
-          c.lineTo(x, h * 0.42);
-          c.stroke();
-        }
-        /* a faint near snow haze so the edge melts into the glass */
-        c.fillStyle = "rgba(220,236,255,0.07)";
-        c.fillRect(0, h * 0.7, w, h * 0.3);
-      });
-    },
+    /* v0.7.2 removed the painted MID/NEAR window planes (docs/12 6.1): the
+     * near/mid depth is now real low-poly 3D built in scene.js, so only the
+     * far backdrop canvas + a soft additive haze sheet remain painted. */
 
     /* Soft haze sheet layered between/near the window depth planes. */
     windowHaze(ctx, w, h) {
@@ -1166,8 +1082,6 @@
 
   const TEXTURE_SIZES = {
     windowFar: [768, 512],
-    windowMid: [768, 512],
-    windowNear: [768, 512],
     windowHaze: [256, 256],
     snowflake: [32, 32],
     chocolateBox: [256, 128],
@@ -1271,10 +1185,21 @@
     windowGlass: () =>
       basic({ color: 0xcfe0f2, transparent: true, opacity: 0.085, depthWrite: false }),
     windowFar: () => basic({ map: texture("windowFar"), toneMapped: false, fog: false }),
-    windowMid: () =>
-      basic({ map: texture("windowMid"), transparent: true, depthWrite: false, toneMapped: false, fog: false }),
-    windowNear: () =>
-      basic({ map: texture("windowNear"), transparent: true, depthWrite: false, toneMapped: false, fog: false }),
+    /* v0.7.2 outside-window 3D depth (docs/12 6.1). Three new Basic materials:
+     * near + far share per-instance colours (no lighting/textures), and one
+     * additive kit carries the warm window lights, moon and rising smoke. The
+     * far/mid geometry uses scene fog; near stays crisp. */
+    outsideNear: () => basic({ color: 0xffffff, fog: false }),
+    outsideFar: () => basic({ color: 0xffffff, fog: true }),
+    outsideGlow: () =>
+      basic({
+        map: texture("glow"),
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+        fog: false,
+      }),
     windowHaze: () =>
       basic({
         map: texture("windowHaze"),
