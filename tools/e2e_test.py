@@ -42,6 +42,24 @@ With ``--m2`` the M2 scenarios are added (both browsers, 1280x720, file://):
     facts/credits, CONTINUE preserved after the demo
   * M1 regression: the normal/gating/fallback scenarios above still run first
 
+With ``--m3`` the M3 golden-wrapper scenario is added (real sequential run):
+  * seeded 14/15 -> real crate cycle -> C1 -> six real board buys -> C2/C3 +
+    inspection mode -> hunt-guard golden spawn -> glowing/beam/no-auto-claim ->
+    claim -> ending stats/F1-F5/credits/1280x720 no-scroll -> PLAY AGAIN fresh game
+
+With ``--m4`` the M4 performance/layout suite is added (all imply the suites above):
+  * 1280x720 and 1920x1080 at DPR 1 / 1.5 / 2: title/game/ending fit, no
+    scrollbars, canvas fill, pixel-ratio cap min(dpr,1.5), mesh budget, FPS,
+    draw calls and DPR screenshots
+  * long-run stability: repeated demo/save/CONTINUE cycles plus an accelerated
+    600 s engine-time soak (memory/heap, FPS, mesh and state checks)
+  * offline/network: file:// load with the network stack forced offline, game
+    playable, zero resource-timing entries and no page errors
+  * five scripted full UI runs (Chrome): real PLAY -> 5 real crate cycles ->
+    real board purchases -> real hunt-guard golden -> claim -> ending. These are
+    QA-SCRIPTED timings, not human player results; run 1 uses the real funding
+    path, runs 2-5 use a documented FOIL top-up and huntCrates guard seeding.
+
 Outputs (both gitignored):
   .tmp/qa/report-<browser>.json   full machine readable report
   .tmp/qa/title-<browser>.png    title screen screenshot (1280x720)
@@ -49,15 +67,18 @@ Outputs (both gitignored):
   .tmp/qa/fallback-<browser>.png fallback (keyboard look) mode screenshot
   .tmp/qa/rig-*.png              manual rig states (grip/pry/tray/torn/press/reset)
   .tmp/qa/m2-*.png               M2 board/sugar/save/DEMO evidence screenshots
+  .tmp/qa/m3-*.png               M3 inspection/golden/ending/PLAY-AGAIN screenshots
+  .tmp/qa/m4-*.png               M4 title/game/end layout screenshots per DPR
   .tmp/qa/summary.json           combined per-browser summary
 
 Usage:
   python tools/e2e_test.py --browsers chrome,edge
   python tools/e2e_test.py --browsers chrome,edge --m2 --build .tmp/qa/m2-snapshot.html
   python tools/e2e_test.py --browsers chrome,edge --m3 --build .tmp/qa/m3-snapshot.html
+  python tools/e2e_test.py --browsers chrome,edge --m4 --build .tmp/qa/m4-snapshot.html
   python tools/e2e_test.py --browsers chrome --fps-seconds 2.5 --verbose
   python tools/e2e_test.py --browsers edge --build .tmp/build/world-m1.html
-  python tools/e2e_test.py --browsers chrome --m3 --only m3run   # debug one scenario
+  python tools/e2e_test.py --browsers chrome --m4 --only m4five   # one M4 scenario
 
 Exit code is 0 only when every executed check passes (skips are allowed and are
 printed with their reason), 1 when a check fails or the harness itself errors.
@@ -801,6 +822,69 @@ HELPERS_JS = r"""
         ended: !!(state && state.ended),
       };
     },
+    // ---- M4: layout / performance probes ----------------------------------
+    layoutFit() {
+      const de = document.documentElement;
+      const body = document.body;
+      const box = (node) => {
+        if (!node) return null;
+        const r = node.getBoundingClientRect();
+        return [r.left, r.top, r.right, r.bottom];
+      };
+      const scroll = (node) => {
+        if (!node) return null;
+        return [node.scrollWidth, node.scrollHeight, node.clientWidth, node.clientHeight];
+      };
+      const canvas = document.getElementById('game-canvas');
+      const title = document.getElementById('title-screen');
+      const hud = document.getElementById('hud');
+      const end = document.getElementById('end-screen');
+      return {
+        inner: [window.innerWidth, window.innerHeight],
+        dpr: window.devicePixelRatio,
+        deClient: [de.clientWidth, de.clientHeight],
+        deScroll: [de.scrollWidth, de.scrollHeight],
+        bodyScroll: [body.scrollWidth, body.scrollHeight],
+        scrollXY: [window.scrollX, window.scrollY],
+        canvasRect: box(canvas),
+        canvasSize: canvas ? [canvas.width, canvas.height] : null,
+        title: {
+          hidden: title ? title.hidden : null, rect: box(title), scroll: scroll(title),
+          grid: box(document.querySelector('#title-screen .title-grid')),
+        },
+        hud: { hidden: hud ? hud.hidden : null, rect: box(hud) },
+        end: {
+          hidden: end ? end.hidden : null, rect: box(end), scroll: scroll(end),
+          grid: box(document.querySelector('#end-screen .end-grid')),
+          credits: box(document.getElementById('end-credits')),
+          actions: box(document.getElementById('end-actions')),
+        },
+      };
+    },
+    perfInfo() {
+      const r = GW.app && GW.app.renderer;
+      const info = r && r.info ? {
+        calls: r.info.render.calls, triangles: r.info.render.triangles,
+        points: r.info.render.points, lines: r.info.render.lines,
+        geometries: r.info.memory.geometries, textures: r.info.memory.textures,
+      } : null;
+      let meshes = 0;
+      if (GW.world && GW.world.scene) GW.world.scene.traverse((node) => { if (node.isMesh) meshes += 1; });
+      const canvas = document.getElementById('game-canvas');
+      const gl = r ? r.getContext() : null;
+      return {
+        pixelRatio: r ? r.getPixelRatio() : null,
+        drawingBuffer: gl ? [gl.drawingBufferWidth, gl.drawingBufferHeight] : null,
+        canvas: canvas ? [canvas.width, canvas.height] : null,
+        render: info,
+        meshCount: meshes,
+        renderer: (function () {
+          if (!gl) return null;
+          const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+          return dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+        })(),
+      };
+    },
     endInfo() {
       const el = (id) => document.getElementById(id);
       const screen = el('end-screen');
@@ -1399,11 +1483,23 @@ class PageSession:
         self.mouse_y = float(VIEWPORT_HEIGHT) / 2
 
     # -- generic helpers -------------------------------------------------
-    def set_metrics(self) -> None:
+    def set_metrics(self, width: int = VIEWPORT_WIDTH, height: int = VIEWPORT_HEIGHT, dpr: float = 1.0) -> None:
         self.cdp.call(
             "Emulation.setDeviceMetricsOverride",
-            {"width": VIEWPORT_WIDTH, "height": VIEWPORT_HEIGHT, "deviceScaleFactor": 1, "mobile": False},
+            {"width": width, "height": height, "deviceScaleFactor": dpr, "mobile": False},
         )
+
+    def set_viewport(self, width: int, height: int, dpr: float) -> None:
+        self.set_metrics(width=width, height=height, dpr=dpr)
+        self.mouse_x = float(width) / 2
+        self.mouse_y = float(height) / 2
+        self.cdp.pump(0.05)
+
+    def heap(self) -> dict:
+        try:
+            return self.cdp.call("Runtime.getHeapUsage", timeout=10)
+        except Exception:
+            return {}
 
     def bring_to_front(self) -> None:
         self.cdp.call("Page.bringToFront")
@@ -3084,10 +3180,24 @@ def _board_prompt_map(page: PageSession) -> dict:
         " return out; })()") or {}
 
 
+def _wait_rig_reset(page: PageSession, timeout: float = 10.0) -> bool:
+    """Wait until the world rig has fully cycled back (lid closed, tray hidden, no tweens).
+
+    Needed before starting the next manual crate cycle; boot's press-await can still be
+    finishing its reset animation when the previous cycle's FOIL has already landed.
+    """
+    return bool(page.wait_until(
+        "(() => { const w = __gwqa.world(); const r = w && w.rig;"
+        " if (!r) return null;"
+        " return (!r.lidOpen && !r.lidOpening && !r.busy && r.trayState === 'hidden') ? true : null; })()",
+        timeout, drive_frames=True))
+
+
 def _manual_cycle(page: PageSession, stage: str = "press") -> dict:
     """Drive one manual crate cycle with trusted input; no assertions, returns facts."""
     info: dict = {"ok": False, "stage": "start", "prompts": [], "foil_before": None, "foil_after": None}
     try:
+        _wait_rig_reset(page)
         copy_prompts = page.evaluate(
             "({drag: GW.COPY.prompt.drag, pry: GW.COPY.prompt.pry, pick: GW.COPY.prompt.pick,"
             " tear: GW.COPY.prompt.tear, lift: GW.COPY.prompt.lift, recycle: GW.COPY.prompt.recycle})") or {}
@@ -3124,17 +3234,35 @@ def _manual_cycle(page: PageSession, stage: str = "press") -> dict:
         prompt, _hit = _aim_and_prompt(page, page.evaluate("__gwqa.cratePos()"))
         info["prompts"].append(prompt)
         _click_current(page)
-        if not _wait_phase(page, "LID_OPEN", 5):
+        # Crowbar merges pry+lift, so the phase can jump straight to TRAY_ON_TABLE.
+        phase = page.wait_until(
+            "(() => { const r = GW.interaction.getRig();"
+            " return r && (r.phase === 'LID_OPEN' || r.phase === 'TRAY_ON_TABLE') ? r.phase : null; })()",
+            5, drive_frames=True)
+        if not phase:
+            # One retry absorbs a click swallowed by a still-running world tween.
+            _wait_idle(page)
+            _wait_rig_reset(page, timeout=4)
+            prompt, _hit = _aim_and_prompt(page, page.evaluate("__gwqa.cratePos()"))
+            info["prompts"].append(prompt)
+            _click_current(page)
+            phase = page.wait_until(
+                "(() => { const r = GW.interaction.getRig();"
+                " return r && (r.phase === 'LID_OPEN' || r.phase === 'TRAY_ON_TABLE') ? r.phase : null; })()",
+                5, drive_frames=True)
+        if not phase:
             info["reason"] = "pry did not open the lid"
+            info["debug"] = _interaction_debug(page)
             return info
         info["stage"] = "pry"
-        _wait_idle(page)
-        prompt, _hit = _aim_and_prompt(page, page.evaluate("__gwqa.cratePos()"))
-        info["prompts"].append(prompt)
-        _click_current(page)
-        if not _wait_phase(page, "TRAY_ON_TABLE", 5):
-            info["reason"] = "lift did not place the tray"
-            return info
+        if phase == "LID_OPEN":
+            _wait_idle(page)
+            prompt, _hit = _aim_and_prompt(page, page.evaluate("__gwqa.cratePos()"))
+            info["prompts"].append(prompt)
+            _click_current(page)
+            if not _wait_phase(page, "TRAY_ON_TABLE", 5):
+                info["reason"] = "lift did not place the tray"
+                return info
         info["stage"] = "lift"
         _wait_idle(page)
         page.hold_key("KeyA", 340)  # side-step so the open crate cannot hide the tray
@@ -4266,6 +4394,601 @@ def run_m3_run_scenario(browser: Browser, build_uri: str, out_dir: Path) -> Scen
 
 
 # ---------------------------------------------------------------------------
+# M4 helpers/scenarios: layout+DPR, long-run stability, offline, five QA runs
+# ---------------------------------------------------------------------------
+M4_LAYOUT_COMBOS = (
+    (1280, 720, 1.0), (1280, 720, 1.5), (1280, 720, 2.0),
+    (1920, 1080, 1.0), (1920, 1080, 1.5), (1920, 1080, 2.0),
+)
+
+
+def _png_size(path: Path) -> tuple[int, int] | None:
+    try:
+        data = path.read_bytes()[:32]
+    except OSError:
+        return None
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+
+
+def _inside(rect: list[float] | None, width: int, height: int, pad: float = 1.0) -> bool:
+    if not rect:
+        return False
+    return rect[0] >= -pad and rect[1] >= -pad and rect[2] <= width + pad and rect[3] <= height + pad
+
+
+def _m4_title_problems(fit: dict, width: int, height: int) -> list[str]:
+    problems: list[str] = []
+    if not fit:
+        return ["layout probe missing"]
+    if fit.get("inner") != [width, height]:
+        problems.append(f"inner={fit.get('inner')}")
+    if fit.get("deScroll") != fit.get("deClient"):
+        problems.append(f"document scroll={fit.get('deScroll')} client={fit.get('deClient')}")
+    body = fit.get("bodyScroll") or [0, 0]
+    if body[0] > width or body[1] > height:
+        problems.append(f"body scroll={body}")
+    if fit.get("scrollXY") != [0, 0]:
+        problems.append(f"scrollXY={fit.get('scrollXY')}")
+    title = fit.get("title") or {}
+    if title.get("hidden"):
+        problems.append("title hidden")
+    rect = title.get("rect") or [0, 0, 0, 0]
+    if not (rect[0] <= 0.5 and rect[1] <= 0.5 and rect[2] >= width - 0.5 and rect[3] >= height - 0.5):
+        problems.append(f"title overlay rect={rect}")
+    scroll = title.get("scroll")
+    if scroll and (scroll[0] > scroll[2] + 1 or scroll[1] > scroll[3] + 1):
+        problems.append(f"title scroll={scroll}")
+    if not _inside(title.get("grid"), width, height):
+        problems.append(f"title grid={title.get('grid')}")
+    return problems
+
+
+def _m4_game_problems(fit: dict, width: int, height: int) -> list[str]:
+    problems: list[str] = []
+    if not fit:
+        return ["layout probe missing"]
+    if fit.get("inner") != [width, height]:
+        problems.append(f"inner={fit.get('inner')}")
+    if fit.get("deScroll") != fit.get("deClient"):
+        problems.append(f"document scroll={fit.get('deScroll')} client={fit.get('deClient')}")
+    body = fit.get("bodyScroll") or [0, 0]
+    if body[0] > width or body[1] > height:
+        problems.append(f"body scroll={body}")
+    canvas = fit.get("canvasRect") or [0, 0, 0, 0]
+    if not (abs(canvas[0]) <= 0.5 and abs(canvas[1]) <= 0.5
+            and abs(canvas[2] - width) <= 0.5 and abs(canvas[3] - height) <= 0.5):
+        problems.append(f"canvas rect={canvas}")
+    hud = fit.get("hud") or {}
+    if hud.get("hidden"):
+        problems.append("HUD hidden in game")
+    if not _inside(hud.get("rect"), width, height):
+        problems.append(f"HUD rect={hud.get('rect')}")
+    return problems
+
+
+def _m4_end_problems(fit: dict, width: int, height: int) -> list[str]:
+    problems: list[str] = []
+    if not fit:
+        return ["end-fit probe missing"]
+    if fit.get("screenHidden"):
+        problems.append("end screen hidden")
+    scroll = fit.get("screenScroll") or [0, 0]
+    client = fit.get("screenClient") or [0, 0]
+    if scroll[0] > client[0] + 1 or scroll[1] > client[1] + 1:
+        problems.append(f"end screen scroll={scroll} client={client}")
+    if not _inside(fit.get("grid"), width, height):
+        problems.append(f"end grid={fit.get('grid')}")
+    if not _inside(fit.get("credits"), width, height):
+        problems.append(f"credits={fit.get('credits')}")
+    if not _inside(fit.get("actions"), width, height):
+        problems.append(f"actions={fit.get('actions')}")
+    return problems
+
+
+def run_m4_layout_scenario(browser: Browser, build_uri: str, out_dir: Path) -> ScenarioReport:
+    """1280x720 and 1920x1080 at DPR 1 / 1.5 / 2: overlays fit, no scrollbars, pixel-ratio cap."""
+    report = ScenarioReport("m4layout")
+    report.url = build_uri + "?qa=1"
+    page = PageSession(browser, "m4layout")
+    event_start = len(page.cdp.events)
+    try:
+        for width, height, dpr in M4_LAYOUT_COMBOS:
+            tag = f"{width}x{height}-dpr{dpr:g}"
+            page.cdp.phase = f"m4layout-{tag}"
+            page.set_viewport(width, height, dpr)
+            if not page.navigate(report.url):
+                report.add(f"m4.layout.{tag}.load", "fail", "load timeout")
+                continue
+            page.install_helpers()
+            page.bring_to_front()
+            page.set_viewport(width, height, dpr)
+            page.wait_frames(0.3)
+            fit = page.evaluate("__gwqa.layoutFit()") or {}
+            title_problems = _m4_title_problems(fit, width, height)
+            report.add(f"m4.layout.{tag}.title", "pass" if not title_problems else "fail",
+                       f"fit problems={title_problems}, inner={fit.get('inner')}, dpr={fit.get('dpr')}")
+            report.screenshots.append({**_save_shot(page, out_dir / f"m4-title-{tag}-{browser.name}.png", report),
+                                       "label": f"m4-title-{tag}"})
+            if not _start_game(page):
+                report.add(f"m4.layout.{tag}.game", "fail", "could not start the game at this viewport")
+                continue
+            page.wait_frames(0.4)
+            fit2 = page.evaluate("__gwqa.layoutFit()") or {}
+            perf = page.evaluate("__gwqa.perfInfo()") or {}
+            renderer = page.evaluate("__gwqa.renderer()") or {}
+            ratio = min(float(dpr), 1.5)
+            game_problems = _m4_game_problems(fit2, width, height)
+            report.add(f"m4.layout.{tag}.game", "pass" if not game_problems else "fail",
+                       f"fit problems={game_problems}, canvasRect={fit2.get('canvasRect')}, "
+                       f"canvasSize={fit2.get('canvasSize')}")
+            expected_buffer = [int(round(width * ratio)), int(round(height * ratio))]
+            actual_ratio = perf.get("pixelRatio")
+            actual_buffer = perf.get("drawingBuffer")
+            cap_ok = (isinstance(actual_ratio, (int, float)) and abs(float(actual_ratio) - ratio) <= 1e-6
+                      and actual_buffer == expected_buffer)
+            report.add(f"m4.layout.{tag}.pixel_ratio_cap", "pass" if cap_ok else "fail",
+                       f"renderer.getPixelRatio()={actual_ratio} (expected min(dpr,1.5)={ratio}), "
+                       f"drawingBuffer={actual_buffer} (expected {expected_buffer}), devicePixelRatio={fit2.get('dpr')}")
+            fps = _measure_fps(page, 2.0)
+            report.fps[tag] = fps
+            report.environment.setdefault("layout", {})[tag] = {
+                "renderer": perf.get("renderer"),
+                "pixelRatio": actual_ratio,
+                "drawingBuffer": actual_buffer,
+                "render": perf.get("render"),
+                "meshCount": perf.get("meshCount"),
+                "dpr": fit2.get("dpr"),
+                "fps": fps.get("fps"),
+            }
+            meshes = perf.get("meshCount")
+            report.add(f"m4.layout.{tag}.meshes", "pass" if isinstance(meshes, int) and meshes <= 120 else "fail",
+                       f"scene meshes={meshes}/120 budget, drawCalls={(perf.get('render') or {}).get('calls')}, "
+                       f"triangles={(perf.get('render') or {}).get('triangles')}, renderer={perf.get('renderer')}")
+            report.screenshots.append({**_save_shot(page, out_dir / f"m4-game-{tag}-{browser.name}.png", report),
+                                       "label": f"m4-game-{tag}"})
+            # Ending overlay fit at this viewport (QA hook displays the ending for the current state).
+            page.evaluate("GW.app.qa.showEnd()")
+            page.wait_until("(() => { const e = __gwqa.endInfo(); return e && e.visible ? e : null; })()",
+                            4, drive_frames=True)
+            page.wait_frames(0.3)
+            end_fit = page.evaluate("__gwqa.endFit()") or {}
+            end_problems = _m4_end_problems(end_fit, width, height)
+            report.add(f"m4.layout.{tag}.end", "pass" if not end_problems else "fail",
+                       f"end fit problems={end_problems}, inner={end_fit.get('inner')}, "
+                       f"screenScroll={end_fit.get('screenScroll')}")
+            report.screenshots.append({**_save_shot(page, out_dir / f"m4-end-{tag}-{browser.name}.png", report),
+                                       "label": f"m4-end-{tag}"})
+        report.console = classify_events(page.cdp.events[event_start:])
+        add_console_checks(report, "m4layout", report.console)
+    except Exception:
+        report.add("m4.layout.harness_error", "fail", traceback.format_exc(limit=6))
+        report.console = classify_events(page.cdp.events[event_start:])
+        add_console_checks(report, "m4layout", report.console)
+    finally:
+        page.close()
+    return report
+
+
+def run_m4_stability_scenario(browser: Browser, build_uri: str, out_dir: Path) -> ScenarioReport:
+    """Repeated demo/save/continue cycles + accelerated 10-minute engine run (600 s game time)."""
+    report = ScenarioReport("m4stability")
+    report.url = build_uri + "?qa=1"
+    page = PageSession(browser, "m4stability")
+    event_start = len(page.cdp.events)
+    try:
+        page.cdp.phase = "m4stability-load"
+        if not page.navigate(report.url):
+            report.add("m4.stability.load", "fail", "load timeout")
+            return report
+        page.install_helpers()
+        page.bring_to_front()
+        if not _start_game(page):
+            report.add("m4.stability.start", "fail", "could not start the game")
+            return report
+        page.evaluate("__gwqa.patchState({started: true, foil: 42, chocolatesRecycled: 15, cratesOpened: 5,"
+                      " nodes: ['t1-crowbar'], challenge: 2, elapsedMs: 123456, sugarRushMsLeft: 0})")
+        page.wait_frames(0.1)
+        page.evaluate("GW.app.qa.saveNow()")
+        page.wait_frames(0.1)
+        save_reference = page.evaluate("__gwqa.saveRaw()")
+
+        for cycle in (1, 2):
+            page.cdp.phase = f"m4stability-cycle{cycle}"
+            if not _reload_page(page, report.url):
+                report.add(f"m4.stability.cycle{cycle}.reload", "fail", "reload timeout")
+                return report
+            ui = snapshot_ui(page) or {}
+            continue_visible = not bool((ui.get("cont") or {}).get("hidden"))
+            page.bring_to_front()
+            _click_center(page, (ui.get("cont") or {}).get("rect") or [0, 0, 0, 0])
+            resumed = page.wait_until("!!(window.GW && GW.app && GW.app.playing)", 8, drive_frames=True)
+            state = _state(page)
+            restored = (resumed and state.get("foil") == 42 and state.get("challenge") == 2
+                        and state.get("nodes") == ["t1-crowbar"])
+            report.add(f"m4.stability.cycle{cycle}.continue", "pass" if continue_visible and restored else "fail",
+                       f"CONTINUE visible={continue_visible}, restored={restored}, state={_truncate(state, 300)}")
+            # DEMO branch, then claim the forced golden and return to the save slot.
+            page.evaluate("__gwqa.instrumentGolden()")
+            # Use the QA start hook to enter DEMO without depending on title button geometry.
+            page.evaluate("GW.app.qa.start('demo')")
+            page.wait_until("(() => { const d = __gwqa.demoInfo(); return d && d.mode === 'demo' ? d : null; })()",
+                            6, drive_frames=True)
+            spawned, _guard = _force_demo_golden(page)
+            demo_claimed = _claim_golden_from_current(page)
+            save_after_demo = page.evaluate("__gwqa.saveRaw()")
+            report.add(f"m4.stability.cycle{cycle}.demo", "pass" if spawned and demo_claimed and save_after_demo == save_reference else "fail",
+                       f"golden spawned={spawned}, claimed={demo_claimed}, save untouched={save_after_demo == save_reference}")
+            if not _reload_page(page, report.url):
+                report.add(f"m4.stability.cycle{cycle}.reload_after", "fail", "reload timeout")
+                return report
+            ui = snapshot_ui(page) or {}
+            save_after = page.evaluate("__gwqa.saveData()") or {}
+            preserved = (not bool((ui.get("cont") or {}).get("hidden"))
+                         and save_after.get("foil") == 42 and save_after.get("nodes") == ["t1-crowbar"])
+            report.add(f"m4.stability.cycle{cycle}.save_preserved", "pass" if preserved else "fail",
+                       f"after demo cycle: CONTINUE hidden={(ui.get('cont') or {}).get('hidden')}, save={_truncate(save_after, 300)}")
+
+        # Accelerated long run: 600 s of engine time via the real core.tick (no waits).
+        page.cdp.phase = "m4stability-longrun"
+        if not _reload_page(page, report.url):
+            report.add("m4.stability.longrun_load", "fail", "reload timeout")
+            return report
+        page.install_helpers()
+        if not _start_game(page):
+            report.add("m4.stability.longrun_start", "fail", "could not start")
+            return report
+        page.evaluate("__gwqa.patchState({started: true, foil: 100, chocolatesRecycled: 10, cratesOpened: 3,"
+                      " nodes: ['t1-crowbar', 't1-tongs', 't1-peeler', 't2-conveyor', 't2-winder', 't2-chute'],"
+                      " challenge: 2, elapsedMs: 0, sugarRushMsLeft: 0})")
+        page.wait_frames(0.2)
+        heap_before = page.heap()
+        perf_before = page.evaluate("__gwqa.perfInfo()") or {}
+        state_before = _state(page)
+        elapsed_after = page.evaluate(
+            "(() => { const s = GW.app.state; for (let i = 0; i < 6000; i += 1) GW.core.tick(s, 100);"
+            " return s.data.elapsedMs; })()")
+        page.wait_frames(1.0)
+        state_after = _state(page)
+        perf_after = page.evaluate("__gwqa.perfInfo()") or {}
+        heap_after = page.heap()
+        derived = page.evaluate("__gwqa.derivedInfo()") or {}
+        fps_long = _measure_fps(page, 2.0)
+        report.fps["longrun"] = fps_long
+        long_ok = (isinstance(elapsed_after, (int, float)) and elapsed_after >= 600000
+                   and (state_after.get("elapsedMs") or 0) >= 600000)
+        report.add("m4.stability.accelerated_600s",
+                   "pass" if long_ok else "fail",
+                   f"accelerated QA loop: core.tick x6000 @100ms -> elapsedMs={elapsed_after} "
+                   f"(state {state_after.get('elapsedMs')}); this is a 10-minute engine-time soak, not 10 wall-clock minutes")
+        auto_rate = float(derived.get("autoRate") or 0)
+        crates_per_second = float(derived.get("cratesPerSecond") or 0)
+        crate_bars = 3.0
+        foil_before = float(state_before.get("foil") or 0)
+        foil_after = float(state_after.get("foil") or 0)
+        # After 600 s the challenge may have advanced to inspection mode, which caps the
+        # passive line by the crate check rate; use the effective rate the engine reports.
+        effective_rate = min(auto_rate, crates_per_second * crate_bars) if auto_rate > 0 else 0.0
+        expected_gain = effective_rate * 600.0
+        actual_gain = foil_after - foil_before
+        economy_ok = effective_rate > 0 and abs(actual_gain - expected_gain) <= max(60.0, expected_gain * 0.05)
+        report.add("m4.stability.auto_economy", "pass" if economy_ok else "fail",
+                   f"derived autoRate={auto_rate}/s, effective (inspection-capped) rate={effective_rate}/s, "
+                   f"FOIL {foil_before:.1f} -> {foil_after:.1f} over 600 s (gain {actual_gain:.0f}, "
+                   f"expected ~+{expected_gain:.0f}), challenge={state_after.get('challenge')}")
+        report.add("m4.stability.fps", "pass" if (fps_long.get("fps") or 0) >= 30 else "fail",
+                   f"FPS after the soak: {fps_long.get('fps')} ({fps_long.get('gpuMode')}), meshCount="
+                   f"{perf_after.get('meshCount')}, drawCalls={(perf_after.get('render') or {}).get('calls')}")
+        heap_growth = (float((heap_after or {}).get("usedSize") or 0) - float((heap_before or {}).get("usedSize") or 0))
+        heap_ok = heap_growth <= 40 * 1024 * 1024  # 40 MB allowance for the accelerated soak
+        report.add("m4.stability.heap", "pass" if heap_ok else "fail",
+                   f"JS heap usedSize {float((heap_before or {}).get('usedSize') or 0):.0f} -> "
+                   f"{float((heap_after or {}).get('usedSize') or 0):.0f} bytes (growth {heap_growth:.0f} B, allowance 40 MB)")
+        mesh_before = perf_before.get("meshCount")
+        mesh_after = perf_after.get("meshCount")
+        report.add("m4.stability.mesh_stable", "pass" if mesh_before == mesh_after else "fail",
+                   f"scene meshes {mesh_before} -> {mesh_after}; geometries "
+                   f"{(perf_before.get('render') or {}).get('geometries')} -> {(perf_after.get('render') or {}).get('geometries')}")
+        finite_fields = all(isinstance(state_after.get(k), (int, float))
+                            and not math.isnan(float(state_after.get(k))) and not math.isinf(float(state_after.get(k)))
+                            for k in ("foil", "elapsedMs", "chocolatesRecycled", "cratesOpened"))
+        report.add("m4.stability.state_finite", "pass" if finite_fields else "fail",
+                   f"state after soak={_truncate(state_after, 400)}")
+        report.screenshots.append({**_save_shot(page, out_dir / f"m4-longrun-{browser.name}.png", report),
+                                   "label": "m4-longrun"})
+        report.console = classify_events(page.cdp.events[event_start:])
+        add_console_checks(report, "m4stability", report.console)
+    except Exception:
+        report.add("m4.stability.harness_error", "fail", traceback.format_exc(limit=6))
+        report.console = classify_events(page.cdp.events[event_start:])
+        add_console_checks(report, "m4stability", report.console)
+    finally:
+        page.close()
+    return report
+
+
+def _force_demo_golden(page: PageSession, timeout: float = 12.0) -> tuple[bool, dict]:
+    """Wait for DEMO's TUNING.demo.goldenAfterMs forced spawn (no guard seeding in DEMO)."""
+    spawned = page.wait_until(
+        "(() => { const d = __gwqa.stateData(); return d && d.huntGolden === 1 ? true : null; })()",
+        timeout, drive_frames=True)
+    page.wait_frames(0.6)
+    return bool(spawned), page.evaluate("__gwqa.goldenVisuals()") or {}
+
+
+def _claim_golden_from_current(page: PageSession) -> bool:
+    visuals = page.evaluate("__gwqa.goldenVisuals()") or {}
+    pos = visuals.get("goldenPos")
+    if not pos:
+        return False
+    prompt, _hit = _aim_and_prompt(page, pos)
+    if prompt != (page.evaluate("GW.COPY.prompt.claim")):
+        return False
+    _click_current(page)
+    return bool(page.wait_until(
+        "(() => { const e = __gwqa.endInfo(); return e && e.visible ? e : null; })()", 6, drive_frames=True))
+
+
+def run_m4_offline_scenario(browser: Browser, build_uri: str, out_dir: Path) -> ScenarioReport:
+    """file:// playability with the network stack forced offline + zero resource/network entries."""
+    report = ScenarioReport("m4offline")
+    report.url = build_uri + "?qa=1"
+    page = PageSession(browser, "m4offline")
+    event_start = len(page.cdp.events)
+    try:
+        page.cdp.phase = "m4offline-load"
+        page.cdp.call("Network.emulateNetworkConditions",
+                      {"offline": True, "latency": 0, "downloadThroughput": 0, "uploadThroughput": 0})
+        loaded = page.navigate(report.url)
+        report.add("m4.offline.load", "pass" if loaded else "fail", "file:// build loads with network forced offline")
+        if loaded:
+            page.install_helpers()
+            page.bring_to_front()
+            fit = page.evaluate("__gwqa.layoutFit()") or {}
+            report.add("m4.offline.layout", "pass" if not _m4_title_problems(fit, VIEWPORT_WIDTH, VIEWPORT_HEIGHT) else "fail",
+                       f"offline title fit problems={_m4_title_problems(fit, VIEWPORT_WIDTH, VIEWPORT_HEIGHT)}")
+            started = _start_game(page)
+            before = snapshot_player(page) or {}
+            page.hold_key("KeyW", 400)
+            after = snapshot_player(page) or {}
+            moved = math.hypot(after.get("x", 0) - before.get("x", 0), after.get("z", 0) - before.get("z", 0))
+            report.add("m4.offline.playable", "pass" if started and moved >= 0.15 else "fail",
+                       f"offline PLAY+pointer lock={started}, WASD moved {moved:.2f} m")
+            resources = page.evaluate("performance.getEntriesByType('resource').map((e) => e.name)") or []
+            report.add("m4.offline.resource_entries", "pass" if not resources else "fail",
+                       f"resource timing entries={resources}")
+            report.console = classify_events(page.cdp.events[event_start:])
+            add_console_checks(report, "m4offline", report.console)
+        page.cdp.call("Network.emulateNetworkConditions",
+                      {"offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
+    except Exception:
+        report.add("m4.offline.harness_error", "fail", traceback.format_exc(limit=6))
+        report.console = classify_events(page.cdp.events[event_start:])
+        add_console_checks(report, "m4offline", report.console)
+    finally:
+        page.close()
+    return report
+
+
+def _interaction_debug(page: PageSession) -> dict:
+    """Full triage snapshot used when a scripted action fails (game vs harness evidence)."""
+    try:
+        return page.evaluate(
+            "(() => ({ primaryDispatches: window.__qaPrimary || 0,"
+            " debugLog: GW.input.debugLog ? GW.input.debugLog.slice(-10) : null,"
+            " interactionDebug: GW.interaction.getDebug ? GW.interaction.getDebug() : null,"
+            " interactionRig: GW.interaction.getRig ? GW.interaction.getRig() : null,"
+            " worldRig: (function () { const w = __gwqa.world(); return w ? w.rig : null; })(),"
+            " cratePos: __gwqa.cratePos(), trayPos: __gwqa.trayPos(),"
+            " player: __gwqa.player(), camera: __gwqa.camera(),"
+            " prompt: __gwqa.prompt(), hit: __gwqa.hit(),"
+            " busy: GW.interaction.isBusy ? GW.interaction.isBusy() : null,"
+            " lock: GW.input.getLockState ? GW.input.getLockState() : null,"
+            " paused: !!(GW.app && GW.app.paused), ended: __gwqa.stateEnded(),"
+            " state: __gwqa.stateData() }))()")
+    except Exception as exc:
+        return {"error": f"debug capture failed: {exc}"}
+
+
+def _m4_scripted_full_run(page: PageSession, url: str, index: int, accelerate_funding: bool) -> dict:
+    """One scripted full UI run: real PLAY -> 5 real crate cycles (C1) -> real board buys (C2)
+    -> real hunt-guard golden spawn (QA wait reduction: huntCrates seeded to guard-1)
+    -> hover/claim -> ending. Funding top-up (accelerate_funding) is documented, not hidden."""
+    result: dict = {"index": index, "accelerate_funding": accelerate_funding, "ok": False, "errors": []}
+    started_at = time.monotonic()
+    try:
+        if not _reload_page(page, url):
+            result["errors"].append("reload timeout")
+            return result
+        if not _start_game(page):
+            result["errors"].append("PLAY/pointer-lock failed")
+            return result
+        result["play_ms"] = int((time.monotonic() - started_at) * 1000)
+        # Count clicks that actually reach the interaction layer (triage for swallowed input).
+        page.evaluate(
+            "(() => { window.__qaPrimary = 0; const I = GW.interaction;"
+            " if (I.__qaWrapped) return true;"
+            " const orig = I.onPrimary;"
+            " I.onPrimary = function () { window.__qaPrimary += 1; return orig.apply(this, arguments); };"
+            " I.__qaWrapped = true; return true; })()")
+        # C1: five real crate cycles = 15 recycled.
+        for cycle in range(5):
+            cycle_result = _manual_cycle(page, "press")
+            if not cycle_result.get("ok"):
+                result["errors"].append(f"crate cycle {cycle + 1} failed: {cycle_result.get('reason')}")
+                result["debug"] = _interaction_debug(page)
+                return result
+        state = _state(page)
+        result["c1"] = {"challenge": state.get("challenge"), "recycled": state.get("chocolatesRecycled"),
+                        "foil": state.get("foil"), "t_ms": int((time.monotonic() - started_at) * 1000)}
+        if state.get("challenge") != 2:
+            result["errors"].append(f"C1 did not complete (challenge={state.get('challenge')})")
+            return result
+        # C2: real UI progression. Runs 2-5 use a documented FOIL top-up; run 1 funds the
+        # board with real plain (pre-tool) crate cycles so its timing includes genuine manual
+        # work. Grinding before tools also avoids exercising merged-tool cycles mid-timing.
+        meta = {node["id"]: node for node in (page.evaluate("GW.TUNING.nodes") or [])}
+        pre_board_cycles = 0
+        if not accelerate_funding:
+            target_foil = int(meta["t1-crowbar"]["cost"]) + int(meta["t2-conveyor"]["cost"]) + 4
+            while float((_state(page).get("foil") or 0)) < target_foil:
+                if pre_board_cycles >= 8:
+                    result["errors"].append("could not fund the first board purchases with real cycles")
+                    result["debug"] = _interaction_debug(page)
+                    return result
+                pre_board_cycles += 1
+                cycle_result = _manual_cycle(page, "press")
+                if not cycle_result.get("ok"):
+                    result["errors"].append(f"funding cycle failed: {cycle_result.get('reason')}")
+                    result["debug"] = _interaction_debug(page)
+                    return result
+        result["funding_cycles"] = pre_board_cycles
+        _walk_to_board(page)
+        board_map = page.evaluate("__gwqa.boardMap()") or {}
+        crowbar = _buy_board_node(page, "t1-crowbar", board_map)
+        if not crowbar.get("ok"):
+            result["errors"].append("crowbar purchase failed")
+            result["debug"] = _interaction_debug(page)
+            return result
+        if accelerate_funding:
+            top_up = sum(int(meta[node_id]["cost"])
+                         for node_id in ("t1-tongs", "t1-peeler", "t2-conveyor", "t2-winder", "t2-chute"))
+            page.evaluate(f"__gwqa.patchState({{foil: {top_up}}})")
+            page.wait_frames(0.1)
+            for node_id in ("t1-tongs", "t1-peeler", "t2-conveyor", "t2-winder", "t2-chute"):
+                purchase = _buy_board_node(page, node_id, board_map)
+                if not purchase.get("ok"):
+                    result["errors"].append(f"{node_id} purchase failed")
+                    result["debug"] = _interaction_debug(page)
+                    return result
+        else:
+            # Real funding path: the pre-tool grind paid for Crowbar + Conveyor; the newly
+            # bought machine line then pays for the rest of the board while the QA script waits.
+            conveyor = _buy_board_node(page, "t2-conveyor", board_map)
+            if not conveyor.get("ok"):
+                result["errors"].append("conveyor purchase failed")
+                result["debug"] = _interaction_debug(page)
+                return result
+            for node_id in ("t1-tongs", "t1-peeler", "t2-winder", "t2-chute"):
+                cost = int(meta[node_id]["cost"])
+                foil = page.wait_until(
+                    f"(() => {{ const f = __gwqa.stateData().foil; return f >= {cost} ? f : null; }})()",
+                    180, drive_frames=True)
+                if foil is None:
+                    result["errors"].append(f"auto-income timeout waiting for {node_id} ({cost} FOIL)")
+                    return result
+                purchase = _buy_board_node(page, node_id, board_map)
+                if not purchase.get("ok"):
+                    result["errors"].append(f"{node_id} purchase failed")
+                    result["debug"] = _interaction_debug(page)
+                    return result
+        state = _state(page)
+        result["c2"] = {"challenge": state.get("challenge"), "nodes": state.get("nodes"),
+                        "foil": state.get("foil"), "t_ms": int((time.monotonic() - started_at) * 1000)}
+        if state.get("challenge") != 3:
+            result["errors"].append(f"C2 did not complete (challenge={state.get('challenge')})")
+            return result
+        # C3: real hunt-guard spawn (wait reduction documented), real claim.
+        spawned, guard = _force_golden_spawn(page)
+        result["guard"] = guard
+        if not spawned:
+            result["errors"].append("golden wrapper did not spawn")
+            return result
+        visuals = page.evaluate("__gwqa.goldenVisuals()") or {}
+        golden_pos = visuals.get("goldenPos")
+        prompt = None
+        if golden_pos:
+            prompt, _hit = _aim_and_prompt(page, golden_pos)
+        result["claim_prompt"] = prompt
+        expected_claim = page.evaluate("GW.COPY.prompt.claim")
+        if prompt != expected_claim:
+            result["errors"].append(f"claim prompt={prompt!r} (expected {expected_claim!r})")
+            return result
+        _click_current(page)
+        ended = page.wait_until(
+            "(() => { const e = __gwqa.endInfo(); return e && e.visible ? e : null; })()", 8, drive_frames=True)
+        if not ended:
+            result["errors"].append("ending overlay did not appear")
+            return result
+        result["end_ms"] = int((time.monotonic() - started_at) * 1000)
+        state = _state(page)
+        end_info = page.evaluate("__gwqa.endInfo()") or {}
+        result["ended"] = page.evaluate("__gwqa.stateEnded()")
+        result["ending_time"] = end_info.get("time")
+        result["state_elapsed_ms"] = state.get("elapsedMs")
+        result["foil"] = state.get("foil")
+        result["nodes"] = len(state.get("nodes") or [])
+        result["ok"] = not result["errors"]
+        return result
+    except Exception as exc:
+        result["errors"].append(str(exc) + "\n" + traceback.format_exc(limit=3))
+        return result
+
+
+def run_m4_five_scenario(browser: Browser, build_uri: str, out_dir: Path) -> ScenarioReport:
+    """Five scripted full UI runs. QA-scripted timings, NOT human player results.
+
+    Run 1 uses the real funding path (no FOIL grants, only the C3 guard wait is shortened);
+    runs 2-5 use a documented FOIL top-up for the C2 board (C1 still 5 real crate cycles,
+    board buys and golden claim are real UI actions)."""
+    report = ScenarioReport("m4five")
+    report.url = build_uri + "?qa=1"
+    page = PageSession(browser, "m4five")
+    event_start = len(page.cdp.events)
+    runs: list[dict] = []
+    try:
+        for index in range(5):
+            accelerate = index > 0
+            page.cdp.phase = f"m4five-run{index + 1}"
+            run = _m4_scripted_full_run(page, report.url, index, accelerate)
+            runs.append(run)
+            report.add(f"m4.five.run{index + 1}.complete", "pass" if run.get("ok") else "fail",
+                       f"QA-scripted run {index + 1} ({'accelerated funding' if accelerate else 'real funding path'}): "
+                       f"{_truncate({k: run.get(k) for k in ('end_ms', 'c1', 'c2', 'claim_prompt', 'ending_time', 'foil', 'nodes', 'errors')}, 700)}")
+            if run.get("ok"):
+                report.screenshots.append({**_save_shot(page, out_dir / f"m4-five-run{index + 1}-ending-{browser.name}.png",
+                                                         report), "label": f"m4-five-run{index + 1}-ending"})
+        report.environment["five_runs"] = runs
+        completed = [run for run in runs if run.get("ok")]
+        times = [float(run["end_ms"]) for run in completed]
+        summary = {
+            "label": "QA-scripted full UI runs (automated CDP input; not human player timings)",
+            "runs_attempted": len(runs),
+            "runs_completed": len(completed),
+            "times_ms": times,
+            "min_ms": min(times) if times else None,
+            "median_ms": sorted(times)[len(times) // 2] if times else None,
+            "max_ms": max(times) if times else None,
+            "real_funding_run_ms": next((float(run["end_ms"]) for run in completed if not run.get("accelerate_funding")), None),
+            "accelerated_runs_ms": [float(run["end_ms"]) for run in completed if run.get("accelerate_funding")],
+            "caveats": "Run 1 real funding: 5 real crate cycles + real board funding via machine income. "
+                       "Runs 2-5 keep the 5 real crate cycles, real board purchases and real golden claim, but the "
+                       "C2 FOIL is topped up and huntCrates is seeded to guard-1 to cut QA wall time; not human data.",
+        }
+        report.environment["five_summary"] = summary
+        report.add("m4.five.all_complete", "pass" if len(completed) == 5 else "fail",
+                   f"{len(completed)}/5 scripted runs reached the ending")
+        if times:
+            median_ms = sorted(times)[len(times) // 2]
+            report.add("m4.five.timing_summary", "pass" if len(times) == 5 and max(times) < 300000 else "fail",
+                       f"QA-scripted PLAY->ending: min {min(times) / 1000:.1f}s, median "
+                       f"{median_ms / 1000:.1f}s, max {max(times) / 1000:.1f}s "
+                       f"(label: QA-scripted, NOT human); balance_sim normal p50 is 3:31 for human play")
+        else:
+            report.add("m4.five.timing_summary", "fail", "no scripted run completed; no timings to report")
+        report.console = classify_events(page.cdp.events[event_start:])
+        add_console_checks(report, "m4five", report.console)
+    except Exception:
+        report.add("m4.five.harness_error", "fail", traceback.format_exc(limit=6))
+        report.console = classify_events(page.cdp.events[event_start:])
+        add_console_checks(report, "m4five", report.console)
+    finally:
+        page.close()
+    return report
+
+
+# ---------------------------------------------------------------------------
 # Browser driver + report output
 # ---------------------------------------------------------------------------
 def _relative(path: Path) -> str:
@@ -4291,11 +5014,12 @@ def find_browser(name: str, override: str | None) -> Path:
 
 def run_browser(name: str, executable: Path, build_path: Path, build_uri: str, static_section: dict,
                 fps_seconds: float, out_dir: Path, verbose: bool, m2: bool = False,
-                only: set[str] | None = None, m3: bool = False) -> dict:
+                only: set[str] | None = None, m3: bool = False, m4: bool = False) -> dict:
     started = time.time()
     browser = Browser(name, executable)
     scenarios: list[ScenarioReport] = []
-    run_m2 = m2 or m3
+    run_m2 = m2 or m3 or m4
+    run_m3 = m3 or m4
 
     def wanted(scenario_name: str) -> bool:
         return not only or scenario_name in only
@@ -4320,9 +5044,30 @@ def run_browser(name: str, executable: Path, build_path: Path, build_uri: str, s
             scenarios.append(run_m2_save_scenario(browser, build_uri, out_dir))
         if run_m2 and wanted("m2demo"):
             scenarios.append(run_m2_demo_scenario(browser, build_uri, out_dir))
-        if m3 and wanted("m3run"):
+        if run_m3 and wanted("m3run"):
             print(f"[qa] {name}: M3 sequential C1->C2->C3 + golden claim + ending scenario")
             scenarios.append(run_m3_run_scenario(browser, build_uri, out_dir))
+        if m4 and wanted("m4layout"):
+            print(f"[qa] {name}: M4 layout/performance at 1280x720 + 1920x1080, DPR 1/1.5/2")
+            scenarios.append(run_m4_layout_scenario(browser, build_uri, out_dir))
+        if m4 and wanted("m4stability"):
+            print(f"[qa] {name}: M4 long-run stability + demo/save/continue cycles")
+            scenarios.append(run_m4_stability_scenario(browser, build_uri, out_dir))
+        if m4 and wanted("m4offline"):
+            scenarios.append(run_m4_offline_scenario(browser, build_uri, out_dir))
+        if m4 and wanted("m4five"):
+            if name == "chrome":
+                print(f"[qa] {name}: M4 five scripted full UI runs (QA-scripted timings)")
+                scenarios.append(run_m4_five_scenario(browser, build_uri, out_dir))
+            else:
+                skipped = ScenarioReport("m4five")
+                for index in range(5):
+                    skipped.skip(f"m4.five.run{index + 1}.complete",
+                                 "scripted timing runs are executed on Chrome only (performance profile); "
+                                 "Edge is covered by the full layout/stability/regression suites")
+                skipped.skip("m4.five.all_complete", "five-run timing executed on Chrome only")
+                skipped.skip("m4.five.timing_summary", "five-run timing executed on Chrome only")
+                scenarios.append(skipped)
     finally:
         browser.close()
     summary = _summarize(scenarios)
@@ -4337,7 +5082,7 @@ def run_browser(name: str, executable: Path, build_path: Path, build_uri: str, s
             "python": sys.version.split()[0],
             "platform": platform.platform(),
             "args": {"fps_seconds": fps_seconds, "viewport": [VIEWPORT_WIDTH, VIEWPORT_HEIGHT],
-                     "m2": m2, "m3": m3},
+                     "m2": m2, "m3": m3, "m4": m4},
             "duration_s": round(time.time() - started, 1),
         },
         "browser": {
@@ -4408,6 +5153,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="also run the M2 scenarios (tech board/C1/C2, Sugar Rush, save/CONTINUE, DEMO)")
     parser.add_argument("--m3", action="store_true",
                         help="run M1+M2+M3 (adds the sequential C1->C2->C3, golden claim and ending scenario)")
+    parser.add_argument("--m4", action="store_true",
+                        help="run M1+M2+M3+M4 (adds layout/DPR, stability, offline and five scripted runs)")
     parser.add_argument("--only", default=None,
                         help="debug: comma list of scenarios to run "
                              "(normal,gating,fallback,m2board,m2sugar,m2save,m2demo,m3run)")
@@ -4458,7 +5205,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             only = {part.strip() for part in (args.only or "").split(",") if part.strip()} or None
             report = run_browser(name, executable, build_path, build_uri, static_section, fps_seconds,
-                                 out_dir, args.verbose, m2=args.m2, only=only, m3=args.m3)
+                                 out_dir, args.verbose, m2=args.m2, only=only, m3=args.m3, m4=args.m4)
         except Exception:
             print(f"[qa] {name}: harness crashed")
             traceback.print_exc()
