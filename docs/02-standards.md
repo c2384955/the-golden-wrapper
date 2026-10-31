@@ -272,17 +272,30 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 | 2026-10-31 | Chrome 156.0.8078.48 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 83.2 / play 132.7 | PASS 280 / FAIL 0 / SKIP 0 | — | M3 build 959,069 B sha256 `623dd026…`；真实 C1→C2→C3、金券 spawn/beam/claim、结局 facts/credits/no-scroll/PLAY AGAIN、DEMO、pending-golden、M2/M1 回归；0 console/network |
 | 2026-10-31 | Edge 156.0.4314.56 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 118.0 / play 192.9 | PASS 280 / FAIL 0 / SKIP 0 | — | 同上；M3 门禁完成 |
 | 2026-10-31 | Chrome / Edge（v0.7） | 1280×720 / 1920×1080 | 浏览器运行 **HELD**（用户账号安全事件后暂停） | **未跑** | — | v0.7 浏览器验收尚未执行；不得预填 |
-| 2026-10-31 | 静态 / Node / Python（无浏览器） | — | — | core 397/0；balance PASS；static 24/0 | — | 当前集成 build `game/the-golden-wrapper.html` 1,039,939 B / sha256 `ebedefd3…`；`node --check` 全绿；`check_copy` 14 节点/50×8×60/save v2/cursor-control 12 guards PASS；`e2e_v07 --static-only` 24 PASS；balance normal p50 3:35/p95 3:39、slow p95 4:49、fast p50 3:01；**不是 Chrome/Edge 运行验收** |
+| 2026-10-31 | 静态 / Node / Python（无浏览器） | — | — | core 397/0；balance PASS；static 24/0；world Node 141/141；interaction Node 73+22 | — | 当前 build `game/the-golden-wrapper.html` 1,040,409 B / sha256 `0b8f3bf5…`；`node --check` 全绿；`check_copy` 14 节点/50×8×60/save v2/cursor-control 12 guards PASS；`e2e_v07 --static-only` 24 PASS；balance normal p50 3:35/p95 3:39、slow p95 4:49、fast p50 3:01；**不是 Chrome/Edge 运行验收** |
 
 ### 11.1 当前检查点（2026-10-31，v0.7 实施中，不是最终验收）
 
 - **M1–M3 自动验收**：见上表；M3 冻结 build 959,069 B / `623dd026…`，Chrome/Edge 各 280 PASS。
 - **M4 部分证据（Chrome）**：1280×720 与 1920×1080、DPR 1/1.5/2 共 6 组合布局 **51 PASS**；重复 CONTINUE→DEMO→金券→ending、600s engine-time soak、离线 file:// **23 PASS**；`balance_sim.py --runs 300` normal p50 3:28 / p95 3:38 / max 3:41。Edge M4 未跑。
 - **M4 未完成**：QA five-run 脚本仍有 1 次“crate cycle 2 pry 失败”；独立 6 连续 cycles + 3 crowbar cycles 已证明不可复现为玩法 bug，但 harness 修复未验证。**不要把它写成游戏 bug 或 M4 PASS。**
-- **v0.7 当前集成 build**：`game/the-golden-wrapper.html` 1,039,939 B / `ebedefd3…`（core v2 + scene 14×10×5 + rig + new interaction + input settle；浏览器未跑）。core 397/0、balance PASS、static 24/0；**Chrome/Edge 运行验收 HELD**，不得当成完成。
+- **v0.7 当前集成 build**：`game/the-golden-wrapper.html` 1,040,409 B / `0b8f3bf5…`（core v2 + scene 14×10×5 + rig + new interaction + input settle；浏览器未跑）。core 397/0、balance PASS、static 24/0、world Node 141/141、interaction Node 73+22；**Chrome/Edge 运行验收 HELD**，不得当成完成。
 - **鼠标**：工程加固 + `?diag=1`；用户真实环境**未验证**；用户已明确不继续排查，代码审计确认不主动移动/夹取光标（`check_copy` 12 条 cursor-control guard PASS）。不得写“已修复”。
 - **自动化**：保留旧行为/视觉/速率；不扣库存、不映射新分层；已知临时限制。
 - **人工项未完成**：普通玩家真人 5 局计时、教室机器 fps；Prompt log 的 M1/M2 手工修改用户表示稍后再做。**不得代填/伪造。**
+
+### 11.2 v0.7 浏览器冒烟清单（HELD；只用于用户手动）
+
+> 不新建浏览器 profile、不登录任何账号；用平时那个 Chrome/Edge 窗口直接打开 `game/the-golden-wrapper.html`。这一步只算冒烟，不是真人 5 局/教室 fps。
+
+1. 1280×720 与 1920×1080 各一次；确认无滚动条；F12 控制台清空后进入。
+2. 标题页：F1–F5 一字不差；`PLAY / DEMO` 可用；`WASD…Right click to carry boxes` 文案。
+3. PLAY → 鼠标能否看、准星是否只有一个点；走到箱堆，左键掀暴露箱；右键拿箱（手上 1/3）；右键只在桌面放下；左键开箱、拿巧克力 1/2/6；托盘 HUD；右键拖托盘到压机 → FOIL +N。
+4. C1 15 块 → 科技板买 T1；买 `t1-stack` 后手上 3；继续攒 156 买齐 C2 三机器；检查模式注视托盘/产线，左键夺取金券 → 结局 F1–F5/credits/PLAY AGAIN。
+5. CONTINUE / DEMO 各一次；断网（file://）再开一次；1280×720 无滚动。
+6. 记录实际控制台 error/warning 数、截图/录屏、每步是否通过；**不要填真人 5 局计时**。把结果发给 Lead 后再决定是否可写“Chrome/Edge 冒烟通过”。
+
+**当前状态**：未执行（HELD）。任何自动化浏览器运行需用户明确授权；不得用新的 `--user-data-dir` 反复启动。
 
 ## 12. 版本记录
 

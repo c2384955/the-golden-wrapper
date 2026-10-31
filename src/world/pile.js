@@ -928,7 +928,15 @@
 
   const crateFadeByIndex = Object.create(null);
 
+  /* Visual APIs may be called by interaction immediately after the matching
+   * GW.core result but before the next rig.update(), so refresh the cached
+   * state first. This keeps the visual API usable in the same frame. */
+  function refreshFromState() {
+    if (stateRef) readState(stateRef);
+  }
+
   function fadeEmptyCrate(index) {
+    refreshFromState();
     if (!Number.isInteger(index) || index < 0 || index >= cells.length) return false;
     if (crateFadeByIndex[index]) return false;
     if (pile[index] > 0) return false;
@@ -946,6 +954,7 @@
   }
 
   function openCrate(index) {
+    refreshFromState();
     if (!Number.isInteger(index) || index < 0 || index >= cells.length) return false;
     if (pile[index] <= 0) return false;
     const wasOpen = openCrateIndex;
@@ -994,6 +1003,7 @@
   }
 
   function takeBoxVisual(crateIndex, boxIndex) {
+    refreshFromState();
     if (!Number.isInteger(crateIndex) || crateIndex !== openCrateIndex) return false;
     const remaining = pile[crateIndex] || 0;
     let target = null;
@@ -1042,6 +1052,7 @@
   }
 
   function openTableBox(slot) {
+    refreshFromState();
     if (!Number.isInteger(slot) || slot < 0 || slot >= 5) return false;
     const entry = tableData[slot];
     if (!entry) return false;
@@ -1055,6 +1066,7 @@
   }
 
   function takeChocolateVisual(slot, count) {
+    refreshFromState();
     const entry = tableData[slot];
     if (!entry || openTableBoxIndex !== slot) return false;
     const taken = Math.max(0, Math.floor(Number(count) || 0));
@@ -1068,6 +1080,7 @@
   }
 
   function fadeEmptyTableBox(slot) {
+    refreshFromState();
     if (!Number.isInteger(slot) || slot < 0 || slot >= 5) return false;
     if (boxFades.some((fade) => fade.slot === slot)) return false;
     if (tableData[slot]) return false;
@@ -1079,6 +1092,7 @@
   }
 
   function pickupBoxVisual(slot) {
+    refreshFromState();
     if (!Number.isInteger(slot) || slot < 0 || slot >= 5) return false;
     const body = tableBodies[slot];
     if (!body || !body.visible) return false;

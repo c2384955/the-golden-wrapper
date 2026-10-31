@@ -35,7 +35,7 @@
 - world：scene 14×10×5/单窗/无门玻璃/anchors/getSceneQA 已绿；`pile.js`（GW.world.rig）完成，Node stub 测试 135/135；objects 自动化-only；M3 HEAD 117 meshes → v0.7 97 meshes。
 - interaction：input.js raw/隐藏光标/grace/settle/startup/noise/瞬态重试/getDiag；interaction.js/drag.js/hud.js 新流程已集成到当前快照；`node --check`、COPY/rig API 静态扫描通过。**浏览器冒烟待授权**。
 - QA：`tools/e2e_v07.py` 已有 `--static-only`；当前快照 static 24/0；完整 Chrome+Edge 运行 **HELD**；旧 `tools/e2e_test.py` 保留为 M1–M3 历史 harness；M4 五连跑不纳入 v0.7 验收。
-- 当前集成 build：`game/the-golden-wrapper.html` 1,039,939 B / sha256 `ebedefd3…`（static 24/0、core 397/0、balance PASS；**浏览器 HELD**）。旧快照 `.tmp/build/lead-v07-current.html` 1,039,860 B / `7af3f044…`。
+- 当前集成 build：`game/the-golden-wrapper.html` 1,040,409 B / sha256 `0b8f3bf5…`（static 24/0、core 397/0、balance PASS、world Node 141/141、interaction Node 73+22；**浏览器 HELD**）。
 
 ## 4. 剩余任务（按顺序）
 

@@ -5067,7 +5067,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   function build() {
     if (M2.built || !M2.scene) return;
     M2.built = true;
-    M2.kits.box = createKit(MAT.box(1, 1, 1), 48, "m2-boxkit");
+    M2.kits.box = createKit(MAT.box(1, 1, 1), 56, "m2-boxkit");
     M2.kits.cyl = createKit(MAT.cylinder(0.5, 0.5, 1, 12), 16, "m2-cylkit");
     M2.kits.cone = createKit(new THREE.ConeGeometry(0.5, 1, 12), 8, "m2-conekit");
     M2.kits.torus = createKit(new THREE.TorusGeometry(0.5, 0.14, 8, 18), 8, "m2-toruskit");
@@ -6219,7 +6219,15 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
   const crateFadeByIndex = Object.create(null);
 
+  /* Visual APIs may be called by interaction immediately after the matching
+   * GW.core result but before the next rig.update(), so refresh the cached
+   * state first. This keeps the visual API usable in the same frame. */
+  function refreshFromState() {
+    if (stateRef) readState(stateRef);
+  }
+
   function fadeEmptyCrate(index) {
+    refreshFromState();
     if (!Number.isInteger(index) || index < 0 || index >= cells.length) return false;
     if (crateFadeByIndex[index]) return false;
     if (pile[index] > 0) return false;
@@ -6237,6 +6245,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   function openCrate(index) {
+    refreshFromState();
     if (!Number.isInteger(index) || index < 0 || index >= cells.length) return false;
     if (pile[index] <= 0) return false;
     const wasOpen = openCrateIndex;
@@ -6285,6 +6294,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   function takeBoxVisual(crateIndex, boxIndex) {
+    refreshFromState();
     if (!Number.isInteger(crateIndex) || crateIndex !== openCrateIndex) return false;
     const remaining = pile[crateIndex] || 0;
     let target = null;
@@ -6333,6 +6343,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   function openTableBox(slot) {
+    refreshFromState();
     if (!Number.isInteger(slot) || slot < 0 || slot >= 5) return false;
     const entry = tableData[slot];
     if (!entry) return false;
@@ -6346,6 +6357,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   function takeChocolateVisual(slot, count) {
+    refreshFromState();
     const entry = tableData[slot];
     if (!entry || openTableBoxIndex !== slot) return false;
     const taken = Math.max(0, Math.floor(Number(count) || 0));
@@ -6359,6 +6371,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   function fadeEmptyTableBox(slot) {
+    refreshFromState();
     if (!Number.isInteger(slot) || slot < 0 || slot >= 5) return false;
     if (boxFades.some((fade) => fade.slot === slot)) return false;
     if (tableData[slot]) return false;
@@ -6370,6 +6383,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   function pickupBoxVisual(slot) {
+    refreshFromState();
     if (!Number.isInteger(slot) || slot < 0 || slot >= 5) return false;
     const body = tableBodies[slot];
     if (!body || !body.visible) return false;
