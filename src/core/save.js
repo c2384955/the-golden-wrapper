@@ -1,38 +1,81 @@
-/* OWNER: rules-dev — save/load. localStorage only; no DOM/THREE. */
+/* OWNER: rules-dev - localStorage save slot. Versioned, sanitised, file:// safe. */
+/* Pure rules: no THREE / DOM / browser globals. Attaches to globalThis.GW. */
 (() => {
   const GW = globalThis.GW;
+  GW.core = GW.core || {};
   const KEY = "golden-wrapper-save";
+
+  // Accessing localStorage itself can throw (sandboxed file://, private modes,
+  // storage disabled). Every operation degrades to "no save" instead of failing.
+  function storage() {
+    try {
+      const store = globalThis.localStorage;
+      return store || null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function load() {
+    const store = storage();
+    if (!store) return null;
+    let raw = null;
+    try {
+      raw = store.getItem(KEY);
+    } catch (error) {
+      return null;
+    }
+    if (!raw) return null;
+    let parsed = null;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (error) {
+      return null;
+    }
+    if (!parsed || typeof parsed !== "object") return null;
+    if (Math.floor(Number(parsed.version)) !== GW.core.SAVE_VERSION) return null;
+    const data = GW.core.normalizeData(parsed);
+    if (!data) return null;
+    // Only a started shift is a resumable shift ("CONTINUE" must never resume
+    // an empty title-screen state).
+    if (!data.started) return null;
+    return data;
+  }
+
+  function write(data) {
+    if (!data || typeof data !== "object") return false;
+    const store = storage();
+    if (!store) return false;
+    const normalized = GW.core.normalizeData(data);
+    if (!normalized || !normalized.started) return false;
+    try {
+      store.setItem(KEY, JSON.stringify(normalized));
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function clear() {
+    const store = storage();
+    if (!store) return;
+    try {
+      store.removeItem(KEY);
+    } catch (error) {
+      // Storage unavailable: there is nothing to clear.
+    }
+  }
+
+  function has() {
+    return load() !== null;
+  }
 
   GW.core.save = {
     key: KEY,
-    load() {
-      try {
-        const raw = globalThis.localStorage.getItem(KEY);
-        if (!raw) return null;
-        const data = JSON.parse(raw);
-        if (!data || data.version !== GW.core.SAVE_VERSION) return null;
-        return data;
-      } catch (error) {
-        return null;
-      }
-    },
-    write(data) {
-      try {
-        globalThis.localStorage.setItem(KEY, JSON.stringify(data));
-        return true;
-      } catch (error) {
-        return false;
-      }
-    },
-    clear() {
-      try {
-        globalThis.localStorage.removeItem(KEY);
-      } catch (error) {
-        // Storage can be unavailable under unusual file:// policies.
-      }
-    },
-    has() {
-      return !!this.load();
-    },
+    version: GW.core.SAVE_VERSION,
+    load,
+    write,
+    clear,
+    has,
   };
 })();

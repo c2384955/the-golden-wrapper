@@ -134,7 +134,9 @@
     setText("end-time", formatTime(state.data.elapsedMs));
     setText("end-chocolates", String(Math.floor(state.data.chocolatesRecycled)));
     setText("end-crates", String(Math.floor(state.data.cratesOpened)));
-    GW.core.save.clear();
+    // DEMO is a read-only slot: finishing it must never erase the player's
+    // active CONTINUE save.
+    if (state.mode !== "demo") GW.core.save.clear();
     updateContinueButton();
   }
 

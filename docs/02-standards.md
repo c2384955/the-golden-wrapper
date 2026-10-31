@@ -250,7 +250,8 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 
 | 日期 | 浏览器 | 分辨率 | 帧率 | 结果 | 通关时间 | 备注 |
 |---|---|---|---|---|---|---|
-| | | | | | | |
+| 2026-10-31 | Chrome 156.0.8078.48 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 200.6 / play 240.2 | PASS 130 / FAIL 0 / SKIP 0 | — | M1 build 895,674 B sha256 `42f43402…`；file:// + 断网等价（0 网络资源）；六动作 +3 FOIL、drag clamp、pointer lock/fallback、暂停恢复、0 console error/warning |
+| 2026-10-31 | Edge 156.0.4314.56 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 196.1 / play 240.2 | PASS 130 / FAIL 0 / SKIP 0 | — | 同上；headless FPS 不是 vsync 限制，教室机器实测留到 M6 |
 
 ## 12. 版本记录
 

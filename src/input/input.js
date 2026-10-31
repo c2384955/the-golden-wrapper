@@ -2,22 +2,36 @@
 (() => {
   const GW = window.GW;
   const L = GW.TUNING.layout.look;
+  const PITCH_LIMIT = (L.pitchLimitDeg * Math.PI) / 180;
+
   GW.input = {};
 
   let canvas = null;
-  let lockTarget = null;
   let playing = false;
   let locked = false;
   let fallback = false;
   let hintShown = false;
+  let requestInFlight = false;
+  let lockAttempts = 0;
+  let pendingRetry = false;
+  let retryAt = 0;
+  let errorFallbackAt = 0;
+  let ignoreNextMove = false;
+  let awaitingGesture = false;
+  let secondaryHeld = false;
   let lookYaw = 0;
   let lookPitch = 0;
   const keys = Object.create(null);
   const callbacks = {};
   const debugLog = [];
+
   function note(message) {
     debugLog.push(message);
-    if (debugLog.length > 30) debugLog.shift();
+    if (debugLog.length > 48) debugLog.shift();
+  }
+
+  function clampPitch() {
+    lookPitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, lookPitch));
   }
 
   function emitHint() {
@@ -26,48 +40,149 @@
     if (callbacks.onHint) callbacks.onHint(GW.COPY.errors.pointerLock);
   }
 
-  function setFallback(reason) {
-    note("fallback: " + (reason || "unknown"));
-    if (!fallback) {
-      fallback = true;
-      locked = false;
-      emitHint();
+  function canControl() {
+    return playing && (locked || fallback);
+  }
+
+  function releaseHold() {
+    // Always notify: an active tabletop drag must be resolved before boot's
+    // pause overlay freezes the loop.  interaction.onSecondaryUp is a no-op when
+    // nothing is being dragged.
+    secondaryHeld = false;
+    if (callbacks.onSecondaryUp) callbacks.onSecondaryUp();
+  }
+
+  function failToFallback(reason) {
+    note("fallback: " + reason);
+    if (fallback) return;
+    fallback = true;
+    locked = false;
+    pendingRetry = false;
+    retryAt = 0;
+    errorFallbackAt = 0;
+    requestInFlight = false;
+    emitHint();
+  }
+
+  function onLockRejected(error) {
+    const name = (error && error.name) || "";
+    const message = (error && error.message) || String(error || "");
+    note("reject#" + lockAttempts + (name ? " " + name : "") + ": " + message);
+    requestInFlight = false;
+    const transient =
+      name === "SecurityError" ||
+      /gesture|not valid for pointer lock|focus|not allowed|exited the lock/i.test(message);
+    // One automatic retry absorbs the common race where the first request
+    // beats focus or the click that started the game.
+    if (transient && lockAttempts < 2) {
+      pendingRetry = true;
+      retryAt = performance.now() + 180;
+      return;
+    }
+    failToFallback(message || name || "rejected");
+  }
+
+  function requestLock(reason) {
+    if (!playing || locked || requestInFlight) return;
+    const target = canvas || document.body;
+    if (!target || typeof target.requestPointerLock !== "function") {
+      failToFallback("unsupported");
+      return;
+    }
+    lockAttempts += 1;
+    requestInFlight = true;
+    errorFallbackAt = 0;
+    note("request#" + lockAttempts + ":" + reason);
+    let result;
+    try {
+      result = target.requestPointerLock();
+    } catch (error) {
+      onLockRejected(error);
+      return;
+    }
+    if (result && typeof result.then === "function") {
+      result
+        .then(() => {
+          note("granted#" + lockAttempts);
+          requestInFlight = false;
+        })
+        .catch(onLockRejected);
     }
   }
 
   function onPointerLockChange() {
-    locked = !!document.pointerLockElement && document.pointerLockElement === lockTarget;
-    note("lockchange: " + (document.pointerLockElement ? document.pointerLockElement.tagName : "null"));
-    if (!locked && playing && !fallback && callbacks.onPointerLockLost) {
+    const element = document.pointerLockElement;
+    const next = !!element && (element === canvas || element === document.body);
+    note("change:" + (element ? element.id || element.tagName : "null"));
+    if (next === locked) return;
+    locked = next;
+    requestInFlight = false;
+    if (locked) {
+      fallback = false;
+      awaitingGesture = false;
+      pendingRetry = false;
+      retryAt = 0;
+      errorFallbackAt = 0;
+      lockAttempts = 0;
+      ignoreNextMove = true;
+      if (callbacks.onPointerLockGained) callbacks.onPointerLockGained();
+      return;
+    }
+    // Lock lost (Esc, tab switch, browser chrome). End drags first, then let
+    // boot show its pause overlay.
+    awaitingGesture = playing && !fallback;
+    releaseHold();
+    if (playing && !fallback && callbacks.onPointerLockLost) {
       callbacks.onPointerLockLost();
     }
-    if (locked && callbacks.onPointerLockGained) callbacks.onPointerLockGained();
   }
 
   function onPointerLockError() {
-    setFallback("pointerlockerror");
+    note("pointerlockerror");
+    requestInFlight = false;
+    if (!playing || locked || fallback) return;
+    // Some browsers only fire the event and not a rejected promise. Give the
+    // promise path a short grace period before falling back.
+    errorFallbackAt = performance.now() + 350;
   }
 
   function onMouseMove(event) {
     if (!locked) return;
+    if (ignoreNextMove) {
+      ignoreNextMove = false;
+      return;
+    }
     lookYaw -= (event.movementX || 0) * L.sensitivity;
     lookPitch -= (event.movementY || 0) * L.sensitivity;
-    const limit = (L.pitchLimitDeg * Math.PI) / 180;
-    lookPitch = Math.max(-limit, Math.min(limit, lookPitch));
+    clampPitch();
   }
 
   function onMouseDown(event) {
     if (!playing) return;
     if (event.button === 2) {
       event.preventDefault();
+      if (!canControl()) {
+        // The click that requests/resumes pointer lock must not also start a drag.
+        if (!awaitingGesture) requestLock("gesture");
+        return;
+      }
+      secondaryHeld = true;
       if (callbacks.onSecondaryDown) callbacks.onSecondaryDown();
-    } else if (event.button === 0) {
+      return;
+    }
+    if (event.button === 0) {
+      if (!canControl()) {
+        if (!awaitingGesture) requestLock("gesture");
+        return;
+      }
       if (callbacks.onPrimary) callbacks.onPrimary();
     }
   }
 
   function onMouseUp(event) {
-    if (event.button === 2 && callbacks.onSecondaryUp) callbacks.onSecondaryUp();
+    if (event.button !== 2) return;
+    secondaryHeld = false;
+    if (callbacks.onSecondaryUp) callbacks.onSecondaryUp();
   }
 
   function onContextMenu(event) {
@@ -75,7 +190,13 @@
   }
 
   function onKeyDown(event) {
-    if (event.code === "Space" || event.code === "ArrowUp" || event.code === "ArrowDown" || event.code === "ArrowLeft" || event.code === "ArrowRight") {
+    if (
+      event.code === "Space" ||
+      event.code === "ArrowUp" ||
+      event.code === "ArrowDown" ||
+      event.code === "ArrowLeft" ||
+      event.code === "ArrowRight"
+    ) {
       event.preventDefault();
     }
     keys[event.code] = true;
@@ -86,15 +207,24 @@
   }
 
   function clearKeys() {
-    Object.keys(keys).forEach((code) => { keys[code] = false; });
+    Object.keys(keys).forEach((code) => {
+      keys[code] = false;
+    });
   }
 
   function onBlur() {
     clearKeys();
+    releaseHold();
+  }
+
+  function onVisibilityChange() {
+    if (!document.hidden) return;
+    clearKeys();
+    releaseHold();
   }
 
   GW.input.init = function init(opts) {
-    canvas = opts.canvas;
+    canvas = opts.canvas || null;
     Object.assign(callbacks, opts);
     document.addEventListener("mousemove", onMouseMove);
     document.addEventListener("mousedown", onMouseDown);
@@ -104,30 +234,34 @@
     document.addEventListener("keyup", onKeyUp);
     document.addEventListener("pointerlockchange", onPointerLockChange);
     document.addEventListener("pointerlockerror", onPointerLockError);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("blur", onBlur);
   };
 
   GW.input.enterGame = function enterGame(target) {
-    canvas = target || canvas;
-    lockTarget = document.body;
+    if (target) canvas = target;
     playing = true;
     clearKeys();
-    if (!canvas) return;
-    try {
-      if (canvas.focus) canvas.focus();
-      const result = lockTarget.requestPointerLock();
-      note("requested: " + (result && typeof result.then === "function" ? "promise" : String(result)));
-      if (result && typeof result.catch === "function") {
-        result.catch((error) => setFallback("rejected: " + (error && error.message ? error.message : error)));
-      }
-    } catch (error) {
-      setFallback("threw: " + (error && error.message ? error.message : error));
-    }
+    releaseHold();
+    lockAttempts = 0;
+    pendingRetry = false;
+    retryAt = 0;
+    errorFallbackAt = 0;
+    awaitingGesture = false;
+    fallback = false;
+    locked = !!document.pointerLockElement && document.pointerLockElement === canvas;
+    note("enter");
+    if (!locked) requestLock("enterGame");
   };
 
   GW.input.leaveGame = function leaveGame() {
     playing = false;
+    awaitingGesture = false;
     clearKeys();
+    releaseHold();
+    pendingRetry = false;
+    retryAt = 0;
+    errorFallbackAt = 0;
     try {
       if (document.pointerLockElement) document.exitPointerLock();
     } catch (error) {
@@ -137,15 +271,23 @@
 
   GW.input.update = function update(dtSeconds) {
     if (!playing) return;
+    if (pendingRetry && performance.now() >= retryAt) {
+      pendingRetry = false;
+      requestLock("retry");
+    }
+    if (errorFallbackAt && performance.now() >= errorFallbackAt) {
+      if (!locked && !fallback) failToFallback("pointerlockerror");
+      errorFallbackAt = 0;
+    }
     if (!fallback) return;
-    const yawRate = L.fallbackYawRate * dtSeconds;
-    const pitchRate = L.fallbackPitchRate * dtSeconds;
+    const dt = Math.max(0, Math.min(dtSeconds || 0, 0.1));
+    const yawRate = L.fallbackYawRate * dt;
+    const pitchRate = L.fallbackPitchRate * dt;
     if (keys.KeyQ) lookYaw += yawRate;
     if (keys.KeyE) lookYaw -= yawRate;
     if (keys.KeyR) lookPitch += pitchRate;
     if (keys.KeyF) lookPitch -= pitchRate;
-    const limit = (L.pitchLimitDeg * Math.PI) / 180;
-    lookPitch = Math.max(-limit, Math.min(limit, lookPitch));
+    clampPitch();
   };
 
   GW.input.consumeLook = function consumeLook() {
@@ -166,10 +308,36 @@
     return !!keys[code];
   };
 
-  GW.input.isLocked = function isLocked() { return locked; };
-  GW.input.isFallback = function isFallback() { return fallback; };
-  GW.input.isPlaying = function isPlaying() { return playing; };
-  GW.input.canControl = function canControl() { return playing && (locked || fallback); };
-  GW.input.getHintShown = function getHintShown() { return hintShown; };
+  GW.input.isLocked = function isLocked() {
+    return locked;
+  };
+
+  GW.input.isFallback = function isFallback() {
+    return fallback;
+  };
+
+  GW.input.isPlaying = function isPlaying() {
+    return playing;
+  };
+
+  GW.input.isPending = function isPending() {
+    return requestInFlight || pendingRetry;
+  };
+
+  GW.input.canControl = canControl;
+  GW.input.getHintShown = function getHintShown() {
+    return hintShown;
+  };
+  GW.input.getLockState = function getLockState() {
+    return {
+      playing,
+      locked,
+      fallback,
+      pending: requestInFlight,
+      awaitingGesture,
+      attempts: lockAttempts,
+      hintShown,
+    };
+  };
   GW.input.debugLog = debugLog;
 })();

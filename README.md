@@ -11,7 +11,7 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 | 形式 | Individual（个人独立完成） |
 | 演出信息 | 12 月 11 日 · Grand Theater（学校） |
 | 主题 | Charlie and the Chocolate Factory |
-| 当前阶段 | 实施中 v0.4（P0 构建 + M1 垂直切片） |
+| 当前阶段 | v0.4-vertical-slice（M1 完成；M2 科技板/自动化进行中） |
 
 ## 文档
 
@@ -87,7 +87,7 @@ EAP Project/
 
 - **3D 是硬性交付内容**：没有 2D 降级方案；遇到问题靠分级降载（像素比/粒子/箱子数/雾）与真机反复调试保帧率，不裁场景与玩法。
 - **3D 引擎**：three.js **r158**（MIT 许可），构建时由 `tools/vendor_three.py` 校验并 **内联**进 HTML；运行时无任何网络请求。
-- three.js `build/three.min.js` 实测 651,651 字节（SHA-256 `3b3a1c97...`）；最终单文件预计约 **0.72–0.85 MB**，以 `tools/build_game.py` 输出为准。
+- three.js `build/three.min.js` 实测 651,651 字节（SHA-256 `3b3a1c97...`）；M1 单文件实测 **895,674 字节**，以 `tools/build_game.py` 输出为准。
 - three.js r158 的 UMD 构建自带一条弃用 `console.warn`；`vendor_three.py` 只移除这一条（保留 MIT 许可头），确保控制台干净。
 - **不使用物理引擎**：碰撞是矩形边界夹取 + AABB 推出，无重力、无跳跃。
 - 无图片 / 音频 / 字体文件：场景全部为几何体 + Canvas 程序纹理；字体用系统字体。
@@ -109,7 +109,7 @@ EAP Project/
 - [x] 文档 v0.3（项目 / 规范 / GDD）
 - [x] 文档 v0.4 实现合同（源码/构建/规则冲突同步）
 - [x] 前期准备：Prompt 记录模板、新对话交接提示词、环境核查
-- [ ] 垂直切片（M1：可走、可看、可拆一只箱子）
+- [x] 垂直切片（M1：可走、可看、可拆一只箱子；Chrome/Edge 130/130；tag `v0.4-vertical-slice`）
 - [ ] 科技板与三层挑战
 - [ ] 检查模式与金色糖纸
 - [ ] 数值校准
