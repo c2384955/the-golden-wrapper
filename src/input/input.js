@@ -104,6 +104,10 @@
   let startupUsed = 0;
   let startupExhausted = false;
   let secondaryHeld = false;
+  // v0.7.3 additive: the interaction layer owns the long-press hold; the input
+  // layer only forwards the physical button state (up/cancel).  Mouse look and
+  // pointer-lock behaviour are unchanged.
+  let primaryHeld = false;
   let lookYaw = 0;
   let lookPitch = 0;
 
@@ -174,12 +178,30 @@
     return playing && (locked || fallback);
   }
 
+  // v0.7.3 additive channels for the long-press unwrap (docs/14 §2.2).  The
+  // input layer only forwards the physical button state; the interaction layer
+  // owns the ring/timer.  Firing either when no hold is active is safe, and boot
+  // also forwards its own pause/lock-loss cancel, so duplicates stay idempotent.
+  function emitPrimaryUp() {
+    if (callbacks.onPrimaryUp) callbacks.onPrimaryUp();
+  }
+
+  function emitPrimaryCancel() {
+    primaryHeld = false;
+    if (callbacks.onPrimaryCancel) callbacks.onPrimaryCancel();
+  }
+
+  function cancelPrimaryHold() {
+    emitPrimaryCancel();
+  }
+
   function releaseHold() {
     // Always notify: an active tabletop drag must be resolved before boot's
     // pause overlay freezes the loop.  interaction.onSecondaryUp is a no-op when
     // nothing is being dragged.
     secondaryHeld = false;
     if (callbacks.onSecondaryUp) callbacks.onSecondaryUp();
+    cancelPrimaryHold();
   }
 
   function notifyLockLost() {
@@ -476,15 +498,30 @@
     }
     if (event.button === 0) {
       if (!canControl()) {
+        primaryHeld = false;
         if (awaitingGesture && !fallback && !pauseOverlayVisible()) requestFromGesture("primaryGesture");
         return;
       }
+      primaryHeld = true;
       noteActionClick(event);
       if (callbacks.onPrimary) callbacks.onPrimary();
     }
   }
 
   function onMouseUp(event) {
+    if (event.button === 0) {
+      // v0.7.3 additive: forward the left-button release so interaction can
+      // cancel an unfinished unwrap hold.  No look/lock behaviour changes.
+      if (!playing) return;
+      const wasHeld = primaryHeld;
+      primaryHeld = false;
+      if (canControl()) {
+        if (wasHeld) emitPrimaryUp();
+      } else {
+        emitPrimaryCancel();
+      }
+      return;
+    }
     if (event.button !== 2) return;
     secondaryHeld = false;
     if (callbacks.onSecondaryUp) callbacks.onSecondaryUp();
@@ -646,6 +683,21 @@
 
   GW.input.isFallback = function isFallback() {
     return fallback;
+  };
+
+  // v0.7.3: read-only physical left-button state (HUD/QA only; no behaviour).
+  GW.input.isPrimaryHeld = function isPrimaryHeld() {
+    return primaryHeld;
+  };
+
+  // v0.7.3: the additive left-button channels are also exposed as callable
+  // hooks (docs/14 §2.2 / e2e API surface).  Calling them forwards to whatever
+  // boot registered, so there is exactly one dispatch path.
+  GW.input.onPrimaryUp = function onPrimaryUp() {
+    emitPrimaryUp();
+  };
+  GW.input.onPrimaryCancel = function onPrimaryCancel() {
+    emitPrimaryCancel();
   };
 
   GW.input.isRawMode = function isRawMode() {

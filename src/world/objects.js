@@ -1,27 +1,28 @@
-/* OWNER: world-scene-dev — v0.7.2 owned-node automation visuals only.
+/* OWNER: world-scene-dev — v0.7.3 owned-node automation visuals only.
  *
  * The old manual crate/pallet/tray/bars/press/tear-pad/golden rig lived here in
  * M1-M3; v0.7 moved every manual visual into `src/world/pile.js` (GW.world.rig)
  * per docs/09 §3.2. What remains here is the automation presentation layer,
- * kept visually and behaviourally as it was, just re-anchored for the v0.7.2
- * 15x10x5 warehouse and the new 8.4x1.6 table (docs/12 §1.2 / §6.2):
+ * kept visually and behaviourally as it was, just re-anchored for the v0.7.3
+ * 15x10x5 warehouse / right-to-left table (docs/14 §1.2 / §6):
  *
- *   - tool rack on the north wall x~3.9 (T1 tools, incl. the v0.7 box-stack node)
- *   - conveyor belt + winder on the table's east storage bay at z=1.25
- *   - auto chute over the table press (-0.55, 0.60)
- *   - turbo pulley on the east wall at x=7.35
+ *   - tool rack on the north wall x=3.9 (T1 crowbar + tray + Stack I/II/III)
+ *   - conveyor belt + winder on the table's back storage lane at z=1.25
+ *   - auto chute over the conveyor DOCK (4.60, 0.60) — was over the press
+ *   - turbo pulley on the east wall at x=7.35, z=-1.6 (clear of the east hatch)
  *   - second line on the floor north of the table at (2.2, 3.2)
- *   - T3 foil magnet / ratchet oil / X-ray lamp / golden tongs detectors
- *     above the tray and press stations
+ *   - T3 foil magnet / ratchet oil / X-ray lamp detectors above the TRAY home
+ *     (3.35, 0.45) + golden tongs on the tool rack
  *   - AUTO badges + status indicator lights + scrolling belt textures
  *
  * Behaviour, rates and stock are untouched (autoRates/autoMultipliers still
- * come from GW.TUNING); this module only animates. Public API (interaction and
- * core own the rules):
+ * come from GW.TUNING); this module only animates. The v0.7.3 press/tear-pad/
+ * Tongs/Peeler/Gloves meshes are removed with their nodes. Public API
+ * (interaction and core own the rules):
  *   objects.init(state) / reset(state) / update(dt, state, events)
  *   objects.setAutomation(state) / getAutomationState() / isAutomationNode(id)
  *   objects.getInspectionState()   -> {inspecting, goldenActive, lineScale}
- *   objects.getInteractables()     -> [] (manual targets are rig-owned now)
+ *   objects.getInteractables()     -> [] (manual targets are rig-owned)
  *   objects.isBusy()               -> false (the automation layer never tweens)
  */
 (() => {
@@ -65,10 +66,10 @@
 
   const M2_NODES = {
     crowbar: "t1-crowbar",
-    tongs: "t1-tongs",
-    peeler: "t1-peeler",
-    gloves: "t1-gloves",
-    stack: "t1-stack",
+    tray: "t1-tray",
+    stack1: "t1-stack1",
+    stack2: "t1-stack2",
+    stack3: "t1-stack3",
     conveyor: "t2-conveyor",
     winder: "t2-winder",
     chute: "t2-chute",
@@ -95,17 +96,27 @@
 
   const dummy = new THREE.Object3D();
 
-  /* v0.7.2 automation anchors (docs/12 §6.2). The conveyors/winder sit on the
-   * table's east storage bay at z=1.25 (clear of the box stations and the tear
-   * pad at z=0.95); the chute hangs over the press; the pulley is on the east
-   * wall at x=7.35; the second line stands on the floor at (2.2, 3.2). */
+  /* v0.7.3 automation anchors (docs/14 §1.2). The conveyor/winder visuals keep
+   * their old rates on the table's back storage lane at z=1.25 (clear of the
+   * right->left box stations at z=0.95 and of the tray home at z=0.45); the auto
+   * chute now hangs over the conveyor DOCK (4.60, 0.60); the turbo pulley moved
+   * to the east wall at z=-1.6 so it stays clear of the east hatch opening
+   * (z 0.0..1.2); the second line stays on the floor at (2.2, 3.2). */
   const ANCHOR = {
     conveyor: { x: 3.05, z: 1.25 },
     winder: { x: 4.62, z: 1.25 },
-    chute: { x: -0.55, z: 0.6 },
-    pulley: { wallX: 7.35, y: 2.35, z: 0.4 },
+    chute: { x: 4.6, z: 0.6 },
+    pulley: { wallX: 7.35, y: 2.35, z: -1.6 },
     secondLine: { x: 2.2, z: 3.2 },
     toolRack: { x: 3.9, wallZ: 4.94 },
+  };
+
+  /* T3 detector offsets relative to the tray home. The tray itself is
+   * draggable, but the fixed detector hardware stays over the home station
+   * (same presentation rule as v0.7.2: hardware is not dragged). */
+  const DETECTOR = {
+    ratchet: { dx: 0.72, dz: -0.14 },
+    xray: { dx: 0.45, dz: -0.26 },
   };
 
   function tableTop() {
@@ -115,9 +126,9 @@
   function stations() {
     return (
       GW.world.stations || {
-        tray: { x: -1.75, z: 0.45 },
-        press: { x: -0.55, z: 0.6 },
-        pile: { x: -7.005, z: -3.0 },
+        tray: { x: 3.35, z: 0.45 },
+        conveyor: { x: 4.6, z: 0.6 },
+        pile: { x: -5.505, z: -3.0 },
       }
     );
   }
@@ -263,44 +274,43 @@
   function buildToolRack(box, cyl) {
     const wallZ = ANCHOR.toolRack.wallZ;
     const cx = ANCHOR.toolRack.x;
-    /* rack backing always visible, tools gated per node */
+    /* rack backing always visible, gear gated per v0.7.3 node */
     box.add({ x: cx, y: 1.66, z: wallZ, sx: 1.78, sy: 0.92, sz: 0.045, color: M2_COLORS.woodDark });
     for (const x of [-0.62, -0.31, 0, 0.31, 0.62]) {
       box.add({ x: cx + x, y: 1.98, z: wallZ - 0.035, sx: 0.018, sy: 0.09, sz: 0.02, color: M2_COLORS.steel });
     }
-    /* crowbar */
+    /* crowbar (t1-crowbar): one-click pry; without it a crate needs 4 clicks */
     box.add({ x: cx - 0.55, y: 1.52, z: wallZ - 0.07, sx: 0.73, sy: 0.038, sz: 0.022, rz: 0.07, color: M2_COLORS.red, node: M2_NODES.crowbar });
     box.add({ x: cx - 0.9, y: 1.73, z: wallZ - 0.07, sx: 0.09, sy: 0.05, sz: 0.026, rz: 0.6, color: M2_COLORS.red, node: M2_NODES.crowbar });
-    /* tongs */
-    for (const lean of [-0.1, 0.1]) {
-      box.add({ x: cx - 0.2 + lean * 0.28, y: 1.54, z: wallZ - 0.07, sx: 0.02, sy: 0.36, sz: 0.02, rz: lean, color: M2_COLORS.steel, node: M2_NODES.tongs });
+    /* recycle tray (t1-tray): hanging steel tray silhouette; the real tray mesh
+     * and all tray interaction are rig-owned (docs/14 §2.4). */
+    box.add({ x: cx - 0.18, y: 1.5, z: wallZ - 0.07, sx: 0.44, sy: 0.028, sz: 0.26, color: M2_COLORS.steel, node: M2_NODES.tray });
+    for (const dz of [-0.12, 0.12]) {
+      box.add({ x: cx - 0.18, y: 1.53, z: wallZ - 0.07 + dz, sx: 0.46, sy: 0.05, sz: 0.02, color: M2_COLORS.steelDark, node: M2_NODES.tray });
     }
-    box.add({ x: cx - 0.2, y: 1.74, z: wallZ - 0.075, sx: 0.05, sy: 0.05, sz: 0.03, color: M2_COLORS.steelDark, node: M2_NODES.tongs });
-    /* peeler drum */
-    cyl.add({ x: cx + 0.12, y: 1.55, z: wallZ - 0.07, sx: 0.11, sy: 0.2, sz: 0.11, rz: Math.PI / 2, color: M2_COLORS.brass, node: M2_NODES.peeler });
-    box.add({ x: cx + 0.12, y: 1.34, z: wallZ - 0.07, sx: 0.04, sy: 0.18, sz: 0.03, color: M2_COLORS.wood, node: M2_NODES.peeler });
-    /* work gloves */
-    box.add({ x: cx + 0.38, y: 1.76, z: wallZ - 0.065, sx: 0.1, sy: 0.17, sz: 0.025, color: M2_COLORS.leather, node: M2_NODES.gloves });
-    box.add({ x: cx + 0.51, y: 1.76, z: wallZ - 0.065, sx: 0.1, sy: 0.17, sz: 0.025, color: M2_COLORS.leather, node: M2_NODES.gloves });
-    /* v0.7 box-stack gadget (t1-stack): a small hopper with three box slots */
-    box.add({ x: cx + 0.72, y: 1.45, z: wallZ - 0.07, sx: 0.3, sy: 0.1, sz: 0.16, color: M2_COLORS.wood, node: M2_NODES.stack });
+    for (const dx of [-0.22, 0.22]) {
+      box.add({ x: cx - 0.18 + dx, y: 1.53, z: wallZ - 0.07, sx: 0.02, sy: 0.05, sz: 0.26, color: M2_COLORS.steelDark, node: M2_NODES.tray });
+    }
+    /* Stack I/II/III (t1-stack1/2/3): hopper plus one box per tier, matching
+     * the 2/4/6 hand capacity progression (docs/14 §5). */
+    box.add({ x: cx + 0.62, y: 1.42, z: wallZ - 0.07, sx: 0.3, sy: 0.1, sz: 0.16, color: M2_COLORS.wood, node: M2_NODES.stack1 });
     for (let i = 0; i < 3; i += 1) {
       box.add({
-        x: cx + 0.72 - 0.09 + i * 0.09,
-        y: 1.56 + i * 0.1,
+        x: cx + 0.62,
+        y: 1.53 + i * 0.1,
         z: wallZ - 0.07,
         sx: 0.085,
         sy: 0.085,
         sz: 0.085,
-        color: i === 0 ? M2_COLORS.brass : M2_COLORS.wood,
-        node: M2_NODES.stack,
+        color: i === 0 ? M2_COLORS.brass : i === 1 ? M2_COLORS.wood : M2_COLORS.steel,
+        node: i === 0 ? M2_NODES.stack1 : i === 1 ? M2_NODES.stack2 : M2_NODES.stack3,
       });
     }
-    /* golden tongs (T3) */
+    /* golden tongs (T3, golden wrapper only) */
     for (const lean of [-0.08, 0.08]) {
-      box.add({ x: cx + 0.55 + lean * 0.24, y: 1.5, z: wallZ - 0.07, sx: 0.026, sy: 0.3, sz: 0.022, rz: lean, color: M2_COLORS.brass, node: M2_NODES.goldenTongs });
+      box.add({ x: cx + 0.22 + lean * 0.24, y: 1.5, z: wallZ - 0.07, sx: 0.026, sy: 0.3, sz: 0.022, rz: lean, color: M2_COLORS.brass, node: M2_NODES.goldenTongs });
     }
-    box.add({ x: cx + 0.55, y: 1.66, z: wallZ - 0.075, sx: 0.055, sy: 0.055, sz: 0.03, color: 0xd9a23f, node: M2_NODES.goldenTongs });
+    box.add({ x: cx + 0.22, y: 1.66, z: wallZ - 0.075, sx: 0.055, sy: 0.055, sz: 0.03, color: 0xd9a23f, node: M2_NODES.goldenTongs });
   }
 
   function buildConveyor(box, cyl) {
@@ -350,7 +360,9 @@
 
   function buildChute(box, cyl, cone) {
     const top = tableTop();
-    const mouth = stations().press || ANCHOR.chute;
+    /* v0.7.3: the auto chute empties onto the conveyor DOCK (4.60, 0.60);
+     * v0.7.2 hung it over the removed table press. Rates are unchanged. */
+    const mouth = stations().conveyor || ANCHOR.chute;
     const z = mouth.z;
     cone.add({ x: mouth.x - 0.1, y: top + 1.16, z, sx: 0.5, sy: 0.4, sz: 0.5, rz: Math.PI, color: M2_COLORS.tin, node: M2_NODES.chute });
     cyl.add({ x: mouth.x + 0.13, y: top + 1.4, z, sx: 0.11, sy: 0.6, sz: 0.11, color: M2_COLORS.steel, node: M2_NODES.chute });
@@ -410,10 +422,13 @@
   function buildDetectors(box, cyl, torus) {
     const top = tableTop();
     const spots = stations();
-    const tray = spots.tray || { x: -1.75, z: 0.45 };
-    const press = spots.press || ANCHOR.chute;
+    const tray = spots.tray || { x: 3.35, z: 0.45 };
+    const ratchetX = tray.x + DETECTOR.ratchet.dx;
+    const ratchetZ = tray.z + DETECTOR.ratchet.dz;
+    const xrayX = tray.x + DETECTOR.xray.dx;
+    const xrayZ = tray.z + DETECTOR.xray.dz;
 
-    /* foil magnet hanging above the tray station */
+    /* foil magnet hanging above the tray home station */
     cyl.add({ x: tray.x, y: 3.2, z: tray.z, sx: 0.03, sy: 1.55, sz: 0.03, color: M2_COLORS.steelDark, node: M2_NODES.magnet });
     M3.magnetEntry = torus.add({
       x: tray.x,
@@ -432,11 +447,11 @@
     box.add({ x: tray.x - 0.13, y: 2.29, z: tray.z, sx: 0.07, sy: 0.13, sz: 0.07, color: M2_COLORS.tin, node: M2_NODES.magnet });
     box.add({ x: tray.x + 0.13, y: 2.29, z: tray.z, sx: 0.07, sy: 0.13, sz: 0.07, color: M2_COLORS.tin, node: M2_NODES.magnet });
 
-    /* ratchet oil can beside the press base */
+    /* ratchet oil can beside the tray home (was beside the removed press) */
     M3.ratchetEntry = cyl.add({
-      x: press.x - 0.42,
+      x: ratchetX,
       y: top + 0.16,
-      z: press.z - 0.16,
+      z: ratchetZ,
       sx: 0.16,
       sy: 0.2,
       sz: 0.16,
@@ -446,14 +461,14 @@
       spin: "y",
       spinSpeed: 0,
     });
-    box.add({ x: press.x - 0.42, y: top + 0.29, z: press.z - 0.16, sx: 0.07, sy: 0.06, sz: 0.07, color: M2_COLORS.brass, node: M2_NODES.ratchet });
-    box.add({ x: press.x - 0.42, y: top + 0.31, z: press.z - 0.24, sx: 0.022, sy: 0.022, sz: 0.16, color: M2_COLORS.brass, node: M2_NODES.ratchet });
+    box.add({ x: ratchetX, y: top + 0.29, z: ratchetZ, sx: 0.07, sy: 0.06, sz: 0.07, color: M2_COLORS.brass, node: M2_NODES.ratchet });
+    box.add({ x: ratchetX, y: top + 0.31, z: ratchetZ - 0.08, sx: 0.022, sy: 0.022, sz: 0.16, color: M2_COLORS.brass, node: M2_NODES.ratchet });
 
-    /* X-ray lamp clamped to the press column */
-    cyl.add({ x: press.x - 0.05, y: top + 1.18, z: press.z - 0.26, sx: 0.05, sy: 0.36, sz: 0.05, color: M2_COLORS.steelDark, node: M2_NODES.xray });
-    box.add({ x: press.x - 0.16, y: top + 1.34, z: press.z - 0.26, sx: 0.13, sy: 0.07, sz: 0.13, color: M2_COLORS.steel, node: M2_NODES.xray });
-    box.add({ x: press.x - 0.22, y: top + 1.28, z: press.z - 0.26, sx: 0.2, sy: 0.18, sz: 0.2, color: M2_COLORS.steelDark, node: M2_NODES.xray });
-    box.add({ x: press.x - 0.22, y: top + 1.6, z: press.z - 0.26, sx: 0.09, sy: 0.09, sz: 0.09, color: 0xdcecff, node: M2_NODES.xray });
+    /* X-ray lamp over the tray home station */
+    cyl.add({ x: xrayX, y: top + 1.18, z: xrayZ, sx: 0.05, sy: 0.36, sz: 0.05, color: M2_COLORS.steelDark, node: M2_NODES.xray });
+    box.add({ x: xrayX - 0.11, y: top + 1.34, z: xrayZ, sx: 0.13, sy: 0.07, sz: 0.13, color: M2_COLORS.steel, node: M2_NODES.xray });
+    box.add({ x: xrayX - 0.17, y: top + 1.28, z: xrayZ, sx: 0.2, sy: 0.18, sz: 0.2, color: M2_COLORS.steelDark, node: M2_NODES.xray });
+    box.add({ x: xrayX - 0.17, y: top + 1.6, z: xrayZ, sx: 0.09, sy: 0.09, sz: 0.09, color: 0xdcecff, node: M2_NODES.xray });
     M2.xrayGlow = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: MAT.texture("glow"),
@@ -464,7 +479,7 @@
         opacity: 0.85,
       })
     );
-    M2.xrayGlow.position.set(press.x - 0.22, top + 1.6, press.z - 0.26);
+    M2.xrayGlow.position.set(xrayX - 0.17, top + 1.6, xrayZ);
     M2.xrayGlow.scale.set(1.5, 1.5, 1);
     M2.xrayGlow.visible = false;
     M2.scene.add(M2.xrayGlow);
@@ -489,12 +504,12 @@
   function buildIndicators() {
     const top = tableTop();
     const spots = stations();
-    const press = spots.press || ANCHOR.chute;
+    const dock = spots.conveyor || ANCHOR.chute;
     const material = new THREE.MeshBasicMaterial({ color: 0x7dffa8 });
     const kit = createKit(MAT.sphere(0.5, 8), 6, "m2-indicators", material);
     kit.add({ x: ANCHOR.conveyor.x + 0.98, y: top + 0.16, z: ANCHOR.conveyor.z, sx: 0.06, sy: 0.06, sz: 0.06, color: 0x7dffa8, node: M2_NODES.conveyor });
     kit.add({ x: ANCHOR.winder.x, y: top + 0.29, z: ANCHOR.winder.z, sx: 0.06, sy: 0.06, sz: 0.06, color: 0x7dffa8, node: M2_NODES.winder });
-    kit.add({ x: press.x, y: top + 0.95, z: press.z, sx: 0.07, sy: 0.07, sz: 0.07, color: 0xffd76a, node: M2_NODES.chute });
+    kit.add({ x: dock.x, y: top + 0.95, z: dock.z, sx: 0.07, sy: 0.07, sz: 0.07, color: 0xffd76a, node: M2_NODES.chute });
     kit.add({ x: ANCHOR.pulley.wallX - 0.42, y: 1.98, z: ANCHOR.pulley.z, sx: 0.06, sy: 0.06, sz: 0.06, color: 0x7dffa8, node: M2_NODES.pulley });
     kit.add({ x: ANCHOR.secondLine.x + 1.02, y: 1.012, z: ANCHOR.secondLine.z, sx: 0.06, sy: 0.06, sz: 0.06, color: 0x7dffa8, node: M2_NODES.secondLine });
     M2.kits.indicators = kit;
@@ -518,11 +533,11 @@
     });
     const top = tableTop();
     const spots = stations();
-    const press = spots.press || ANCHOR.chute;
+    const dock = spots.conveyor || ANCHOR.chute;
     const specs = [
       { id: M2_NODES.conveyor, x: ANCHOR.conveyor.x, y: top + 0.52, z: ANCHOR.conveyor.z },
       { id: M2_NODES.winder, x: ANCHOR.winder.x, y: top + 0.62, z: ANCHOR.winder.z },
-      { id: M2_NODES.chute, x: press.x, y: top + 1.35, z: press.z },
+      { id: M2_NODES.chute, x: dock.x, y: top + 1.35, z: dock.z },
     ];
     for (const spec of specs) {
       const material = new THREE.SpriteMaterial({
@@ -634,8 +649,14 @@
       M3.ratchetTimer += dt;
       if (M3.ratchetTimer > 2.2) {
         M3.ratchetTimer = 0;
-        const press = spots.press || ANCHOR.chute;
-        if (fx) fx.burst("glint", new THREE.Vector3(press.x - 0.42, top + 0.34, press.z - 0.16), 2);
+        const tray = spots.tray || { x: 3.35, z: 0.45 };
+        if (fx) {
+          fx.burst(
+            "glint",
+            new THREE.Vector3(tray.x + DETECTOR.ratchet.dx, top + 0.34, tray.z + DETECTOR.ratchet.dz),
+            2
+          );
+        }
       }
     }
     if (M2.flags[M2_NODES.goldenTongs]) {
@@ -670,8 +691,8 @@
       if (M2.chuteTimer > 1.5) {
         M2.chuteTimer = 0;
         if (GW.world.fx && GW.world.fx.burst) {
-          const press = spots.press || ANCHOR.chute;
-          GW.world.fx.burst("glint", new THREE.Vector3(press.x, top + 0.55, press.z), 3);
+          const dock = stations().conveyor || ANCHOR.chute;
+          GW.world.fx.burst("glint", new THREE.Vector3(dock.x, top + 0.55, dock.z), 3);
         }
       }
     }
@@ -684,15 +705,16 @@
       badge.position.y += Math.sin(M2.elapsed * 2.2 + badge.position.x) * 0.0004;
       badge.material.opacity = 0.8 + Math.sin(M2.elapsed * 3.1 + badge.position.z) * 0.12;
     }
-    /* Auto chute idle stamp: cosmetic only. The manual press is rig-owned now,
-     * so the world asks the rig for the little piston beat (never its busy flag). */
+    /* Auto chute idle beat: cosmetic only, never a busy flag. v0.7.3 removed the
+     * manual press, so prefer the rig's conveyor deposit hook when present and
+     * fall back to the old press stamp to stay safe while layers re-land. */
     if (M2.flags[M2_NODES.chute] && !M3.goldenActive) {
       M2.autoStampTimer += dt;
       if (M2.autoStampTimer > 3.6) {
         M2.autoStampTimer = 0;
-        if (GW.world.rig && typeof GW.world.rig.autoPressStamp === "function") {
-          GW.world.rig.autoPressStamp();
-        }
+        const rig = GW.world.rig;
+        if (rig && typeof rig.autoConveyorRun === "function") rig.autoConveyorRun();
+        else if (rig && typeof rig.autoPressStamp === "function") rig.autoPressStamp();
       }
     } else {
       M2.autoStampTimer = 0;

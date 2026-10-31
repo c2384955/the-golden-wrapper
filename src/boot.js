@@ -180,11 +180,20 @@
       } else if (
         event.type === "boxPoured" ||
         event.type === "pileEmptied" ||
+        event.type === "pry" ||
+        event.type === "chocolatesPlaced" ||
+        event.type === "chocolatePicked" ||
+        event.type === "trayPicked" ||
+        event.type === "trayMoved" ||
+        event.type === "trayDocked" ||
+        event.type === "stackEmptied" ||
+        event.type === "recycle" ||
+        event.type === "conveyorDeposit" ||
+        event.type === "unwrap" ||
         event.type === "saveRequested"
       ) {
-        // v0.7.2 progress checkpoints: a poured box / emptied pile is worth a
-        // write without waiting for the 3 s interval. Per-chocolate picks are
-        // covered by the interval and the challenge/node saves.
+        // v0.7.3 progress checkpoints: poured/place/pick/stack/tray/conveyor
+        // changes are worth a write without waiting for the 3 s interval.
         saveNow();
       }
     }
@@ -322,6 +331,12 @@
       onPrimary: () => {
         if (playing && !paused && !ended) GW.interaction.onPrimary();
       },
+      onPrimaryUp: () => {
+        if (playing && !paused && !ended && GW.interaction.onPrimaryUp) GW.interaction.onPrimaryUp();
+      },
+      onPrimaryCancel: () => {
+        if (GW.interaction && GW.interaction.onPrimaryCancel) GW.interaction.onPrimaryCancel();
+      },
       onSecondaryDown: () => {
         if (playing && !paused && !ended) GW.interaction.onSecondaryDown();
       },
@@ -331,6 +346,7 @@
       onHint: (message) => GW.hud.toast(message, 4200),
       onPointerLockLost: () => {
         if (!playing || ended) return;
+        if (GW.interaction && GW.interaction.onPrimaryCancel) GW.interaction.onPrimaryCancel();
         document.body.classList.remove("is-locked");
         paused = true;
         $("pause-screen").hidden = false;
@@ -365,6 +381,7 @@
     });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden && playing && !ended && !GW.input.isFallback()) {
+        if (GW.interaction && GW.interaction.onPrimaryCancel) GW.interaction.onPrimaryCancel();
         paused = true;
         $("pause-screen").hidden = false;
       }

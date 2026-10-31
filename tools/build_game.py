@@ -107,6 +107,45 @@ def strip_source_comment_for_scan(text: str) -> str:
     return re.sub(r"//[^\n]*", "", without_blocks)
 
 
+def strip_build_comments(text: str) -> str:
+    """Drop FULL-LINE comments from the generated bundle only.
+
+    The source stays fully commented for review; the single-file artifact has a
+    1.25 MB budget.  This deliberately removes only comments that start at the
+    beginning of a line (after indentation), preserving strings/templates and
+    inline comments.  Newlines are kept so generated line numbers stay stable.
+    """
+    output: list[str] = []
+    in_block = False
+    for line in text.splitlines(keepends=True):
+        newline = "\n" if line.endswith("\n") else ""
+        body = line[:-1] if newline else line
+        stripped = body.lstrip(" \t")
+        if in_block:
+            end = body.find("*/")
+            if end < 0:
+                output.append(newline)
+            else:
+                in_block = False
+                suffix = body[end + 2 :]
+                output.append((suffix + newline) if suffix.strip() else newline)
+            continue
+        if stripped.startswith("/*"):
+            end = body.find("*/", body.find("/*") + 2)
+            if end < 0:
+                in_block = True
+                output.append(newline)
+            else:
+                suffix = body[end + 2 :]
+                output.append((suffix + newline) if suffix.strip() else newline)
+            continue
+        if stripped.startswith("//"):
+            output.append(newline)
+            continue
+        output.append(line)
+    return "".join(output)
+
+
 def validate_vendor() -> None:
     if not VENDOR_JS.exists() or not VENDOR_LICENSE.exists() or not VENDOR_META.exists():
         fail("three.js vendor files missing; run: python tools/vendor_three.py")
@@ -194,7 +233,7 @@ def build(shell: str, files: dict[str, str], copy: dict, tuning: dict) -> str:
         "GW.COPY = Object.freeze(" + json.dumps(copy, ensure_ascii=False, separators=(",", ":")) + ");",
     ]
     for rel in GAME_FILES:
-        game_js_parts.append("\n/* ---- src/" + rel + " ---- */\n" + files[rel])
+        game_js_parts.append("\n/* ---- src/" + rel + " ---- */\n" + strip_build_comments(files[rel]))
     game_js = "\n".join(game_js_parts)
 
     inline = (

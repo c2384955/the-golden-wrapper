@@ -1,23 +1,50 @@
-/* OWNER: rules-dev - pure logical state, canonical shape, derived values and
- * the v0.7.2 chocolate-pile / pour / table-heap / tear-pad / tray state machine. */
-/* Pure rules: no THREE / DOM / browser globals. Attaches to globalThis.GW. */
+/* OWNER: rules-v073 - pure logical state, canonical save v5 shape, derived
+ * values and the v0.7.3 stack / hand / tray / pry state machine.
+ *
+ * v0.7.3 (contract docs/14) replaces the v0.7.2 tear-pad/press flow with:
+ *   - pry progress per crate (4 hits bare-handed, 1 with the Crowbar)
+ *   - shared hand slots for boxes and single chocolates ({kind:"box"} /
+ *     {kind:"chocolate"}); capacity 1/2/4/6 with Stack I/II/III
+ *   - table stacks: 5 fixed slot stacks (poured boxes, 60-bit masks) plus up
+ *     to 8 free scattered stacks (slot=-1); wrapped/bare; merge within 0.4 m
+ *   - one Recycle Tray (tech node t1-tray) with a saved {x,z} position, a
+ *     24-chocolate stack and a conveyor dock at the table's east end
+ *   - unwrapHeld (whole held wrapped stack -> tray / hand), conveyor deposit,
+ *     tray recycle, eat-from-tray/bare-stack
+ *   - 14-node tech tree (C2 minimum 156) and no press / tear pad / tongs.
+ *
+ * No THREE / DOM / browser globals. Attaches to globalThis.GW.
+ *
+ * Events emitted (for boot/rig/interaction):
+ *   crateOpened, pry, boxTaken, crateEmptied, boxPlaced, boxPoured,
+ *   chocolatePicked, trayPicked, chocolatesPlaced, stackEmptied, unwrap,
+ *   trayMoved, recycle, deposit, sugarStart, challengeComplete (challenges.js),
+ *   goldenSpawn / goldenClaimed (hunt.js / economy.js).
+ */
 (() => {
   const GW = globalThis.GW;
   GW.core = GW.core || {};
-  const T = GW.TUNING;
+  const T = GW.TUNING || {};
 
-  const SAVE_VERSION = 4;
-  const LEGACY_SAVE_VERSIONS = [1, 2, 3];
-  const BOX_STACK_NODE = "t1-stack";
-  const TONGS_NODE = "t1-tongs";
-  const PEELER_NODE = "t1-peeler";
+  const SAVE_VERSION = 5;
+  const LEGACY_SAVE_VERSIONS = [1, 2, 3, 4];
+
+  const CROWBAR_NODE = "t1-crowbar";
+  const TRAY_NODE = "t1-tray";
+  const STACK_NODES = ["t1-stack1", "t1-stack2", "t1-stack3"];
+  const REMOVED_LEGACY_NODES = ["t1-stack", "t1-tongs", "t1-peeler", "t1-gloves"];
+  const LEGACY_NODE_ALIASES = { "t1-stack": "t1-stack1" };
+
+  // docs/14 §2.3: 4 bare-handed pries, 1 with the Crowbar.
+  const PRY_NEEDED_BARE = 4;
+  const PRY_NEEDED_CROWBAR = 1;
 
   const CRATE = T.crate || { w: 1.19, h: 0.74, d: 0.49 };
   const PILE_CONFIG = T.pile || {
     crates: 50,
     boxesPerCrate: 8,
     chocolatesPerBox: 60,
-    heapLayers: [12, 11, 10, 9, 8, 6, 4],
+    heapLayers: [6, 6, 6, 6, 6, 6, 6, 6, 6, 6],
     tiers: [
       { rows: [0, 3], cols: [0, 5] },
       { rows: [1, 3], cols: [0, 4] },
@@ -28,18 +55,9 @@
   const BOXES_PER_CRATE = Math.max(0, Math.floor(finiteNumber(PILE_CONFIG.boxesPerCrate, 8)));
   const CHOCOLATES_PER_BOX = Math.max(0, Math.floor(finiteNumber(PILE_CONFIG.chocolatesPerBox, 60)));
   const TABLE_SLOTS = 5;
-  const BASE_HAND_CAPACITY = handCapacityFromConfig(false);
-  const STACK_HAND_CAPACITY = handCapacityFromConfig(true);
-  const TRAY_CAPACITY = trayCapacityFromConfig();
-  const PAD_CAPACITY = padCapacityFromConfig();
 
   // --------------------------------------------------------------------- //
-  // v0.7.2 layout (contract docs/12 section 1)                             //
-  // The crate pile is laid out from tuning: canonical order t asc, r asc,  //
-  // c asc. r = 0 is the EAST/room-facing front row; each further row (r+1) //
-  // sits one (crate + gap) pitch to the WEST (x decreases). Cell (t,r,c)    //
-  // centre = origin + r * (-pitchX) + t * pitchY + c * pitchZ.             //
-  // No hard-coded scene coordinates are allowed here (contract 2.2).       //
+  // layout primitives (docs/14 §1.1 fixes the pile; §1.2 the stations)     //
   // --------------------------------------------------------------------- //
   const LAYOUT = T.layout || {};
   const PILE_LAYOUT = LAYOUT.pile || {};
@@ -51,20 +69,98 @@
   const CELL_PITCH_X = CRATE.d + PILE_GAP;
   const CELL_PITCH_Z = CRATE.w + PILE_GAP;
   const CELL_PITCH_Y = CRATE.h + PILE_GAP;
+  const MAX_SEED = 2147483647;
 
-  // The table heap holds CHOCOLATES_PER_BOX chocolates in deterministic heap
-  // slots. Layer sizes come from tuning.pile.heapLayers; 60 bits are stored as
-  // 15 lowercase hex characters (15 x 4 = 60). Bit i = heap slot i is present,
-  // bit 0 = least significant bit of the hex string (contract 1.3 / 2.1).
+  const TABLE_CFG = LAYOUT.table || {};
+  const FROZEN_BOX_SLOTS = [
+    { x: -2.65, z: 0.95 },
+    { x: -1.6, z: 0.95 },
+    { x: -0.55, z: 0.95 },
+    { x: 0.5, z: 0.95 },
+    { x: 1.55, z: 0.95 },
+  ];
+  const BOX_SLOTS = (() => {
+    const slots = TABLE_CFG.boxSlots;
+    const usable =
+      Array.isArray(slots) &&
+      slots.length === 5 &&
+      slots.every((slot) => slot && Number.isFinite(Number(slot.x)) && Number.isFinite(Number(slot.z)));
+    if (!usable) return FROZEN_BOX_SLOTS.map((slot) => ({ x: slot.x, z: slot.z }));
+    return slots.slice(0, 5).map((slot) => ({ x: Number(slot.x), z: Number(slot.z) }));
+  })();
+  const PILE_OFFSET_Z = finiteNumber(TABLE_CFG.pileOffset && TABLE_CFG.pileOffset.z, -0.5);
+  const PILE_Z = BOX_SLOTS[0].z + PILE_OFFSET_Z;
+  const TRAY_HOME = {
+    x: finiteNumber(TABLE_CFG.tray && TABLE_CFG.tray.x, 3.35),
+    z: finiteNumber(TABLE_CFG.tray && TABLE_CFG.tray.z, 0.45),
+  };
+  const TRAY_CAPACITY = clampInt(TABLE_CFG.tray && TABLE_CFG.tray.capacity, 1, 24, 24);
+  const TRAY_HALF_W = 1.14 / 2;
+  const TRAY_HALF_D = 0.44 / 2;
+
+  const CONVEYOR_CFG = LAYOUT.conveyor || {};
+  const DOCK = {
+    x: finiteNumber(CONVEYOR_CFG.x, 4.6),
+    z: finiteNumber(CONVEYOR_CFG.z, 0.6),
+    w: finiteNumber(CONVEYOR_CFG.dock && CONVEYOR_CFG.dock.w, 0.9),
+    d: finiteNumber(CONVEYOR_CFG.dock && CONVEYOR_CFG.dock.d, 0.56),
+  };
+
+  const TABLE_RECT = (() => {
+    const center = TABLE_CFG.center || { x: 0.9, z: 0.6 };
+    const length = finiteNumber(TABLE_CFG.length, 8.4);
+    const width = finiteNumber(TABLE_CFG.width, 1.6);
+    const cx = finiteNumber(center.x, 0.9);
+    const cz = finiteNumber(center.z, 0.6);
+    return {
+      minX: cx - length / 2,
+      maxX: cx + length / 2,
+      minZ: cz - width / 2,
+      maxZ: cz + width / 2,
+    };
+  })();
+
+  // v0.7.3: shared hand capacity 1 base; tiers end at 2/4/6 (docs/14 §4/§5).
+  const HAND_CFG = LAYOUT.hand || {};
+  const HAND_BASE = clampInt(HAND_CFG.baseCapacity, 0, 6, 1);
+  const STACK_BONUSES = (() => {
+    const raw = HAND_CFG.stackBonuses;
+    if (!Array.isArray(raw) || raw.length !== 3) return [1, 3, 5];
+    return raw.map((value) => Math.max(0, Math.floor(finiteNumber(value, 0))));
+  })();
+  const HAND_MAX = clampInt(HAND_CFG.capacityMax, Math.max(1, HAND_BASE), 6, 6);
+
+  const STACKS_CFG = LAYOUT.stacks || {};
+  const MAX_FREE_STACKS = clampInt(STACKS_CFG.maxFree, 0, 99, 8);
+  const MERGE_RADIUS = Math.max(0, finiteNumber(STACKS_CFG.mergeRadius, 0.4));
+  const FIXED_STACK_SLOTS = TABLE_SLOTS;
+
+  // Placement policy constants (core-owned; docs/14 gives the table rect, the
+  // merge radius and the stations; the avoidance radii keep free stacks and
+  // the tray clear of the box stations and the conveyor dock).
+  const STACK_INSET = 0.12;
+  const FIXED_AVOID_RADIUS = 0.3;
+  const STACK_FOOT_HALF_X = 0.32;
+  const STACK_FOOT_HALF_Z = 0.16;
+  const TRAY_AVOID_PAD_X = 0.06;
+  const TRAY_AVOID_PAD_Z = 0.06;
+  const DOCK_AVOID_PAD_X = 0.06;
+  const DOCK_AVOID_PAD_Z = 0.06;
+  const LAYOUT_PAD_LEGACY = { x: -2.6, z: 0.95 };
+
+  // --------------------------------------------------------------------- //
+  // heap bit masks: 60 bits (10 layers x 6) as 15 lowercase hex chars.     //
+  // bit 0 = LSB of the hex string; picking takes the TOP layers first.     //
+  // --------------------------------------------------------------------- //
   const HEAP_LAYERS = heapLayersFromConfig();
   const HEAP_BITS = HEAP_LAYERS.reduce((sum, value) => sum + value, 0) > 0
     ? HEAP_LAYERS.reduce((sum, value) => sum + value, 0)
-    : CHOCOLATES_PER_BOX;
+    : 60;
   const HEAP_HEX_CHARS = Math.ceil(HEAP_BITS / 4);
   const EMPTY_BITS = "0".repeat(HEAP_HEX_CHARS);
   const FULL_BITS = fullBitsText(HEAP_BITS);
   const NIBBLE_POPCOUNT = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
-  const MAX_SEED = 2147483647;
+  const STACK_CAPACITY = Math.min(clampInt(STACKS_CFG.capacity, 1, 60, 60), HEAP_BITS);
 
   function finiteNumber(value, fallback) {
     const number = Number(value);
@@ -82,42 +178,22 @@
     return Math.max(min, Math.min(max, number));
   }
 
-  function handCapacityFromConfig(stacked) {
-    const layout = T.layout || {};
-    const hand = layout.hand || {};
-    return clampInt(stacked ? hand.stackCapacity : hand.baseCapacity, 1, 99, stacked ? 3 : 1);
-  }
-
-  function trayCapacityFromConfig() {
-    const layout = T.layout || {};
-    const tray = layout.tray || {};
-    return clampInt(tray.capacity, 1, 999, 24);
-  }
-
-  function padCapacityFromConfig() {
-    const layout = T.layout || {};
-    const pad = layout.pad || {};
-    return clampInt(pad.capacity, 1, 999, 12);
+  function clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
   }
 
   function heapLayersFromConfig() {
-    const fallback = [12, 11, 10, 9, 8, 6, 4];
+    const fallback = [6, 6, 6, 6, 6, 6, 6, 6, 6, 6];
     if (!Array.isArray(PILE_CONFIG.heapLayers) || !PILE_CONFIG.heapLayers.length) return fallback.slice();
     return PILE_CONFIG.heapLayers.map((value) => Math.max(0, Math.floor(finiteNumber(value, 0))));
   }
 
-  // --------------------------------------------------------------------- //
-  // 60-bit heap bitmasks (15 lowercase hex chars)                          //
-  //   bit i set <=> heap slot i still holds a chocolate.                   //
-  //   bit 0 is the least significant bit of the hex number (last char).    //
-  // --------------------------------------------------------------------- //
   function fullBitsText(bits) {
     const chars = new Array(HEAP_HEX_CHARS).fill("0");
     const total = Math.max(0, Math.min(bits, HEAP_BITS));
     for (let bit = 0; bit < total; bit += 1) {
       const hexIndex = HEAP_HEX_CHARS - 1 - Math.floor(bit / 4);
-      const value = parseInt(chars[hexIndex], 16) | (1 << bit % 4);
-      chars[hexIndex] = value.toString(16);
+      chars[hexIndex] = (parseInt(chars[hexIndex], 16) | (1 << bit % 4)).toString(16);
     }
     return chars.join("");
   }
@@ -126,8 +202,6 @@
     return EMPTY_BITS;
   }
 
-  // Accepts legacy/invalid inputs: trims, lowercases, right-aligns, drops the
-  // high overflow and masks the top nibble when HEAP_BITS is not a multiple of 4.
   function normalizeBits(raw) {
     if (typeof raw !== "string") return null;
     let text = raw.trim().toLowerCase();
@@ -162,7 +236,6 @@
     return ((value >> bit % 4) & 1) === 1;
   }
 
-  // Returns a NEW bit string with `bit` set (on=true) or cleared (on=false).
   function writeHeapBit(bits, bit, on) {
     const chars = (typeof bits === "string" ? bits : EMPTY_BITS).split("");
     const hexIndex = chars.length - 1 - Math.floor(bit / 4);
@@ -172,8 +245,43 @@
     return chars.join("");
   }
 
+  // Highest still-set bits first (docs/14 §2.4: pick the top layer).
+  function topBits(bits, count) {
+    const picked = [];
+    for (let bit = HEAP_BITS - 1; bit >= 0 && picked.length < count; bit -= 1) {
+      if (hasHeapBit(bits, bit)) picked.push(bit);
+    }
+    return picked;
+  }
+
+  // Lowest free bits first: placement fills holes bottom-first, never re-lays-out.
+  function freeBits(bits, count) {
+    const used = popcountBits(bits);
+    if (count > HEAP_BITS - used) return null;
+    let remaining = typeof bits === "string" ? bits : EMPTY_BITS;
+    const picked = [];
+    for (let bit = 0; bit < HEAP_BITS && picked.length < count; bit += 1) {
+      if (hasHeapBit(remaining, bit)) continue;
+      remaining = writeHeapBit(remaining, bit, true);
+      picked.push(bit);
+    }
+    return { remaining, bits: picked };
+  }
+
+  function trimToCapacity(bits) {
+    let remaining = typeof bits === "string" ? bits : EMPTY_BITS;
+    let count = popcountBits(remaining);
+    if (count <= STACK_CAPACITY) return remaining;
+    for (let bit = HEAP_BITS - 1; bit >= 0 && count > STACK_CAPACITY; bit -= 1) {
+      if (!hasHeapBit(remaining, bit)) continue;
+      remaining = writeHeapBit(remaining, bit, false);
+      count -= 1;
+    }
+    return remaining;
+  }
+
   // --------------------------------------------------------------------- //
-  // Crate pile cells (canonical order: t asc, r asc, c asc - contract 1.1)  //
+  // crate pile cells (canonical order: t asc, r asc, c asc)               //
   // --------------------------------------------------------------------- //
   function buildPileCells() {
     const cells = [];
@@ -201,8 +309,6 @@
     return found === undefined ? -1 : found;
   }
 
-  // Neighbour lookups that define "exposed" (contract 2.2): pile[index] > 0 and
-  // no crate above it (t+1) and no crate in front of it (r-1).
   const ABOVE_INDEX = PILE_CELLS.map((cell) => lookupCell(cell.t + 1, cell.r, cell.c));
   const FRONT_INDEX = PILE_CELLS.map((cell) => lookupCell(cell.t, cell.r - 1, cell.c));
 
@@ -215,7 +321,6 @@
     if (!target || !Number.isFinite(Number(target.r)) || !Number.isFinite(Number(target.c))) return null;
     const t = Number(target.t) || 0;
     return {
-      // r = 0 is the front (east) row; rows recede west as r grows.
       x: PILE_X0 - Number(target.r) * CELL_PITCH_X,
       y: PILE_Y0 + t * CELL_PITCH_Y,
       z: PILE_Z0 + Number(target.c) * CELL_PITCH_Z,
@@ -227,7 +332,6 @@
       origin: { x: PILE_X0, z: PILE_Z0 },
       gap: PILE_GAP,
       pitch: { x: CELL_PITCH_X, z: CELL_PITCH_Z, y: CELL_PITCH_Y },
-      // r increases away from the room (west); r = 0 is the front/east row.
       pitchXSign: -1,
       frontX: PILE_X0,
       backX: PILE_X0 - (Math.max(...PILE_CELLS.map((cell) => cell.r)) * CELL_PITCH_X),
@@ -237,33 +341,60 @@
     };
   }
 
+  function boxSlots() {
+    return BOX_SLOTS.map((slot, index) => ({ index, x: slot.x, z: slot.z }));
+  }
+
+  function pileZ() {
+    return PILE_Z;
+  }
+
+  function trayHome() {
+    return { x: TRAY_HOME.x, z: TRAY_HOME.z, capacity: TRAY_CAPACITY };
+  }
+
+  function conveyorDock() {
+    return { x: DOCK.x, z: DOCK.z, w: DOCK.w, d: DOCK.d };
+  }
+
+  function tableRect() {
+    return { minX: TABLE_RECT.minX, maxX: TABLE_RECT.maxX, minZ: TABLE_RECT.minZ, maxZ: TABLE_RECT.maxZ };
+  }
+
   // --------------------------------------------------------------------- //
-  // Canonical save/state shape (v4)                                        //
+  // v5 hand / tray / stack primitives                                     //
   // --------------------------------------------------------------------- //
+  function handCapacityOf(data) {
+    // docs/14 §4/§5: Stack I/II/III finish at hand capacity 2/4/6. The tuning
+    // bonuses are the distance from the base capacity for the best owned tier.
+    let capacity = HAND_BASE;
+    for (let i = STACK_NODES.length - 1; i >= 0; i -= 1) {
+      if (hasNodeIn(data, STACK_NODES[i])) {
+        capacity = HAND_BASE + STACK_BONUSES[i];
+        break;
+      }
+    }
+    return clampInt(capacity, 1, HAND_MAX, HAND_MAX);
+  }
+
+  function trayCapacityOf() {
+    return TRAY_CAPACITY;
+  }
+
+  function trayUnlocked(data) {
+    return hasNodeIn(data, TRAY_NODE);
+  }
+
   function freshPile() {
     const pile = new Array(PILE_LENGTH);
     for (let i = 0; i < PILE_LENGTH; i += 1) pile[i] = BOXES_PER_CRATE;
     return pile;
   }
 
-  function freshTablePiles() {
+  function freshTable() {
     return new Array(TABLE_SLOTS).fill(null);
   }
 
-  function seededPile(count, seed, slot) {
-    const bits = Math.max(0, Math.min(HEAP_BITS, Math.floor(finiteNumber(count, 0))));
-    const fallbackSeed = ((1000 + Math.max(0, slot | 0) * 7919 + bits * 104729) % MAX_SEED) | 0;
-    return { seed: normalizeSeed(seed, fallbackSeed), remaining: bits > 0 ? fullBitsText(bits) : emptyBitsText() };
-  }
-
-  function normalizeSeed(value, fallback) {
-    const number = Math.floor(finiteNumber(value, -1));
-    if (number >= 0 && number <= MAX_SEED) return number;
-    return fallback === undefined ? 1 : fallback;
-  }
-
-  // The ONLY list of logical save fields. Derived values (auto rate, action
-  // merges, hand/pad/tray capacities, pile totals) are computed - never stored.
   function freshData() {
     return {
       version: SAVE_VERSION,
@@ -280,10 +411,10 @@
       pile: freshPile(),
       openCrates: [],
       hand: [],
-      table: [null, null, null, null, null],
-      tablePiles: freshTablePiles(),
-      tearPad: { wrapped: 0, slots: [] },
-      tray: { chocolates: 0 },
+      table: freshTable(),
+      stacks: [],
+      tray: null,
+      pry: {},
     };
   }
 
@@ -299,47 +430,27 @@
     return !!data && Array.isArray(data.nodes) && data.nodes.indexOf(id) >= 0;
   }
 
-  function handCapacityOf(data) {
-    return hasNodeIn(data, BOX_STACK_NODE) ? STACK_HAND_CAPACITY : BASE_HAND_CAPACITY;
+  function normalizeSeed(value, fallback) {
+    const number = Math.floor(finiteNumber(value, -1));
+    if (number >= 0 && number <= MAX_SEED) return number;
+    return fallback === undefined ? 1 : fallback;
   }
 
-  function trayCapacityOf() {
-    return TRAY_CAPACITY;
-  }
-
-  function padCapacityOf() {
-    return PAD_CAPACITY;
-  }
-
-  function trayCountOf(data) {
-    if (!data || !data.tray) return 0;
-    const raw = typeof data.tray === "object" ? data.tray.chocolates : data.tray;
-    return clampInt(raw, 0, TRAY_CAPACITY, 0);
-  }
-
-  function padSlotsOf(data) {
-    if (!data || !data.tearPad) return [];
-    const pad = data.tearPad;
-    if (Array.isArray(pad.slots)) {
-      const slots = [];
-      for (const value of pad.slots) {
-        const index = Math.floor(Number(value));
-        if (!Number.isInteger(index) || index < 0 || index >= PAD_CAPACITY) continue;
-        if (slots.indexOf(index) < 0) slots.push(index);
-      }
-      slots.sort((left, right) => left - right);
-      return slots.slice(0, PAD_CAPACITY);
+  function nextSeed(state) {
+    const rng = state && typeof state.rng === "function" ? state.rng : Math.random;
+    let roll = 0;
+    try {
+      roll = Number(rng());
+    } catch (error) {
+      roll = 0;
     }
-    const wrapped = clampInt(typeof pad === "object" ? pad.wrapped : pad, 0, PAD_CAPACITY, 0);
-    const slots = [];
-    for (let i = 0; i < wrapped; i += 1) slots.push(i);
-    return slots;
+    if (!Number.isFinite(roll)) roll = 0;
+    return Math.floor(Math.abs(roll) * MAX_SEED) % MAX_SEED;
   }
 
-  function padCountOf(data) {
-    return padSlotsOf(data).length;
-  }
-
+  // --------------------------------------------------------------------- //
+  // v5 sanitizers                                                         //
+  // --------------------------------------------------------------------- //
   function sanitizePile(rawPile) {
     const pile = new Array(PILE_LENGTH);
     for (let i = 0; i < PILE_LENGTH; i += 1) {
@@ -356,24 +467,11 @@
     if (!rawBox || typeof rawBox !== "object") return null;
     const chocolates = clampInt(rawBox.chocolates, 0, CHOCOLATES_PER_BOX, 0);
     if (chocolates <= 0) return null;
-    return { chocolates, open: rawBox.open === true };
+    return { chocolates, open: false };
   }
 
-  function sanitizeHand(rawHand, capacity) {
-    const hand = [];
-    if (!Array.isArray(rawHand)) return hand;
-    for (const rawBox of rawHand) {
-      if (hand.length >= capacity) break;
-      const box = sanitizeBox(rawBox);
-      if (box) hand.push({ chocolates: box.chocolates });
-    }
-    return hand;
-  }
-
-  // v4: the table only ever holds CLOSED chocolate boxes (open boxes are poured
-  // into a table heap by pourBox). Any legacy `open` flag is cleared.
   function sanitizeTable(rawTable) {
-    const table = new Array(TABLE_SLOTS).fill(null);
+    const table = freshTable();
     if (!Array.isArray(rawTable)) return table;
     for (let slot = 0; slot < TABLE_SLOTS; slot += 1) {
       const box = sanitizeBox(rawTable[slot]);
@@ -382,44 +480,29 @@
     return table;
   }
 
-  function sanitizeTablePiles(rawPiles, table) {
-    const piles = freshTablePiles();
-    if (!Array.isArray(rawPiles)) return piles;
-    for (let slot = 0; slot < TABLE_SLOTS; slot += 1) {
-      if (table[slot]) continue; // a closed box in the slot wins over a stale heap
-      const raw = rawPiles[slot];
-      if (!raw || typeof raw !== "object") continue;
-      const remaining = normalizeBits(raw.remaining);
-      if (!remaining) continue;
-      const count = popcountBits(remaining);
-      if (count <= 0) continue;
-      const seed = normalizeSeed(raw.seed, seededPile(count, undefined, slot).seed);
-      piles[slot] = { seed, remaining };
+  function normalizeHandItem(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const isChocolate = raw.kind === "chocolate" || (raw.kind !== "box" && raw.chocolates === undefined && raw.wrapped !== undefined);
+    if (isChocolate) return { kind: "chocolate", wrapped: raw.wrapped === true };
+    const chocolates = clampInt(raw.chocolates, 0, CHOCOLATES_PER_BOX, 0);
+    if (chocolates <= 0) return null;
+    return { kind: "box", chocolates };
+  }
+
+  // Legacy v4 hand entries are bare {chocolates:60}; v5 items carry `kind`.
+  function sanitizeHand(rawHand, capacity, options) {
+    const opts = options || {};
+    const limit = clampInt(opts.limit === undefined ? capacity : opts.limit, 0, 64, capacity);
+    const hand = [];
+    if (!Array.isArray(rawHand)) return hand;
+    for (const rawItem of rawHand) {
+      if (hand.length >= limit) break;
+      const item = normalizeHandItem(rawItem);
+      if (item) hand.push(item);
     }
-    return piles;
+    return hand;
   }
 
-  function sanitizeTray(rawTray) {
-    const raw = rawTray && typeof rawTray === "object" ? rawTray.chocolates : rawTray;
-    return { chocolates: clampInt(raw, 0, TRAY_CAPACITY, 0) };
-  }
-
-  // v4 tear pad: 12 slots; `wrapped` is the compatibility count (= slots.length).
-  // Legacy v3 payloads only have `wrapped: n` -> slots [0..n-1] (contract 2.3).
-  function sanitizeTearPad(rawPad) {
-    let slots = [];
-    if (rawPad && typeof rawPad === "object" && Array.isArray(rawPad.slots)) {
-      slots = padSlotsOf({ tearPad: rawPad });
-    } else {
-      const wrapped = clampInt(rawPad && typeof rawPad === "object" ? rawPad.wrapped : rawPad, 0, PAD_CAPACITY, 0);
-      for (let i = 0; i < wrapped; i += 1) slots.push(i);
-    }
-    return { wrapped: slots.length, slots };
-  }
-
-  // v0.7.1: multiple crates may be open at once. Accepts the array form, the v2
-  // single `openCrate` field, and silently drops indices that are invalid or
-  // point at an emptied crate (order = open order, duplicates removed).
   function sanitizeOpenCrates(rawOpenCrates, rawOpenCrate, pile) {
     const openCrates = [];
     const push = (value) => {
@@ -434,54 +517,229 @@
     } else if (rawOpenCrates !== undefined && rawOpenCrates !== null && rawOpenCrates !== "") {
       push(rawOpenCrates);
     }
-    if (!openCrates.length && rawOpenCrate !== undefined && rawOpenCrate !== null) {
-      push(rawOpenCrate);
-    }
+    if (!openCrates.length && rawOpenCrate !== undefined && rawOpenCrate !== null) push(rawOpenCrate);
     return openCrates;
   }
 
-  function requestedOpenTableSlot(raw) {
-    const requested = Math.floor(Number(raw && raw.openTableBox));
-    if (Number.isInteger(requested) && requested >= 0 && requested < TABLE_SLOTS) return requested;
-    return -1;
+  function sanitizePry(rawPry, data) {
+    const pry = {};
+    if (!rawPry || typeof rawPry !== "object" || Array.isArray(rawPry)) return pry;
+    const open = Array.isArray(data.openCrates) ? data.openCrates : [];
+    for (const key of Object.keys(rawPry)) {
+      const index = Math.floor(Number(key));
+      if (!Number.isInteger(index) || index < 0 || index >= PILE_LENGTH) continue;
+      if (!(data.pile[index] > 0)) continue;
+      if (open.indexOf(index) >= 0) continue;
+      const progress = clampInt(rawPry[key], 1, PRY_NEEDED_BARE - 1, 0);
+      if (progress > 0) pry[String(index)] = progress;
+    }
+    return pry;
   }
 
-  // Rebuild a save into the canonical v4 shape. Accepts v1/v2/v3 payloads and
-  // migrates them (docs/12 section 2.3):
-  //   v1 -> fresh manual state (economy/hunt preserved);
-  //   v2 -> openCrate -> openCrates[], tray already bare;
-  //   v3 -> open table box (openTableBox) becomes a full table heap; the tear
-  //         pad {wrapped:n} becomes {wrapped:n, slots:[0..n-1]}.
-  // Returns null only when the payload is unusable (not an object / bad version).
+  function stackFixedPosition(slot) {
+    return { x: BOX_SLOTS[slot].x, z: PILE_Z };
+  }
+
+  function makeStackRecord(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    let slot = Math.floor(Number(raw.slot));
+    if (!Number.isInteger(slot)) slot = -1;
+    if (slot < -1 || slot >= FIXED_STACK_SLOTS) return null;
+    const remaining = trimToCapacity(normalizeBits(raw.remaining));
+    if (!remaining || popcountBits(remaining) <= 0) return null;
+    let x;
+    let z;
+    if (slot >= 0) {
+      const fixed = stackFixedPosition(slot);
+      x = fixed.x;
+      z = fixed.z;
+    } else {
+      x = clamp(finiteNumber(raw.x, TRAY_HOME.x), TABLE_RECT.minX + STACK_INSET, TABLE_RECT.maxX - STACK_INSET);
+      z = clamp(finiteNumber(raw.z, TRAY_HOME.z), TABLE_RECT.minZ + STACK_INSET, TABLE_RECT.maxZ - STACK_INSET);
+    }
+    return {
+      slot,
+      x,
+      z,
+      seed: normalizeSeed(raw.seed, ((1000 + popcountBits(remaining) * 7919) % MAX_SEED) | 0),
+      remaining,
+      wrapped: raw.wrapped === true,
+    };
+  }
+
+  function sortStacks(data) {
+    if (!Array.isArray(data.stacks)) {
+      data.stacks = [];
+      return data.stacks;
+    }
+    data.stacks.sort((left, right) => {
+      const leftFixed = left.slot >= 0 ? 0 : 1;
+      const rightFixed = right.slot >= 0 ? 0 : 1;
+      if (leftFixed !== rightFixed) return leftFixed - rightFixed;
+      if (leftFixed === 0) return left.slot - right.slot;
+      if (left.x !== right.x) return left.x - right.x;
+      return left.z - right.z;
+    });
+    return data.stacks;
+  }
+
+  // Fixed stacks whose slot is occupied by a closed box are demoted to free
+  // stacks at the same point (conservation: never drop chocolates on load).
+  function sanitizeStacks(rawStacks, data, legacyTablePiles) {
+    const stacks = [];
+    const seenFixed = new Set();
+    const source = Array.isArray(rawStacks) ? rawStacks : [];
+    for (const raw of source) {
+      const record = makeStackRecord(raw);
+      if (!record) continue;
+      if (record.slot >= 0) {
+        if (seenFixed.has(record.slot)) continue;
+        if (data.table[record.slot]) {
+          stacks.push(Object.assign({}, record, { slot: -1 }));
+          continue;
+        }
+        seenFixed.add(record.slot);
+      }
+      stacks.push(record);
+    }
+    // v4 tablePiles -> fixed stacks (wrapped chocolates poured from boxes). A
+    // heap that conflicts with a closed box in the same slot is demoted to a
+    // free stack at the same point (conservation: never drop chocolates).
+    if (Array.isArray(legacyTablePiles)) {
+      for (let slot = 0; slot < FIXED_STACK_SLOTS; slot += 1) {
+        const raw = legacyTablePiles[slot];
+        if (!raw || typeof raw !== "object") continue;
+        if (seenFixed.has(slot)) continue;
+        const remaining = trimToCapacity(normalizeBits(raw.remaining));
+        if (!remaining || popcountBits(remaining) <= 0) continue;
+        const fixed = stackFixedPosition(slot);
+        const record = {
+          slot: data.table[slot] ? -1 : slot,
+          x: fixed.x,
+          z: fixed.z,
+          seed: normalizeSeed(raw.seed, ((1000 + slot * 7919 + popcountBits(remaining) * 104729) % MAX_SEED) | 0),
+          remaining,
+          wrapped: true,
+        };
+        stacks.push(record);
+        if (!data.table[slot]) seenFixed.add(slot);
+      }
+    }
+    data.stacks = stacks;
+    return sortStacks(data);
+  }
+
+  // v3 saves stored one OPEN table box as `openTableBox`; v5 turns it into a
+  // fixed table stack of the same count.
+  function migrateOpenTableBox(data, raw) {
+    const requested = Math.floor(Number(raw && raw.openTableBox));
+    if (!Number.isInteger(requested) || requested < 0 || requested >= TABLE_SLOTS) return;
+    if (!data.table[requested]) return;
+    const count = clampInt(data.table[requested].chocolates, 0, HEAP_BITS, 0);
+    if (count <= 0) return;
+    const fixed = stackFixedPosition(requested);
+    data.stacks.push({
+      slot: requested,
+      x: fixed.x,
+      z: fixed.z,
+      seed: ((1000 + requested * 7919 + count * 104729) % MAX_SEED) | 0,
+      remaining: fullBitsText(count),
+      wrapped: true,
+    });
+    data.table[requested] = null;
+  }
+
+  function sanitizeLegacyTearPad(raw, version) {
+    // v2 had no tear pad; v3/v4 stored {wrapped, slots}.
+    if (version === 2) return [];
+    const pad = raw && raw.tearPad;
+    let slots = [];
+    if (pad && typeof pad === "object" && Array.isArray(pad.slots)) {
+      for (const value of pad.slots) {
+        const index = Math.floor(Number(value));
+        if (!Number.isInteger(index) || index < 0 || index >= 12) continue;
+        if (slots.indexOf(index) < 0) slots.push(index);
+      }
+    } else {
+      const wrapped = clampInt(pad && typeof pad === "object" ? pad.wrapped : pad, 0, 12, 0);
+      for (let i = 0; i < wrapped; i += 1) slots.push(i);
+    }
+    return slots.slice(0, 12);
+  }
+
+  // The conveyor dock is a valid tray destination even though the tray overhangs
+  // the table end there (docs/14 §1.2/§2.4); every other position must keep the
+  // whole tray footprint on the tabletop.
+  function clampTrayPosition(x, z) {
+    const nx = finiteNumber(x, TRAY_HOME.x);
+    const nz = finiteNumber(z, TRAY_HOME.z);
+    if (pointInDock(nx, nz)) {
+      return {
+        x: clamp(nx, DOCK.x - DOCK.w / 2, DOCK.x + DOCK.w / 2),
+        z: clamp(nz, DOCK.z - DOCK.d / 2, DOCK.z + DOCK.d / 2),
+      };
+    }
+    return {
+      x: clamp(nx, TABLE_RECT.minX + TRAY_HALF_W, TABLE_RECT.maxX - TRAY_HALF_W),
+      z: clamp(nz, TABLE_RECT.minZ + TRAY_HALF_D, TABLE_RECT.maxZ - TRAY_HALF_D),
+    };
+  }
+
+  function sanitizeTrayV5(rawTray, unlocked) {
+    if (!unlocked) return null;
+    let x = TRAY_HOME.x;
+    let z = TRAY_HOME.z;
+    let count = 0;
+    if (rawTray && typeof rawTray === "object") {
+      x = finiteNumber(rawTray.x, TRAY_HOME.x);
+      z = finiteNumber(rawTray.z, TRAY_HOME.z);
+      count = clampInt(rawTray.chocolates, 0, TRAY_CAPACITY, 0);
+    } else if (rawTray !== undefined && rawTray !== null) {
+      count = clampInt(rawTray, 0, TRAY_CAPACITY, 0);
+    }
+    const position = clampTrayPosition(x, z);
+    return { x: position.x, z: position.z, chocolates: count };
+  }
+
+  // v4 -> v5 pad contents become one wrapped free stack at the old pad point.
+  function migratePadStack(data, slots, seedBase) {
+    const count = slots.length;
+    if (count <= 0) return;
+    data.stacks.push({
+      slot: -1,
+      x: LAYOUT_PAD_LEGACY.x,
+      z: LAYOUT_PAD_LEGACY.z,
+      seed: (((seedBase || 0) + count * 104729 + 7919) % MAX_SEED) | 0,
+      remaining: fullBitsText(count),
+      wrapped: true,
+    });
+  }
+
+  // REBUILD A SAVE INTO THE CANONICAL v5 SHAPE. Accepts v1-v4 payloads and
+  // migrates them (docs/14 §3): nodes remapped (t1-stack->t1-stack1,
+  // tongs/peeler/gloves dropped, t1-tray added), tablePiles->fixed stacks,
+  // tearPad.slots->wrapped free stack at (-2.60, 0.95), old tray count->home
+  // tray object, old hand boxes->v5 items, fresh pry map.
   function normalizeData(raw) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     const version = Math.floor(finiteNumber(raw.version, -1));
     if (version !== SAVE_VERSION && LEGACY_SAVE_VERSIONS.indexOf(version) < 0) return null;
+    const legacy = version !== SAVE_VERSION;
     const legacyV1 = version === 1;
-    const legacy = version < SAVE_VERSION;
     const data = freshData();
 
     data.started = raw.started === true;
     data.foil = Math.max(0, finiteNumber(raw.foil, 0));
     data.chocolatesRecycled = Math.max(0, finiteNumber(raw.chocolatesRecycled, 0));
     data.cratesOpened = Math.max(0, Math.floor(nonNegative(raw.cratesOpened, 0)));
-    if (Array.isArray(raw.nodes)) {
-      const known = knownNodeIds();
-      data.nodes = [];
-      for (const id of raw.nodes) {
-        if (typeof id === "string" && known.indexOf(id) >= 0 && data.nodes.indexOf(id) < 0) {
-          data.nodes.push(id);
-        }
-      }
-    }
     data.challenge = clampInt(raw.challenge, 1, 3, 1);
     data.elapsedMs = Math.max(0, Math.floor(nonNegative(raw.elapsedMs, 0)));
     const sugarMs = nonNegative(raw.sugarRushMsLeft, 0);
-    data.sugarRushMsLeft = Math.max(0, Math.min(T.sugarRushMs, sugarMs));
+    data.sugarRushMsLeft = Math.max(0, Math.min(finiteNumber(T.sugarRushMs, 120000), sugarMs));
 
-    const guard = (T.golden && T.golden.guard) || 660;
+    // v1 counted crates (1 crate = 3 bars); clamp into the golden guard.
     if (legacyV1) {
-      // v1 counted crates; 1 crate was 3 bars/chocolates. Clamp into the guard.
+      const guard = (T.golden && T.golden.guard) || 660;
       data.huntPieces = Math.min(guard, Math.max(0, Math.floor(nonNegative(raw.huntCrates, 0)) * 3));
     } else {
       data.huntPieces = Math.max(0, Math.floor(nonNegative(raw.huntPieces, 0)));
@@ -489,36 +747,50 @@
     data.huntGolden = raw.huntGolden === 1 || raw.huntGolden === true ? 1 : 0;
     if (data.challenge < 3) data.huntGolden = 0;
 
+    // ---- nodes: remap legacy ids, drop removed tools, add the tray --------
+    data.nodes = [];
+    if (Array.isArray(raw.nodes)) {
+      const known = knownNodeIds();
+      for (const rawId of raw.nodes) {
+        let id = typeof rawId === "string" ? rawId : "";
+        if (LEGACY_NODE_ALIASES[id]) id = LEGACY_NODE_ALIASES[id];
+        if (REMOVED_LEGACY_NODES.indexOf(id) >= 0) continue;
+        if (known.indexOf(id) < 0) continue;
+        if (data.nodes.indexOf(id) < 0) data.nodes.push(id);
+      }
+    }
+    if (legacy && data.nodes.indexOf(TRAY_NODE) < 0) data.nodes.push(TRAY_NODE);
+
     if (legacyV1) {
-      // Fresh untouched pile; no manual work in progress. Any pending golden is
-      // preserved above and re-announced once by economy.tick (goldenNotified).
+      // Fresh untouched manual state; economy/hunt and the tray node kept.
+      data.tray = sanitizeTrayV5(raw.tray, trayUnlocked(data));
       return data;
     }
 
     data.pile = sanitizePile(raw.pile);
-    data.hand = sanitizeHand(raw.hand, handCapacityOf(data));
-    data.table = sanitizeTable(raw.table);
-    data.tablePiles = legacy ? freshTablePiles() : sanitizeTablePiles(raw.tablePiles, data.table);
     data.openCrates = sanitizeOpenCrates(raw.openCrates, raw.openCrate, data.pile);
-    data.tearPad = legacy ? sanitizeLegacyTearPad(raw, version) : sanitizeTearPad(raw.tearPad);
-    data.tray = sanitizeTray(raw.tray);
+    data.table = sanitizeTable(raw.table);
+
+    // hand: v5 items, or legacy bare boxes. Legacy saves may exceed the new
+    // capacity after tool remapping; keep every item so chocolate is conserved
+    // (pick/place still use the derived capacity).
+    const capacity = handCapacityOf(data);
+    data.hand = sanitizeHand(raw.hand, capacity, { limit: legacy ? 64 : capacity });
 
     if (legacy) {
-      // v2/v3 -> v4: the one open TABLE box becomes a table heap of the same
-      // count (deterministic seed); every other table box stays a closed box.
-      const openSlot = requestedOpenTableSlot(raw);
-      if (openSlot >= 0 && data.table[openSlot]) {
-        data.tablePiles[openSlot] = seededPile(data.table[openSlot].chocolates, undefined, openSlot);
-        data.table[openSlot] = null;
-      }
+      sanitizeStacks([], data, version >= 4 ? raw.tablePiles : null);
+      if (version <= 3) migrateOpenTableBox(data, raw);
+      migratePadStack(data, sanitizeLegacyTearPad(raw, version), 24680);
+      data.tray = sanitizeTrayV5(raw.tray, trayUnlocked(data));
+      data.pry = {};
+    } else {
+      sanitizeStacks(raw.stacks, data, null);
+      data.tray = sanitizeTrayV5(raw.tray, trayUnlocked(data));
+      data.pry = sanitizePry(raw.pry, data);
     }
+    if (!data.tray && trayUnlocked(data)) data.tray = sanitizeTrayV5(null, true);
+    sortStacks(data);
     return data;
-  }
-
-  // v2 saves have no tear pad at all; v3 has {wrapped:n} (contract 2.3).
-  function sanitizeLegacyTearPad(raw, version) {
-    if (version === 2) return { wrapped: 0, slots: [] };
-    return sanitizeTearPad(raw && raw.tearPad);
   }
 
   function createState(opts) {
@@ -528,8 +800,6 @@
     if (options.data) {
       data = normalizeData(options.data) || freshData();
     } else if (mode === "demo") {
-      // T.demo.state is the frozen fixture; clone before normalising so the
-      // DEMO slot can never be mutated by play (docs/12 section 2.3).
       data = normalizeData(clone(T.demo && T.demo.state ? T.demo.state : freshData())) || freshData();
     } else {
       data = freshData();
@@ -585,75 +855,1235 @@
     return minimum;
   }
 
-  function tablePileOf(data, slot) {
-    if (!data || !Array.isArray(data.tablePiles)) return null;
-    const target = Number(slot);
-    if (!Number.isInteger(target) || target < 0 || target >= TABLE_SLOTS) return null;
-    const pile = data.tablePiles[target];
-    if (!pile || typeof pile !== "object") return null;
-    const remaining = normalizeBits(pile.remaining);
-    if (!remaining) return null;
-    return { slot: target, pile, remaining, count: popcountBits(remaining) };
+  // --------------------------------------------------------------------- //
+  // hand helpers                                                          //
+  // --------------------------------------------------------------------- //
+  function ensureHand(data) {
+    if (!Array.isArray(data.hand)) data.hand = [];
+    return data.hand;
   }
 
-  function tablePileCounts(data) {
-    const counts = new Array(TABLE_SLOTS).fill(0);
-    if (!data || !Array.isArray(data.tablePiles)) return counts;
-    for (let slot = 0; slot < TABLE_SLOTS; slot += 1) {
-      const pile = tablePileOf(data, slot);
-      if (pile) counts[slot] = pile.count;
+  function handItems(dataOrState) {
+    const data = asData(dataOrState);
+    return data && Array.isArray(data.hand) ? data.hand.map((item) => Object.assign({}, item)) : [];
+  }
+
+  function handItemCount(data) {
+    return data && Array.isArray(data.hand) ? data.hand.length : 0;
+  }
+
+  function handChocolateState(data) {
+    let state = null;
+    if (!data || !Array.isArray(data.hand)) return null;
+    for (const item of data.hand) {
+      if (!item || item.kind !== "chocolate") continue;
+      const next = item.wrapped === true ? "wrapped" : "bare";
+      if (state === null) state = next;
+      else if (state !== next) return "mixed";
     }
-    return counts;
+    return state;
   }
 
-  // Everything the presentation layer is allowed to know about the world state.
-  function derived(state) {
+  function handChocolateItems(data) {
+    const result = [];
+    if (!data || !Array.isArray(data.hand)) return result;
+    for (let i = 0; i < data.hand.length; i += 1) {
+      const item = data.hand[i];
+      if (item && item.kind === "chocolate") result.push({ index: i, wrapped: item.wrapped === true });
+    }
+    return result;
+  }
+
+  function handBoxItems(data) {
+    const result = [];
+    if (!data || !Array.isArray(data.hand)) return result;
+    for (let i = 0; i < data.hand.length; i += 1) {
+      const item = data.hand[i];
+      if (item && item.kind === "box") result.push({ index: i, item });
+    }
+    return result;
+  }
+
+  function removeHandAt(data, indices) {
+    const sorted = indices.slice().sort((left, right) => right - left);
+    for (const index of sorted) {
+      if (index >= 0 && index < data.hand.length) data.hand.splice(index, 1);
+    }
+  }
+
+  function handCapacity(stateOrData) {
+    return handCapacityOf(asData(stateOrData));
+  }
+
+  // --------------------------------------------------------------------- //
+  // stack helpers                                                         //
+  // --------------------------------------------------------------------- //
+  function stacksOf(data) {
+    if (!data) return [];
+    if (!Array.isArray(data.stacks)) data.stacks = [];
+    return data.stacks;
+  }
+
+  function stackAt(data, stackId) {
+    const stacks = stacksOf(data);
+    const index = Math.floor(Number(stackId));
+    if (!Number.isInteger(index) || index < 0 || index >= stacks.length) return null;
+    return { stackId: index, stack: stacks[index] };
+  }
+
+  function stackBitsOf(stateOrData, stackId) {
+    const data = asData(stateOrData);
+    const found = stackAt(data, stackId);
+    return found ? found.stack.remaining : null;
+  }
+
+  function stackCountOf(stateOrData, stackId) {
+    const bits = stackBitsOf(stateOrData, stackId);
+    return bits ? popcountBits(bits) : 0;
+  }
+
+  function stacksList(stateOrData) {
+    const data = asData(stateOrData);
+    return stacksOf(data).map((stack, index) => ({
+      stackId: index,
+      slot: stack.slot,
+      x: stack.x,
+      z: stack.z,
+      seed: stack.seed,
+      remaining: stack.remaining,
+      count: popcountBits(stack.remaining),
+      wrapped: stack.wrapped === true,
+    }));
+  }
+
+  function liveStackCount(data) {
+    return stacksOf(data).length;
+  }
+
+  function freeStackCount(data) {
+    return stacksOf(data).reduce((sum, stack) => sum + (stack.slot < 0 ? 1 : 0), 0);
+  }
+
+  function stackChocolatesTotal(data) {
+    return stacksOf(data).reduce((sum, stack) => sum + popcountBits(stack.remaining), 0);
+  }
+
+  function findMergeStack(data, wrapped, x, z, count, preferredStackId) {
+    const stacks = stacksOf(data);
+    const preferred = Math.floor(Number(preferredStackId));
+    if (Number.isInteger(preferred) && preferred >= 0 && preferred < stacks.length) {
+      const record = stacks[preferred];
+      if (record.wrapped === wrapped && popcountBits(record.remaining) + count <= STACK_CAPACITY) {
+        if (Math.hypot(record.x - x, record.z - z) <= MERGE_RADIUS + 1e-9) return preferred;
+      }
+    }
+    let best = -1;
+    let bestDistance = Infinity;
+    for (let index = 0; index < stacks.length; index += 1) {
+      const record = stacks[index];
+      if (record.wrapped !== wrapped) continue;
+      if (popcountBits(record.remaining) + count > STACK_CAPACITY) continue;
+      const distance = Math.hypot(record.x - x, record.z - z);
+      if (distance > MERGE_RADIUS + 1e-9) continue;
+      if (distance < bestDistance) {
+        best = index;
+        bestDistance = distance;
+      }
+    }
+    return best;
+  }
+
+  function spotInsideTable(x, z, inset) {
+    return (
+      x >= TABLE_RECT.minX + inset &&
+      x <= TABLE_RECT.maxX - inset &&
+      z >= TABLE_RECT.minZ + inset &&
+      z <= TABLE_RECT.maxZ - inset
+    );
+  }
+
+  function pointInDock(x, z) {
+    return Math.abs(x - DOCK.x) <= DOCK.w / 2 && Math.abs(z - DOCK.z) <= DOCK.d / 2;
+  }
+
+  function overlapsTrayRect(data, x, z, halfX, halfZ) {
+    if (!trayUnlocked(data) || !data.tray) return false;
+    const padX = halfX + TRAY_AVOID_PAD_X;
+    const padZ = halfZ + TRAY_AVOID_PAD_Z;
+    return Math.abs(x - data.tray.x) < TRAY_HALF_W + padX && Math.abs(z - data.tray.z) < TRAY_HALF_D + padZ;
+  }
+
+  function overlapsDockRect(x, z, halfX, halfZ) {
+    const padX = halfX + DOCK_AVOID_PAD_X;
+    const padZ = halfZ + DOCK_AVOID_PAD_Z;
+    return Math.abs(x - DOCK.x) < DOCK.w / 2 + padX && Math.abs(z - DOCK.z) < DOCK.d / 2 + padZ;
+  }
+
+  function nearFixedStation(x, z) {
+    for (let slot = 0; slot < FIXED_STACK_SLOTS; slot += 1) {
+      const box = BOX_SLOTS[slot];
+      if (Math.hypot(x - box.x, z - box.z) < FIXED_AVOID_RADIUS) return true;
+      if (Math.hypot(x - box.x, z - PILE_Z) < FIXED_AVOID_RADIUS) return true;
+    }
+    return false;
+  }
+
+  // "" = valid; otherwise one of outOfTable | fixedSlot | trayOverlap |
+  // dockOverlap | stateOccupied | spot.
+  function stackSpotReason(data, x, z, wrapped) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return "spot";
+    if (!spotInsideTable(x, z, STACK_INSET)) return "outOfTable";
+    if (nearFixedStation(x, z)) return "fixedSlot";
+    if (overlapsTrayRect(data, x, z, STACK_FOOT_HALF_X, STACK_FOOT_HALF_Z)) return "trayOverlap";
+    if (overlapsDockRect(x, z, STACK_FOOT_HALF_X, STACK_FOOT_HALF_Z)) return "dockOverlap";
+    for (const record of stacksOf(data)) {
+      if (record.wrapped === wrapped) continue;
+      if (Math.hypot(record.x - x, record.z - z) <= MERGE_RADIUS) return "stateOccupied";
+    }
+    return "";
+  }
+
+  // "" = valid; otherwise spot | outOfTable | boxOverlap | stackOverlap.
+  // The conveyor dock is an allowed tray destination. Empty box/pile spot
+  // REGIONS are not reserved: the tray may sit over them (docs/14 "drag the
+  // tray anywhere on the table"); only an ACTUAL closed box or a live
+  // fixed/free stack blocks it, and placing/pouring into an overlapped slot is
+  // rejected by placeBox/pourBox instead.
+  function traySpotReason(data, x, z) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return "spot";
+    if (pointInDock(x, z)) return "";
+    if (
+      x < TABLE_RECT.minX + TRAY_HALF_W ||
+      x > TABLE_RECT.maxX - TRAY_HALF_W ||
+      z < TABLE_RECT.minZ + TRAY_HALF_D ||
+      z > TABLE_RECT.maxZ - TRAY_HALF_D
+    ) {
+      return "outOfTable";
+    }
+    const trayRect = {
+      minX: x - TRAY_HALF_W,
+      maxX: x + TRAY_HALF_W,
+      minZ: z - TRAY_HALF_D,
+      maxZ: z + TRAY_HALF_D,
+    };
+    if (Array.isArray(data.table)) {
+      for (let slot = 0; slot < FIXED_STACK_SLOTS; slot += 1) {
+        const box = data.table[slot];
+        if (!box) continue;
+        const center = BOX_SLOTS[slot];
+        if (rectsOverlap(trayRect, center.x, center.z, 0.286, 0.111)) return "boxOverlap";
+      }
+    }
+    for (const record of stacksOf(data)) {
+      if (rectsOverlap(trayRect, record.x, record.z, STACK_FOOT_HALF_X, STACK_FOOT_HALF_Z)) return "stackOverlap";
+    }
+    return "";
+  }
+
+  function rectsOverlap(rect, x, z, halfX, halfZ) {
+    return rect.minX < x + halfX && rect.maxX > x - halfX && rect.minZ < z + halfZ && rect.maxZ > z - halfZ;
+  }
+
+  // True when the (unlocked) tray footprint overlaps the objective footprint
+  // at (x,z). placeBox/pourBox use this so a tray parked over a slot region
+  // cannot silently swallow a box or a poured fixed stack.
+  function trayOverlapsFootprint(data, x, z, halfX, halfZ) {
+    if (!trayUnlocked(data) || !data.tray || typeof data.tray !== "object") return false;
+    const tray = ensureTrayForData(data);
+    const trayRect = {
+      minX: tray.x - TRAY_HALF_W,
+      maxX: tray.x + TRAY_HALF_W,
+      minZ: tray.z - TRAY_HALF_D,
+      maxZ: tray.z + TRAY_HALF_D,
+    };
+    return rectsOverlap(trayRect, x, z, halfX, halfZ);
+  }
+
+  function ensureTrayForData(data) {
+    if (!data) return null;
+    if (!trayUnlocked(data)) {
+      data.tray = null;
+      return null;
+    }
+    if (!data.tray || typeof data.tray !== "object") {
+      data.tray = { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 0 };
+    }
+    const position = clampTrayPosition(data.tray.x, data.tray.z);
+    data.tray.x = position.x;
+    data.tray.z = position.z;
+    data.tray.chocolates = clampInt(data.tray.chocolates, 0, TRAY_CAPACITY, 0);
+    return data.tray;
+  }
+
+  function ensureTray(stateOrData) {
+    return ensureTrayForData(asData(stateOrData));
+  }
+
+  function trayCountOf(data) {
+    if (!trayUnlocked(data) || !data.tray || typeof data.tray !== "object") return 0;
+    return clampInt(data.tray.chocolates, 0, TRAY_CAPACITY, 0);
+  }
+
+  function trayPositionOf(data) {
+    if (!trayUnlocked(data) || !data.tray || typeof data.tray !== "object") return null;
+    return { x: finiteNumber(data.tray.x, TRAY_HOME.x), z: finiteNumber(data.tray.z, TRAY_HOME.z) };
+  }
+
+  function trayDocked(data) {
+    const position = trayPositionOf(data);
+    return !!position && pointInDock(position.x, position.z);
+  }
+
+  // --------------------------------------------------------------------- //
+  // pry helpers                                                           //
+  // --------------------------------------------------------------------- //
+  function pryNeededOf(data) {
+    return hasNodeIn(data, CROWBAR_NODE) ? PRY_NEEDED_CROWBAR : PRY_NEEDED_BARE;
+  }
+
+  function pryProgressOf(data, crateIndex) {
+    if (!data || !data.pry || typeof data.pry !== "object") return 0;
+    return clampInt(data.pry[String(crateIndex)], 0, PRY_NEEDED_BARE - 1, 0);
+  }
+
+  function clearPry(data, crateIndex) {
+    if (!data || !data.pry || typeof data.pry !== "object") return;
+    delete data.pry[String(crateIndex)];
+  }
+
+  function failure(reason, extra) {
+    const result = { ok: false, reason };
+    if (extra) for (const key of Object.keys(extra)) result[key] = extra[key];
+    return result;
+  }
+
+  function eventList(state) {
+    if (!Array.isArray(state.events)) state.events = [];
+    return state.events;
+  }
+
+  function emit(state, event) {
+    eventList(state).push(event);
+  }
+
+  function markStarted(data) {
+    if (data && !data.started) data.started = true;
+  }
+
+  function evaluate(state) {
+    return typeof GW.core.evaluateChallenges === "function" ? GW.core.evaluateChallenges(state) : [];
+  }
+
+  function creditRecycled(data, count) {
+    const amount = Math.max(0, Math.floor(finiteNumber(count, 0)));
+    if (amount <= 0) return 0;
+    data.foil += amount;
+    data.chocolatesRecycled += amount;
+    return amount;
+  }
+
+  function countHunt(state, pieces) {
+    const data = state && state.data;
+    if (!data || data.challenge !== 3 || data.huntGolden) return false;
+    if (typeof GW.core.huntTick !== "function") return false;
+    const total = Math.max(0, Math.floor(finiteNumber(pieces, 0)));
+    let golden = false;
+    for (let i = 0; i < total; i += 1) {
+      if (GW.core.huntTick(state, 1)) golden = true;
+      if (data.huntGolden) break;
+    }
+    return golden;
+  }
+
+  // --------------------------------------------------------------------- //
+  // crate pile operations                                                 //
+  // --------------------------------------------------------------------- //
+  function pileIndexOf(value) {
+    if (value === null || value === undefined || value === "" || typeof value === "boolean") return -1;
+    const index = Math.floor(Number(value));
+    if (!Number.isInteger(index) || index < 0 || index >= PILE_LENGTH) return -1;
+    return index;
+  }
+
+  function slotIndexOf(value) {
+    if (value === null || value === undefined || value === "" || typeof value === "boolean") return -1;
+    const index = Math.floor(Number(value));
+    if (!Number.isInteger(index) || index < 0 || index >= TABLE_SLOTS) return -1;
+    return index;
+  }
+
+  function isExposed(stateOrData, index) {
+    const data = asData(stateOrData);
+    if (!data || !Array.isArray(data.pile)) return false;
+    const i = pileIndexOf(index);
+    if (i < 0) return false;
+    if (!(data.pile[i] > 0)) return false;
+    const above = ABOVE_INDEX[i];
+    if (above >= 0 && data.pile[above] > 0) return false;
+    const front = FRONT_INDEX[i];
+    if (front >= 0 && data.pile[front] > 0) return false;
+    return true;
+  }
+
+  function exposedIndices(stateOrData) {
+    const result = [];
+    for (let i = 0; i < PILE_LENGTH; i += 1) {
+      if (isExposed(stateOrData, i)) result.push(i);
+    }
+    return result;
+  }
+
+  function ensureOpenCrates(data) {
+    if (!Array.isArray(data.openCrates)) data.openCrates = [];
+    return data.openCrates;
+  }
+
+  function openCrates(stateOrData) {
+    const data = asData(stateOrData);
+    return data && Array.isArray(data.openCrates) ? data.openCrates.slice() : [];
+  }
+
+  function isCrateOpen(stateOrData, index) {
+    const data = asData(stateOrData);
+    if (!data || !Array.isArray(data.openCrates)) return false;
+    const i = pileIndexOf(index);
+    if (i < 0) return false;
+    return data.openCrates.indexOf(i) >= 0;
+  }
+
+  function openCrateRecord(state, i) {
     const data = state.data;
+    const list = ensureOpenCrates(data);
+    list.push(i);
+    markStarted(data);
+    clearPry(data, i);
+    emit(state, { type: "crateOpened", crate: i, openCrates: list.slice() });
+    return { ok: true, index: i, crate: i, boxesLeft: data.pile[i], openCrates: list.slice() };
+  }
+
+  // Deprecated force-open helper (immediate open, no pry progress). Kept for
+  // old QA helpers; gameplay uses pryCrate (docs/14 §2.3).
+  function openCrate(stateOrData, index) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data || !Array.isArray(data.pile)) return failure("noState");
+    if (state.ended) return failure("ended");
+    const i = pileIndexOf(index);
+    if (i < 0) return failure("index");
+    if (!(data.pile[i] > 0)) return failure("empty");
+    const list = ensureOpenCrates(data);
+    if (list.indexOf(i) >= 0) return { ok: true, index: i, crate: i, alreadyOpen: true, openCrates: list.slice() };
+    if (!isExposed(data, i)) return failure("notExposed");
+    return openCrateRecord(state, i);
+  }
+
+  // docs/14 §2.3: prying is a per-crate progress counter stored in save v5.
+  function pryCrate(stateOrData, crateIndex) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data || !Array.isArray(data.pile)) return failure("noState");
+    if (state.ended) return failure("ended");
+    const i = pileIndexOf(crateIndex);
+    if (i < 0) return failure("index");
+    if (!(data.pile[i] > 0)) return failure("empty");
+    if (isCrateOpen(data, i)) return failure("open", { index: i });
+    if (!isExposed(data, i)) return failure("notExposed");
+    if (!data.pry || typeof data.pry !== "object") data.pry = {};
+    const needed = pryNeededOf(data);
+    const progress = pryProgressOf(data, i) + 1;
+    if (progress >= needed) {
+      clearPry(data, i);
+      const opened = openCrateRecord(state, i);
+      emit(state, { type: "pry", crate: i, progress: needed, needed, opened: true, hits: needed });
+      return {
+        ok: true,
+        opened: true,
+        index: i,
+        crate: i,
+        progress: needed,
+        hits: needed,
+        needed,
+        openCrates: opened.openCrates.slice(),
+      };
+    }
+    data.pry[String(i)] = progress;
+    markStarted(data);
+    emit(state, { type: "pry", crate: i, progress, needed, opened: false, hits: progress });
+    return { ok: true, opened: false, index: i, crate: i, progress, hits: progress, needed, remaining: needed - progress };
+  }
+
+  function pryStatus(stateOrData, crateIndex) {
+    const data = asData(stateOrData);
+    const i = pileIndexOf(crateIndex);
+    if (!data || i < 0) {
+      return { valid: false, index: -1, exposed: false, open: false, boxes: 0, progress: 0, needed: PRY_NEEDED_BARE, prying: false };
+    }
+    const exposed = isExposed(data, i);
+    const open = isCrateOpen(data, i);
+    const boxes = data.pile[i] > 0 ? data.pile[i] : 0;
+    const progress = pryProgressOf(data, i);
+    const needed = pryNeededOf(data);
+    return {
+      valid: true,
+      index: i,
+      crate: i,
+      exposed,
+      open,
+      boxes,
+      progress,
+      hits: progress,
+      needed,
+      remaining: Math.max(0, needed - progress),
+      prying: !open && exposed && boxes > 0,
+    };
+  }
+
+  // Takes ONE chocolate box (60 wrapped chocolates) out of an open crate into
+  // the shared hand (one slot).
+  function takeBox(stateOrData, crateIndex) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data || !Array.isArray(data.pile)) return failure("noState");
+    if (state.ended) return failure("ended");
+    const i = pileIndexOf(crateIndex);
+    if (i < 0) return failure("index");
+    const list = ensureOpenCrates(data);
+    if (list.indexOf(i) < 0) return failure("notOpen");
+    if (!(data.pile[i] > 0)) return failure("empty");
+    const capacity = handCapacityOf(data);
+    ensureHand(data);
+    if (data.hand.length >= capacity) return failure("handFull", { hand: data.hand.length, capacity });
+    data.pile[i] -= 1;
+    data.hand.push({ kind: "box", chocolates: CHOCOLATES_PER_BOX });
+    markStarted(data);
+    let crateEmptied = false;
+    if (data.pile[i] === 0) {
+      crateEmptied = true;
+      data.cratesOpened += 1;
+      clearPry(data, i);
+      const position = list.indexOf(i);
+      if (position >= 0) list.splice(position, 1);
+    }
+    emit(state, {
+      type: "boxTaken",
+      crate: i,
+      chocolates: CHOCOLATES_PER_BOX,
+      remaining: data.pile[i],
+      crateEmptied,
+      hand: data.hand.length,
+    });
+    if (crateEmptied) emit(state, { type: "crateEmptied", crate: i, openCrates: list.slice() });
+    return {
+      ok: true,
+      box: { kind: "box", chocolates: CHOCOLATES_PER_BOX },
+      index: i,
+      crate: i,
+      remaining: data.pile[i],
+      crateEmptied,
+      hand: data.hand.length,
+      handCount: data.hand.length,
+      handCapacity: capacity,
+      openCrates: list.slice(),
+    };
+  }
+
+  function ensureTable(data) {
+    if (!Array.isArray(data.table)) data.table = freshTable();
+    return data.table;
+  }
+
+  function ensureStacks(data) {
+    if (!Array.isArray(data.stacks)) data.stacks = [];
+    return data.stacks;
+  }
+
+  function fixedStackAtSlot(data, slot) {
+    const stacks = stacksOf(data);
+    for (let index = 0; index < stacks.length; index += 1) {
+      if (stacks[index].slot === slot) return { stackId: index, stack: stacks[index] };
+    }
+    return null;
+  }
+
+  function freeSlot(stateOrData) {
+    const data = asData(stateOrData);
+    if (!data) return null;
+    ensureTable(data);
+    ensureStacks(data);
+    for (let slot = 0; slot < TABLE_SLOTS; slot += 1) {
+      if (data.table[slot]) continue;
+      if (fixedStackAtSlot(data, slot)) continue;
+      return slot;
+    }
+    return null;
+  }
+
+  function placeBox(stateOrData, slot) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data) return failure("noState");
+    if (state.ended) return failure("ended");
+    ensureHand(data);
+    const boxItems = handBoxItems(data);
+    if (!boxItems.length) return failure("handEmpty");
+    const target = slotIndexOf(slot);
+    if (target < 0) return failure("slot");
+    ensureTable(data);
+    ensureStacks(data);
+    if (data.table[target] || fixedStackAtSlot(data, target)) return failure("occupied", { slot: target });
+    // A tray parked over this (empty) box region must not swallow the box.
+    if (trayOverlapsFootprint(data, BOX_SLOTS[target].x, BOX_SLOTS[target].z, 0.286, 0.111)) {
+      return failure("trayOverlap", { slot: target });
+    }
+    const boxItem = boxItems[boxItems.length - 1];
+    removeHandAt(data, [boxItem.index]);
+    data.table[target] = {
+      chocolates: clampInt(boxItem.item.chocolates, 1, CHOCOLATES_PER_BOX, CHOCOLATES_PER_BOX),
+      open: false,
+    };
+    markStarted(data);
+    emit(state, { type: "boxPlaced", slot: target, chocolates: data.table[target].chocolates });
+    return { ok: true, slot: target, box: data.table[target], hand: data.hand.length };
+  }
+
+  function stackIndexForSlot(data, slot) {
+    const found = fixedStackAtSlot(data, slot);
+    return found ? found.stackId : -1;
+  }
+
+  function pourBox(stateOrData, slot) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data) return failure("noState");
+    if (state.ended) return failure("ended");
+    const target = slotIndexOf(slot);
+    if (target < 0) return failure("slot");
+    ensureTable(data);
+    ensureStacks(data);
+    const box = data.table[target];
+    if (!box) return failure("empty", { slot: target });
+    if (box.open === true) return failure("notClosed", { slot: target });
+    if (fixedStackAtSlot(data, target)) return failure("occupied", { slot: target });
+    // The tray parked over the box region or the resulting fixed-heap region
+    // blocks the pour (the pour would otherwise overlap the tray).
+    if (
+      trayOverlapsFootprint(data, BOX_SLOTS[target].x, BOX_SLOTS[target].z, 0.286, 0.111) ||
+      trayOverlapsFootprint(data, BOX_SLOTS[target].x, PILE_Z, STACK_FOOT_HALF_X, STACK_FOOT_HALF_Z)
+    ) {
+      return failure("trayOverlap", { slot: target });
+    }
+    const count = clampInt(box.chocolates, 0, HEAP_BITS, 0);
+    data.table[target] = null;
+    if (count <= 0) return failure("empty", { slot: target });
+    const seed = nextSeed(state);
+    const fixed = stackFixedPosition(target);
+    data.stacks.push({
+      slot: target,
+      x: fixed.x,
+      z: fixed.z,
+      seed,
+      remaining: fullBitsText(count),
+      wrapped: true,
+    });
+    sortStacks(data);
+    markStarted(data);
+    emit(state, { type: "boxPoured", slot: target, count, seed });
+    return { ok: true, slot: target, count, seed, stackId: stackIndexForSlot(data, target) };
+  }
+
+  // --------------------------------------------------------------------- //
+  // hand <-> stack/tray transfers                                         //
+  // --------------------------------------------------------------------- //
+  function pickChocolate(stateOrData, stackId) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data) return failure("noState");
+    if (state.ended) return failure("ended");
+    const found = stackAt(data, stackId);
+    if (!found) return failure("stack", { stackId });
+    const record = found.stack;
+    const available = popcountBits(record.remaining);
+    if (available <= 0) return failure("empty", { stackId: found.stackId });
+    const capacity = handCapacityOf(data);
+    ensureHand(data);
+    const free = capacity - data.hand.length;
+    if (free <= 0) return failure("handFull", { hand: data.hand.length, capacity });
+    const heldState = handChocolateState(data);
+    const wanted = record.wrapped === true ? "wrapped" : "bare";
+    if (heldState === "mixed") return failure("state", { handState: "mixed" });
+    if (heldState && heldState !== wanted) return failure("state", { handState: heldState, stackState: wanted });
+    const want = Math.min(free, available);
+    const picked = topBits(record.remaining, want);
+    let remaining = record.remaining;
+    for (const bit of picked) remaining = writeHeapBit(remaining, bit, false);
+    record.remaining = remaining;
+    const nowCount = popcountBits(remaining);
+    for (let i = 0; i < picked.length; i += 1) data.hand.push({ kind: "chocolate", wrapped: record.wrapped === true });
+    let emptied = false;
+    const emptiedStackId = found.stackId;
+    const emptiedSlot = record.slot;
+    if (nowCount <= 0) {
+      emptied = true;
+      data.stacks.splice(found.stackId, 1);
+    }
+    markStarted(data);
+    emit(state, {
+      type: "chocolatePicked",
+      stackId: found.stackId,
+      bits: picked.slice(),
+      count: picked.length,
+      wrapped: record.wrapped === true,
+      hand: data.hand.length,
+      emptied,
+    });
+    if (emptied) emit(state, { type: "stackEmptied", stackId: emptiedStackId, slot: emptiedSlot });
+    return {
+      ok: true,
+      stackId: found.stackId,
+      picked: picked.slice(),
+      bits: picked.slice(),
+      count: picked.length,
+      wrapped: record.wrapped === true,
+      hand: data.hand.length,
+      handCount: data.hand.length,
+      capacity,
+      emptied,
+      remaining: nowCount,
+    };
+  }
+
+  function pickTrayChocolate(stateOrData) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data) return failure("noState");
+    if (state.ended) return failure("ended");
+    if (!trayUnlocked(data)) return failure("locked");
+    const tray = ensureTrayForData(data);
+    const trayCount = trayCountOf(data);
+    if (trayCount <= 0) return failure("trayEmpty", { tray: 0 });
+    const capacity = handCapacityOf(data);
+    ensureHand(data);
+    const free = capacity - data.hand.length;
+    if (free <= 0) return failure("handFull", { hand: data.hand.length, capacity });
+    const heldState = handChocolateState(data);
+    if (heldState === "mixed") return failure("state", { handState: "mixed" });
+    if (heldState && heldState !== "bare") return failure("state", { handState: heldState, stackState: "bare" });
+    const count = Math.min(free, trayCount);
+    tray.chocolates = trayCount - count;
+    for (let i = 0; i < count; i += 1) data.hand.push({ kind: "chocolate", wrapped: false });
+    markStarted(data);
+    emit(state, { type: "trayPicked", count, tray: tray.chocolates, hand: data.hand.length });
+    return {
+      ok: true,
+      count,
+      picked: count,
+      wrapped: false,
+      tray: tray.chocolates,
+      trayCount: tray.chocolates,
+      hand: data.hand.length,
+      handCount: data.hand.length,
+      capacity,
+    };
+  }
+
+  function targetKindOf(target) {
+    if (target === null || target === undefined) return "";
+    if (typeof target === "string") return target;
+    if (typeof target !== "object") return "";
+    if (typeof target.kind === "string") return target.kind;
+    if (typeof target.type === "string") return target.type;
+    if (target.stackId !== undefined) return "stack";
+    return "table";
+  }
+
+  function parsePlaceTarget(target) {
+    if (target === null || target === undefined) return null;
+    const kind = targetKindOf(target);
+    if (kind === "tray") return { type: "tray" };
+    if (kind === "stack") {
+      const record = typeof target === "object" ? target : {};
+      return {
+        type: "stack",
+        stackId: Math.floor(Number(record.stackId)),
+        x: finiteNumber(record.x, NaN),
+        z: finiteNumber(record.z, NaN),
+      };
+    }
+    if (kind === "table") {
+      if (typeof target !== "object") return { type: "table", x: NaN, z: NaN };
+      return { type: "table", x: finiteNumber(target.x, NaN), z: finiteNumber(target.z, NaN) };
+    }
+    return null;
+  }
+
+  function parseEatSource(source) {
+    if (source === null || source === undefined) return { type: "tray" };
+    const kind = targetKindOf(source);
+    if (kind === "stack") {
+      const record = typeof source === "object" ? source : {};
+      return { type: "stack", stackId: Math.floor(Number(record.stackId)) };
+    }
+    if (kind === "tray") return { type: "tray" };
+    return null;
+  }
+
+  // Whole held chocolate stack -> tray (bare only) / table stack (wrapped or
+  // bare). Merges within 0.4 m; otherwise a new free stack (max 8). Never
+  // swallows items: any rejection leaves the hand unchanged.
+  function placeChocolates(stateOrData, target) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data) return failure("noState");
+    if (state.ended) return failure("ended");
+    ensureHand(data);
+    const parsed = parsePlaceTarget(target);
+    if (!parsed) return failure("target");
+    const items = handChocolateItems(data);
+    const count = items.length;
+    if (count <= 0) return failure("handEmpty");
+    const heldState = handChocolateState(data);
+    if (heldState === "mixed") return failure("state", { handState: "mixed" });
+    const wrapped = heldState === "wrapped";
+    const indices = items.map((entry) => entry.index);
+
+    if (parsed.type === "tray") {
+      if (!trayUnlocked(data)) return failure("locked");
+      if (wrapped) return failure("wrapped", { state: "wrapped" });
+      const tray = ensureTrayForData(data);
+      const docked = trayDocked(data);
+      if (!docked) {
+        const free = TRAY_CAPACITY - trayCountOf(data);
+        if (count > free) return failure("trayFull", { tray: trayCountOf(data), trayCapacity: TRAY_CAPACITY });
+        tray.chocolates = trayCountOf(data) + count;
+      }
+      removeHandAt(data, indices);
+      markStarted(data);
+      let completed = [];
+      if (docked) {
+        creditRecycled(data, count);
+        completed = evaluate(state);
+      }
+      emit(state, {
+        type: "chocolatesPlaced",
+        target: "tray",
+        count,
+        wrapped: false,
+        tray: trayCountOf(data),
+        docked,
+        foil: data.foil,
+        completed,
+      });
+      if (docked) {
+        emit(state, { type: "recycle", count, gained: count, foil: data.foil, completed, source: "tray-docked" });
+        emit(state, { type: "conveyorDeposit", count, gained: count, foil: data.foil, completed, source: "tray-docked" });
+      }
+      return {
+        ok: true,
+        target: "tray",
+        count,
+        placed: count,
+        wrapped: false,
+        tray: trayCountOf(data),
+        trayCount: trayCountOf(data),
+        docked,
+        foil: data.foil,
+        completed,
+        hand: data.hand.length,
+      };
+    }
+
+    // table / existing stack
+    let x = parsed.x;
+    let z = parsed.z;
+    const preferred = parsed.type === "stack" ? parsed.stackId : -1;
+    if (preferred >= 0) {
+      const found = stackAt(data, preferred);
+      if (!found) return failure("stack", { stackId: preferred });
+      if (!Number.isFinite(x)) x = found.stack.x;
+      if (!Number.isFinite(z)) z = found.stack.z;
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return failure("spot");
+    const mergeStackId = findMergeStack(data, wrapped, x, z, count, preferred);
+    if (mergeStackId >= 0) {
+      const record = stacksOf(data)[mergeStackId];
+      const filled = freeBits(record.remaining, count);
+      if (!filled) return failure("stackFull", { stackId: mergeStackId });
+      record.remaining = filled.remaining;
+      removeHandAt(data, indices);
+      markStarted(data);
+      emit(state, {
+        type: "chocolatesPlaced",
+        target: "stack",
+        stackId: mergeStackId,
+        x: record.x,
+        z: record.z,
+        count,
+        wrapped,
+        merged: true,
+        remaining: popcountBits(record.remaining),
+        hand: data.hand.length,
+      });
+      return {
+        ok: true,
+        target: "stack",
+        merged: true,
+        stackId: mergeStackId,
+        x: record.x,
+        z: record.z,
+        count,
+        wrapped,
+        remaining: popcountBits(record.remaining),
+        hand: data.hand.length,
+      };
+    }
+
+    const spotReason = stackSpotReason(data, x, z, wrapped);
+    if (spotReason) return failure(spotReason, { x, z });
+    if (freeStackCount(data) >= MAX_FREE_STACKS) {
+      return failure("stacksFull", { free: freeStackCount(data), max: MAX_FREE_STACKS });
+    }
+    const filled = freeBits(EMPTY_BITS, count);
+    if (!filled) return failure("stackFull", { count });
+    const seed = nextSeed(state);
+    data.stacks.push({ slot: -1, x, z, seed, remaining: filled.remaining, wrapped });
+    sortStacks(data);
+    removeHandAt(data, indices);
+    markStarted(data);
+    const stackId = stackIndexOfFree(data, x, z);
+    emit(state, {
+      type: "chocolatesPlaced",
+      target: "stack",
+      stackId,
+      x,
+      z,
+      count,
+      wrapped,
+      merged: false,
+      remaining: count,
+      hand: data.hand.length,
+    });
+    return {
+      ok: true,
+      target: "stack",
+      merged: false,
+      stackId,
+      x,
+      z,
+      count,
+      wrapped,
+      remaining: count,
+      hand: data.hand.length,
+    };
+  }
+
+  function stackIndexOfFree(data, x, z) {
+    const stacks = stacksOf(data);
+    for (let index = 0; index < stacks.length; index += 1) {
+      if (stacks[index].slot < 0 && Math.abs(stacks[index].x - x) < 1e-9 && Math.abs(stacks[index].z - z) < 1e-9) {
+        return index;
+      }
+    }
+    return -1;
+  }
+
+  function removeChocolateItems(data) {
+    ensureHand(data);
+    for (let index = data.hand.length - 1; index >= 0; index -= 1) {
+      if (data.hand[index] && data.hand[index].kind === "chocolate") data.hand.splice(index, 1);
+    }
+  }
+
+  function unwrapHeld(stateOrData) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data) return failure("noState");
+    if (state.ended) return failure("ended");
+    ensureHand(data);
+    const held = handChocolateItems(data);
+    if (held.length <= 0) return failure("handEmpty");
+    const heldState = handChocolateState(data);
+    if (heldState === "mixed") return failure("state", { handState: "mixed" });
+    if (heldState !== "wrapped") return failure("notWrapped", { handState: heldState });
+    const count = held.length;
+    const unlocked = trayUnlocked(data);
+    const docked = unlocked && trayDocked(data);
+    let target = "hand";
+    let placed = false;
+    if (unlocked && !docked) {
+      ensureTrayForData(data);
+      const free = TRAY_CAPACITY - trayCountOf(data);
+      if (count > free) return failure("trayFull", { tray: trayCountOf(data), trayCapacity: TRAY_CAPACITY });
+      data.tray.chocolates = trayCountOf(data) + count;
+      target = "tray";
+      placed = true;
+    }
+    removeChocolateItems(data);
+    if (!unlocked) {
+      for (let i = 0; i < count; i += 1) data.hand.push({ kind: "chocolate", wrapped: false });
+      target = "hand";
+      placed = false;
+    }
+    markStarted(data);
+    let completed = [];
+    if (docked) {
+      creditRecycled(data, count);
+      completed = evaluate(state);
+      target = "conveyor";
+      placed = true;
+    }
+    const golden = countHunt(state, count);
+    emit(state, {
+      type: "unwrap",
+      source: "held",
+      count,
+      target,
+      tray: trayCountOf(data),
+      docked,
+      placed,
+      golden,
+      completed,
+    });
+    if (docked) {
+      emit(state, { type: "recycle", count, gained: count, foil: data.foil, completed, source: "tray-docked" });
+      emit(state, { type: "conveyorDeposit", count, gained: count, foil: data.foil, completed, source: "tray-docked" });
+    }
+    return {
+      ok: true,
+      count,
+      unwrapped: count,
+      wrapped: false,
+      target,
+      placed,
+      tray: trayCountOf(data),
+      trayCount: trayCountOf(data),
+      docked,
+      foil: data.foil,
+      completed,
+      golden,
+      hand: data.hand.length,
+      handCount: data.hand.length,
+    };
+  }
+
+  function setTrayPosition(stateOrData, x, z) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data) return failure("noState");
+    if (state.ended) return failure("ended");
+    if (!trayUnlocked(data)) return failure("locked");
+    const tray = ensureTrayForData(data);
+    const nx = finiteNumber(x, NaN);
+    const nz = finiteNumber(z, NaN);
+    const reason = traySpotReason(data, nx, nz);
+    if (reason) return failure(reason, { x: nx, z: nz, current: { x: tray.x, z: tray.z } });
+    const wasDocked = trayDocked(data);
+    tray.x = nx;
+    tray.z = nz;
+    markStarted(data);
+    const nowDocked = trayDocked(data);
+    emit(state, { type: "trayMoved", x: tray.x, z: tray.z, docked: nowDocked });
+    if (nowDocked !== wasDocked) emit(state, { type: "trayDocked", docked: nowDocked, x: tray.x, z: tray.z });
+    return { ok: true, x: tray.x, z: tray.z, docked: nowDocked, tray: trayCountOf(data) };
+  }
+
+  function recycleTray(stateOrData) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data) return failure("noState");
+    if (state.ended) return failure("ended");
+    if (!trayUnlocked(data)) return failure("locked");
+    ensureTrayForData(data);
+    const count = trayCountOf(data);
+    if (count <= 0) return failure("trayEmpty", { tray: 0 });
+    if (!trayDocked(data)) return failure("notDocked", { x: data.tray.x, z: data.tray.z });
+    creditRecycled(data, count);
+    data.tray.chocolates = 0;
+    markStarted(data);
+    const completed = evaluate(state);
+    emit(state, {
+      type: "recycle",
+      count,
+      gained: count,
+      foil: data.foil,
+      completed,
+      tray: 0,
+      source: "tray",
+    });
+    return {
+      ok: true,
+      count,
+      gained: count,
+      foil: data.foil,
+      completed,
+      challenge: data.challenge,
+      tray: 0,
+      trayCount: 0,
+      docked: true,
+    };
+  }
+
+  function depositHeldChocolates(stateOrData) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data) return failure("noState");
+    if (state.ended) return failure("ended");
+    ensureHand(data);
+    const held = handChocolateItems(data);
+    if (held.length <= 0) return failure("handEmpty");
+    const heldState = handChocolateState(data);
+    if (heldState === "mixed") return failure("state", { handState: "mixed" });
+    if (heldState !== "bare") return failure("wrapped", { handState: heldState });
+    const count = held.length;
+    removeHandAt(data, held.map((entry) => entry.index));
+    creditRecycled(data, count);
+    markStarted(data);
+    const completed = evaluate(state);
+    emit(state, {
+      type: "recycle",
+      count,
+      gained: count,
+      foil: data.foil,
+      completed,
+      source: "conveyor",
+      tray: trayCountOf(data),
+    });
+    emit(state, {
+      type: "conveyorDeposit",
+      count,
+      gained: count,
+      foil: data.foil,
+      completed,
+      source: "hand",
+      tray: trayCountOf(data),
+    });
+    return {
+      ok: true,
+      count,
+      gained: count,
+      foil: data.foil,
+      completed,
+      challenge: data.challenge,
+      hand: data.hand.length,
+      handCount: data.hand.length,
+    };
+  }
+
+  function eatChocolate(stateOrData, source) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data) return failure("noState");
+    if (state.ended) return failure("ended");
+    if (data.sugarRushMsLeft > 0) return failure("sugarActive", { sugarRushMsLeft: data.sugarRushMsLeft });
+    const parsed = parseEatSource(source);
+    if (!parsed) return failure("source");
+    let eatenFrom = "tray";
+    let tray = 0;
+    if (parsed.type === "stack") {
+      const found = stackAt(data, parsed.stackId);
+      if (!found) return failure("stack", { stackId: parsed.stackId });
+      if (found.stack.wrapped === true) return failure("wrapped");
+      const bits = topBits(found.stack.remaining, 1);
+      if (!bits.length) return failure("empty", { stackId: found.stackId });
+      found.stack.remaining = writeHeapBit(found.stack.remaining, bits[0], false);
+      eatenFrom = "stack";
+      if (popcountBits(found.stack.remaining) <= 0) {
+        data.stacks.splice(found.stackId, 1);
+        emit(state, { type: "stackEmptied", stackId: found.stackId, slot: found.stack.slot });
+      }
+    } else {
+      if (!trayUnlocked(data)) return failure("locked");
+      ensureTrayForData(data);
+      tray = trayCountOf(data);
+      if (tray <= 0) return failure("trayEmpty", { tray: 0 });
+      data.tray.chocolates = tray - 1;
+    }
+    data.sugarRushMsLeft = finiteNumber(T.sugarRushMs, 120000);
+    markStarted(data);
+    emit(state, { type: "sugarStart", durationMs: data.sugarRushMsLeft });
+    return {
+      ok: true,
+      source: eatenFrom,
+      durationMs: data.sugarRushMsLeft,
+      sugarRushMsLeft: data.sugarRushMsLeft,
+      tray: trayCountOf(data),
+      trayCount: trayCountOf(data),
+    };
+  }
+
+  // Legacy generic FOIL credit (kept for compatibility).
+  function recycle(stateOrData, countOrOptions, maybeOptions) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data) return failure("noState");
+    if (state.ended) return failure("ended");
+    let count = countOrOptions;
+    let options = maybeOptions;
+    if (countOrOptions && typeof countOrOptions === "object") {
+      options = countOrOptions;
+      count = options.count;
+    }
+    void options;
+    const amount = Math.floor(Number(count));
+    if (!Number.isFinite(amount) || amount <= 0) return failure("count");
+    creditRecycled(data, amount);
+    markStarted(data);
+    const completed = evaluate(state);
+    emit(state, { type: "recycle", count: amount, crates: 0, totalFoil: data.foil, completed });
+    return {
+      ok: true,
+      count: amount,
+      crates: 0,
+      completed,
+      foil: data.foil,
+      challenge: data.challenge,
+    };
+  }
+
+  // --------------------------------------------------------------------- //
+  // derived values                                                        //
+  // --------------------------------------------------------------------- //
+  function derived(state) {
+    const data = state && state.data ? state.data : state;
+    if (!data) return {};
     const has = (id) => hasNodeIn(data, id);
     const sugarActive = data.sugarRushMsLeft > 0;
     let autoRate = 0;
-    for (const id of Object.keys(T.autoRates)) {
+    for (const id of Object.keys(T.autoRates || {})) {
       if (has(id)) autoRate += T.autoRates[id];
     }
-    for (const id of Object.keys(T.autoMultipliers)) {
+    for (const id of Object.keys(T.autoMultipliers || {})) {
       if (has(id)) autoRate *= T.autoMultipliers[id];
     }
     if (sugarActive) autoRate *= T.sugarAutoMult;
-    // Inspection mode (challenge 3) caps the automatic line in chocolates/second
-    // (contract 1.3: 6 pieces/s, 10.5 with the Foil Magnet).
     const checkRate = has("t3-magnet") ? T.magnetCheckPiecesPerSec : T.checkPiecesPerSec;
-    const checkAutoCap = checkRate;
-    const isInspecting = data.challenge === 3 && !state.ended;
-    const autoRateEffective = isInspecting ? Math.min(autoRate, checkAutoCap) : autoRate;
-    const glovesActive = has("t1-gloves");
-    const canStack = has(BOX_STACK_NODE);
-    const tongsMerge = has(TONGS_NODE);
-    const peelerMerge = has(PEELER_NODE);
-    const handCapacity = canStack ? STACK_HAND_CAPACITY : BASE_HAND_CAPACITY;
-    const openCrates = Array.isArray(data.openCrates) ? data.openCrates.slice() : [];
-    const pile = Array.isArray(data.pile) ? data.pile : [];
+    const isInspecting = data.challenge === 3 && !(state && state.ended);
+    const autoRateEffective = isInspecting ? Math.min(autoRate, checkRate) : autoRate;
+
+    const capacity = handCapacityOf(data);
+    const handCount = handItemCount(data);
+    const stacks = stacksOf(data);
+    const piles = data.pile || [];
     let pileRemainingBoxes = 0;
     let pileRemainingCrates = 0;
-    for (let i = 0; i < pile.length; i += 1) {
-      const boxes = Math.max(0, Math.floor(finiteNumber(pile[i], 0)));
+    for (let i = 0; i < piles.length; i += 1) {
+      const boxes = Math.max(0, Math.floor(finiteNumber(piles[i], 0)));
       pileRemainingBoxes += boxes;
       if (boxes > 0) pileRemainingCrates += 1;
     }
-    const handCount = Array.isArray(data.hand) ? data.hand.length : 0;
     let tableCount = 0;
-    if (Array.isArray(data.table)) {
-      for (const slot of data.table) if (slot) tableCount += 1;
+    if (Array.isArray(data.table)) for (const box of data.table) if (box) tableCount += 1;
+    const openCrates = Array.isArray(data.openCrates) ? data.openCrates.slice() : [];
+    const traysUnlocked = trayUnlocked(data);
+    const trayCount = trayCountOf(data);
+    const trayPosition = trayPositionOf(data);
+    const trayIsDocked = trayDocked(data);
+    let canPry = false;
+    for (let i = 0; i < piles.length; i += 1) {
+      if (piles[i] > 0 && !isCrateOpen(data, i) && isExposed(data, i)) {
+        canPry = true;
+        break;
+      }
     }
-    // v0.7.2 table heaps: per-slot counts, the sum, and the number of live heaps.
-    const piles = tablePileCounts(data);
-    let pileCount = 0;
-    let totalPiles = 0;
-    for (const count of piles) {
-      pileCount += count;
-      if (count > 0) totalPiles += 1;
-    }
-    const padSlots = padSlotsOf(data);
-    const takeSize = peelerMerge ? 6 : 1;
     return {
       has,
       hasNode: has,
@@ -661,33 +2091,35 @@
       autoRate,
       autoRateEffective,
       checkRate,
-      checkAutoCap,
+      checkAutoCap: checkRate,
       isInspecting,
       challenge: data.challenge,
       t1Unlocked: data.challenge >= minUnlockChallenge("tools"),
       t2Unlocked: data.challenge >= minUnlockChallenge("machines"),
       t3Unlocked: data.challenge >= minUnlockChallenge("detectors"),
-      glovesActive,
       actionTimeMult: sugarActive ? 1 / T.sugarActionMult : 1,
-      animTimeMult: glovesActive ? T.timings.glovesMult : 1,
       nodeCount: data.nodes.length,
-      automationCount: T.challenge2Nodes.filter((id) => has(id)).length,
-      handCapacity,
-      trayCapacity: TRAY_CAPACITY,
-      padCapacity: PAD_CAPACITY,
-      canStack,
-      tongsMerge,
-      peelerMerge,
-      takeSize,
+      automationCount: (T.challenge2Nodes || []).filter((id) => has(id)).length,
+      handCapacity: capacity,
       handCount,
-      handFree: Math.max(0, handCapacity - handCount),
+      handFree: Math.max(0, capacity - handCount),
+      handBoxes: handBoxItems(data).length,
+      handChocolates: handChocolateItems(data).length,
+      handChocolateState: handChocolateState(data),
+      handItems: handItems(data),
+      trayUnlocked: traysUnlocked,
+      trayCount,
+      trayCapacity: TRAY_CAPACITY,
+      trayPosition,
+      trayDocked: trayIsDocked,
+      stackCount: stacks.length,
+      stackChocolates: stackChocolatesTotal(data),
+      freeStackCount: freeStackCount(data),
+      maxFreeStacks: MAX_FREE_STACKS,
       tableCount,
-      trayCount: trayCountOf(data),
-      padCount: padSlots.length,
-      padSlots,
-      piles,
-      pileCount,
-      totalPiles,
+      canPry,
+      crowbar: has(CROWBAR_NODE),
+      pryNeeded: pryNeededOf(data),
       openCrates,
       openCrateCount: openCrates.length,
       pileRemainingBoxes,
@@ -696,15 +2128,12 @@
     };
   }
 
-  // Effective duration for a base timing in ms: gloves speed animations by 40%,
-  // Sugar Rush speeds manual work by 1.6x (both are duration multipliers).
   function actionDuration(state, baseMs) {
     const info = derived(state);
     const base = Math.max(0, finiteNumber(baseMs, 0));
-    return base * info.animTimeMult * info.actionTimeMult;
+    return base * info.actionTimeMult;
   }
 
-  // Purchase/tech-board snapshot for a single node (no mutation).
   function nodeStatus(state, id) {
     const node = getNode(id);
     if (!node) {
@@ -736,482 +2165,6 @@
     };
   }
 
-  // --------------------------------------------------------------------- //
-  // GW.core.pile - manual pile/pour/heap/pad/tray operations               //
-  // (docs/12 section 2.2). All functions accept a full state (preferred:    //
-  // events are emitted) or a bare state.data object.                        //
-  // --------------------------------------------------------------------- //
-  function failure(reason, extra) {
-    const result = { ok: false, reason };
-    if (extra) for (const key of Object.keys(extra)) result[key] = extra[key];
-    return result;
-  }
-
-  function eventList(state) {
-    if (!Array.isArray(state.events)) state.events = [];
-    return state.events;
-  }
-
-  function emit(state, event) {
-    eventList(state).push(event);
-  }
-
-  function markStarted(data) {
-    if (data && !data.started) data.started = true;
-  }
-
-  function ensureTray(data) {
-    if (!data.tray || typeof data.tray !== "object") data.tray = { chocolates: 0 };
-    return data.tray;
-  }
-
-  function ensurePad(data) {
-    let pad = data.tearPad;
-    if (!pad || typeof pad !== "object") pad = data.tearPad = { wrapped: 0, slots: [] };
-    if (!Array.isArray(pad.slots)) {
-      const wrapped = clampInt(pad.wrapped, 0, PAD_CAPACITY, 0);
-      pad.slots = [];
-      for (let i = 0; i < wrapped; i += 1) pad.slots.push(i);
-    }
-    pad.wrapped = pad.slots.length;
-    return pad;
-  }
-
-  function ensureTable(data) {
-    if (!Array.isArray(data.table)) {
-      data.table = new Array(TABLE_SLOTS).fill(null);
-    }
-    return data.table;
-  }
-
-  function ensureTablePiles(data) {
-    if (!Array.isArray(data.tablePiles)) data.tablePiles = freshTablePiles();
-    while (data.tablePiles.length < TABLE_SLOTS) data.tablePiles.push(null);
-    return data.tablePiles;
-  }
-
-  function ensureOpenCrates(data) {
-    if (!Array.isArray(data.openCrates)) data.openCrates = [];
-    return data.openCrates;
-  }
-
-  function pileIndexOf(value) {
-    if (value === null || value === undefined || value === "" || typeof value === "boolean") return -1;
-    const index = Math.floor(Number(value));
-    if (!Number.isInteger(index) || index < 0 || index >= PILE_LENGTH) return -1;
-    return index;
-  }
-
-  function slotIndexOf(value) {
-    if (value === null || value === undefined || value === "" || typeof value === "boolean") return -1;
-    const index = Math.floor(Number(value));
-    if (!Number.isInteger(index) || index < 0 || index >= TABLE_SLOTS) return -1;
-    return index;
-  }
-
-  function padSlotIndexOf(value) {
-    if (value === null || value === undefined || value === "" || typeof value === "boolean") return -1;
-    const index = Math.floor(Number(value));
-    if (!Number.isInteger(index) || index < 0 || index >= PAD_CAPACITY) return -1;
-    return index;
-  }
-
-  function bitIndexOf(value) {
-    if (value === null || value === undefined || value === "" || typeof value === "boolean") return -1;
-    const index = Math.floor(Number(value));
-    if (!Number.isInteger(index) || index < 0 || index >= HEAP_BITS) return -1;
-    return index;
-  }
-
-  function isExposed(stateOrData, index) {
-    const data = asData(stateOrData);
-    if (!data || !Array.isArray(data.pile)) return false;
-    const i = pileIndexOf(index);
-    if (i < 0) return false;
-    if (!(data.pile[i] > 0)) return false;
-    const above = ABOVE_INDEX[i];
-    if (above >= 0 && data.pile[above] > 0) return false;
-    const front = FRONT_INDEX[i];
-    if (front >= 0 && data.pile[front] > 0) return false;
-    return true;
-  }
-
-  function exposedIndices(stateOrData) {
-    const result = [];
-    for (let i = 0; i < PILE_LENGTH; i += 1) {
-      if (isExposed(stateOrData, i)) result.push(i);
-    }
-    return result;
-  }
-
-  // --- multi-open crates (v0.7.1, docs/10 section 3.1) ------------------- //
-  function openCrates(stateOrData) {
-    const data = asData(stateOrData);
-    return data && Array.isArray(data.openCrates) ? data.openCrates.slice() : [];
-  }
-
-  function isCrateOpen(stateOrData, index) {
-    const data = asData(stateOrData);
-    if (!data || !Array.isArray(data.openCrates)) return false;
-    const i = pileIndexOf(index);
-    if (i < 0) return false;
-    return data.openCrates.indexOf(i) >= 0;
-  }
-
-  // Appends to openCrates (append/dedupe, never overwrites); requires the crate
-  // to be exposed and non-empty. Multiple crates may be open simultaneously.
-  function openCrate(stateOrData, index) {
-    const state = asState(stateOrData);
-    const data = state.data;
-    if (!data || !Array.isArray(data.pile)) return failure("noState");
-    if (state.ended) return failure("ended");
-    const i = pileIndexOf(index);
-    if (i < 0) return failure("index");
-    if (!(data.pile[i] > 0)) return failure("empty");
-    const list = ensureOpenCrates(data);
-    if (list.indexOf(i) >= 0) return { ok: true, index: i, crate: i, alreadyOpen: true, openCrates: list.slice() };
-    if (!isExposed(data, i)) return failure("notExposed");
-    list.push(i);
-    markStarted(data);
-    emit(state, { type: "crateOpened", crate: i, openCrates: list.slice() });
-    return { ok: true, index: i, crate: i, boxesLeft: data.pile[i], openCrates: list.slice() };
-  }
-
-  // Takes ONE chocolate box (60 WRAPPED chocolates) out of an open crate. The
-  // last box of a crate increments cratesOpened, removes the crate index from
-  // openCrates and emits crateEmptied (contract 2.2 + docs/10 section 3.1).
-  function takeBox(stateOrData, crateIndex) {
-    const state = asState(stateOrData);
-    const data = state.data;
-    if (!data || !Array.isArray(data.pile)) return failure("noState");
-    if (state.ended) return failure("ended");
-    const i = pileIndexOf(crateIndex);
-    if (i < 0) return failure("index");
-    const list = ensureOpenCrates(data);
-    if (list.indexOf(i) < 0) return failure("notOpen");
-    if (!(data.pile[i] > 0)) return failure("empty");
-    const capacity = handCapacityOf(data);
-    if (!Array.isArray(data.hand)) data.hand = [];
-    if (data.hand.length >= capacity) return failure("handFull", { hand: data.hand.length, capacity });
-    data.pile[i] -= 1;
-    const box = { chocolates: CHOCOLATES_PER_BOX };
-    data.hand.push(box);
-    markStarted(data);
-    let crateEmptied = false;
-    if (data.pile[i] === 0) {
-      crateEmptied = true;
-      data.cratesOpened += 1;
-      const position = list.indexOf(i);
-      if (position >= 0) list.splice(position, 1);
-    }
-    emit(state, {
-      type: "boxTaken",
-      crate: i,
-      chocolates: box.chocolates,
-      remaining: data.pile[i],
-      crateEmptied,
-      hand: data.hand.length,
-    });
-    if (crateEmptied) emit(state, { type: "crateEmptied", crate: i, openCrates: list.slice() });
-    return {
-      ok: true,
-      box,
-      index: i,
-      crate: i,
-      remaining: data.pile[i],
-      crateEmptied,
-      hand: data.hand.length,
-      handCapacity: capacity,
-      openCrates: list.slice(),
-    };
-  }
-
-  // First table slot that holds neither a closed box nor a live table heap.
-  function freeSlot(stateOrData) {
-    const data = asData(stateOrData);
-    if (!data) return null;
-    const table = ensureTable(data);
-    const piles = ensureTablePiles(data);
-    for (let slot = 0; slot < TABLE_SLOTS; slot += 1) {
-      const pile = tablePileOf({ tablePiles: piles }, slot);
-      if (!table[slot] && !(pile && pile.count > 0)) return slot;
-    }
-    return null;
-  }
-
-  function placeBox(stateOrData, slot) {
-    const state = asState(stateOrData);
-    const data = state.data;
-    if (!data || !Array.isArray(data.table)) return failure("noState");
-    if (state.ended) return failure("ended");
-    if (!Array.isArray(data.hand) || data.hand.length === 0) return failure("handEmpty");
-    const target = slotIndexOf(slot);
-    if (target < 0) return failure("slot");
-    const table = ensureTable(data);
-    const piles = ensureTablePiles(data);
-    const pile = tablePileOf({ tablePiles: piles }, target);
-    if (table[target] || (pile && pile.count > 0)) return failure("occupied", { slot: target });
-    // Drop any stale empty pile record (its empty-box visual is rig-side only).
-    if (piles[target]) piles[target] = null;
-    const box = data.hand.pop();
-    table[target] = { chocolates: clampInt(box && box.chocolates, 0, CHOCOLATES_PER_BOX, 0), open: false };
-    markStarted(data);
-    emit(state, { type: "boxPlaced", slot: target, chocolates: table[target].chocolates });
-    return { ok: true, slot: target, box: table[target], hand: data.hand.length };
-  }
-
-  // v0.7.2: right-click a CLOSED table box -> pour its chocolates into a table
-  // heap (60 bits). Same-frame core settlement; the rig plays the 1.4 s pour
-  // and only that slot's heap is undraggable while pouring (contract 2.2 / 3.3).
-  function pourBox(stateOrData, slot) {
-    const state = asState(stateOrData);
-    const data = state.data;
-    if (!data || !Array.isArray(data.table)) return failure("noState");
-    if (state.ended) return failure("ended");
-    const target = slotIndexOf(slot);
-    if (target < 0) return failure("slot");
-    const table = ensureTable(data);
-    const box = table[target];
-    if (!box) return failure("empty", { slot: target });
-    if (box.open === true) return failure("notClosed", { slot: target });
-    const count = clampInt(box.chocolates, 0, HEAP_BITS, 0);
-    table[target] = null;
-    if (count <= 0) return failure("empty", { slot: target });
-    const piles = ensureTablePiles(data);
-    const seed = nextSeed(state);
-    piles[target] = { seed, remaining: fullBitsText(count) };
-    markStarted(data);
-    emit(state, { type: "boxPoured", slot: target, count, seed });
-    return { ok: true, slot: target, count, seed, pile: piles[target] };
-  }
-
-  function nextSeed(state) {
-    const rng = state && typeof state.rng === "function" ? state.rng : Math.random;
-    let roll = 0;
-    try {
-      roll = Number(rng());
-    } catch (error) {
-      roll = 0;
-    }
-    if (!Number.isFinite(roll)) roll = 0;
-    return Math.floor(Math.abs(roll) * MAX_SEED) % MAX_SEED;
-  }
-
-  // Drag-pick up to n chocolates from a table heap. `bit` is the hit heap slot
-  // (0..59); picked[0] is that bit, then other still-set bits in ascending
-  // index order. n = 1 (base / Tongs) or 6 (Peeler). Picking never counts hunt.
-  function pickPile(stateOrData, slot, bit, n) {
-    const state = asState(stateOrData);
-    const data = state.data;
-    if (!data || !Array.isArray(data.tablePiles)) return failure("noState");
-    if (state.ended) return failure("ended");
-    const target = slotIndexOf(slot);
-    if (target < 0) return failure("slot");
-    const info = tablePileOf(data, target);
-    if (!info || info.count <= 0) return failure("empty", { slot: target });
-    const bitIndex = bitIndexOf(bit);
-    if (bitIndex < 0) return failure("bit", { slot: target, bit });
-    if (!hasHeapBit(info.remaining, bitIndex)) return failure("emptyBit", { slot: target, bit: bitIndex });
-    const want = Math.floor(Number(n));
-    if (!Number.isFinite(want) || want <= 0) return failure("count");
-    const picked = [bitIndex];
-    let remaining = writeHeapBit(info.remaining, bitIndex, false);
-    for (let candidate = 0; candidate < HEAP_BITS && picked.length < want; candidate += 1) {
-      if (candidate === bitIndex) continue;
-      if (!hasHeapBit(remaining, candidate)) continue;
-      remaining = writeHeapBit(remaining, candidate, false);
-      picked.push(candidate);
-    }
-    info.pile.remaining = remaining;
-    const remainingCount = popcountBits(remaining);
-    markStarted(data);
-    emit(state, {
-      type: "pilePicked",
-      slot: target,
-      bits: picked.slice(),
-      count: picked.length,
-      remaining: remainingCount,
-    });
-    const emptied = remainingCount <= 0;
-    if (emptied) emit(state, { type: "pileEmptied", slot: target });
-    return {
-      ok: true,
-      slot: target,
-      picked,
-      n: picked.length,
-      count: picked.length,
-      remaining: remainingCount,
-      emptied,
-    };
-  }
-
-  // Drag cancel: put picked heap bits back (idempotent-safe). The table heap is
-  // kept as a zero-bit record after its last chocolate is picked so a cancelled
-  // drag can always return it; freeSlot/normalisation treat it as free.
-  function returnPile(stateOrData, slot, bits) {
-    const state = asState(stateOrData);
-    const data = state.data;
-    if (!data || !Array.isArray(data.tablePiles)) return failure("noState");
-    if (state.ended) return failure("ended");
-    const target = slotIndexOf(slot);
-    if (target < 0) return failure("slot");
-    const info = tablePileOf(data, target);
-    if (!info) return failure("empty", { slot: target });
-    if (!Array.isArray(bits) || bits.length === 0) return failure("bits", { slot: target });
-    const restored = [];
-    let remaining = info.remaining;
-    for (const value of bits) {
-      const bitIndex = bitIndexOf(value);
-      if (bitIndex < 0) continue;
-      if (hasHeapBit(remaining, bitIndex)) continue;
-      remaining = writeHeapBit(remaining, bitIndex, true);
-      restored.push(bitIndex);
-    }
-    info.pile.remaining = remaining;
-    if (restored.length > 0) {
-      markStarted(data);
-      emit(state, { type: "pileReturned", slot: target, bits: restored.slice(), count: restored.length });
-    }
-    return { ok: true, slot: target, count: restored.length, bits: restored, remaining: popcountBits(remaining) };
-  }
-
-  // Drop picked heap chocolates on the tear pad: first free 3x4 pad slot(s).
-  // Pad chocolates stay WRAPPED until unwrapFromPad. Failure leaves state alone.
-  function placePickedOnPad(stateOrData, bits) {
-    const state = asState(stateOrData);
-    const data = state.data;
-    if (!data) return failure("noState");
-    if (state.ended) return failure("ended");
-    if (!Array.isArray(bits) || bits.length === 0) return failure("count");
-    const count = bits.length;
-    for (const value of bits) {
-      if (bitIndexOf(value) < 0) return failure("bits");
-    }
-    const pad = ensurePad(data);
-    const current = padSlotsOf(data);
-    const free = [];
-    for (let slot = 0; slot < PAD_CAPACITY && free.length < count; slot += 1) {
-      if (current.indexOf(slot) < 0) free.push(slot);
-    }
-    if (free.length < count) {
-      return failure("padFull", { pad: current.length, padCapacity: PAD_CAPACITY });
-    }
-    for (let i = 0; i < count; i += 1) pad.slots.push(free[i]);
-    pad.slots.sort((left, right) => left - right);
-    pad.wrapped = pad.slots.length;
-    markStarted(data);
-    emit(state, { type: "padPlaced", count, slots: pad.slots.slice() });
-    return { ok: true, pad: pad.slots.length, slots: pad.slots.slice(), count };
-  }
-
-  function countHunt(state, pieces) {
-    const data = state && state.data;
-    if (!data || data.challenge !== 3 || data.huntGolden) return false;
-    if (typeof GW.core.huntTick !== "function") return false;
-    const total = Math.max(0, Math.floor(finiteNumber(pieces, 0)));
-    let golden = false;
-    for (let i = 0; i < total; i += 1) {
-      if (GW.core.huntTick(state, 1)) golden = true;
-      if (data.huntGolden) break;
-    }
-    return golden;
-  }
-
-  // Drag-drop on the tray with Tongs/Peeler: every picked chocolate arrives BARE
-  // (auto-unwrapped) and counts one golden-wrapper hunt unit per piece.
-  function unwrapPickedToTray(stateOrData, bits) {
-    const state = asState(stateOrData);
-    const data = state.data;
-    if (!data) return failure("noState");
-    if (state.ended) return failure("ended");
-    if (!Array.isArray(bits) || bits.length === 0) return failure("count");
-    for (const value of bits) {
-      if (bitIndexOf(value) < 0) return failure("bits");
-    }
-    const count = bits.length;
-    const tray = ensureTray(data);
-    const currentTray = trayCountOf(data);
-    const free = TRAY_CAPACITY - currentTray;
-    if (free < count) return failure("trayFull", { tray: currentTray, trayCapacity: TRAY_CAPACITY });
-    tray.chocolates = currentTray + count;
-    markStarted(data);
-    const golden = countHunt(state, count);
-    emit(state, { type: "unwrap", source: "drag", count, tray: tray.chocolates, golden });
-    return {
-      ok: true,
-      unwrapped: count,
-      count,
-      tray: tray.chocolates,
-      trayCapacity: TRAY_CAPACITY,
-      golden,
-    };
-  }
-
-  // Base flow: left-click one WRAPPED chocolate on the pad -> 1 BARE chocolate
-  // in the tray (tray capacity 24). The only manual action that counts hunt in
-  // the base flow; hunt still counts per piece for Tongs/Peeler drags.
-  function unwrapFromPad(stateOrData, padSlot) {
-    const state = asState(stateOrData);
-    const data = state.data;
-    if (!data) return failure("noState");
-    if (state.ended) return failure("ended");
-    const target = padSlotIndexOf(padSlot);
-    if (target < 0) return failure("slot");
-    const pad = ensurePad(data);
-    const position = pad.slots.indexOf(target);
-    if (position < 0) return failure("empty", { padSlot: target });
-    const tray = ensureTray(data);
-    const currentTray = trayCountOf(data);
-    if (currentTray >= TRAY_CAPACITY) {
-      return failure("trayFull", { tray: currentTray, trayCapacity: TRAY_CAPACITY });
-    }
-    pad.slots.splice(position, 1);
-    pad.wrapped = pad.slots.length;
-    tray.chocolates = currentTray + 1;
-    markStarted(data);
-    const golden = countHunt(state, 1);
-    emit(state, {
-      type: "unwrap",
-      source: "pad",
-      padSlot: target,
-      count: 1,
-      pad: pad.slots.length,
-      tray: tray.chocolates,
-      golden,
-    });
-    return {
-      ok: true,
-      padSlot: target,
-      unwrapped: 1,
-      count: 1,
-      tray: tray.chocolates,
-      trayCapacity: TRAY_CAPACITY,
-      pad: pad.slots.length,
-      padCapacity: PAD_CAPACITY,
-      golden,
-    };
-  }
-
-  function padCount(stateOrData) {
-    return padCountOf(asData(stateOrData));
-  }
-
-  function trayCount(stateOrData) {
-    return trayCountOf(asData(stateOrData));
-  }
-
-  function pileBits(stateOrData, slot) {
-    const data = asData(stateOrData);
-    const info = tablePileOf(data, slot);
-    return info ? info.remaining : emptyBitsText();
-  }
-
-  function pileCount(stateOrData, slot) {
-    const data = asData(stateOrData);
-    const info = tablePileOf(data, slot);
-    return info ? info.count : 0;
-  }
-
   function totalChocolates(stateOrData) {
     const data = asData(stateOrData);
     if (!data) return 0;
@@ -1220,107 +2173,23 @@
       for (const boxes of data.pile) total += Math.max(0, Math.floor(finiteNumber(boxes, 0))) * CHOCOLATES_PER_BOX;
     }
     if (Array.isArray(data.hand)) {
-      for (const box of data.hand) total += Math.max(0, finiteNumber(box && box.chocolates, 0));
+      for (const item of data.hand) {
+        if (!item) continue;
+        if (item.kind === "box") total += Math.max(0, finiteNumber(item.chocolates, 0));
+        else if (item.kind === "chocolate") total += 1;
+      }
     }
     if (Array.isArray(data.table)) {
       for (const box of data.table) if (box) total += Math.max(0, finiteNumber(box.chocolates, 0));
     }
-    total += derivedTablePileTotal(data);
-    total += padSlotsOf(data).length;
+    total += stackChocolatesTotal(data);
     total += trayCountOf(data);
     return total;
   }
 
-  function derivedTablePileTotal(data) {
-    if (!data || !Array.isArray(data.tablePiles)) return 0;
-    let total = 0;
-    for (let slot = 0; slot < TABLE_SLOTS; slot += 1) {
-      const info = tablePileOf(data, slot);
-      if (info) total += info.count;
-    }
-    return total;
-  }
-
-  // Manual tray (BARE chocolates only) -> press: +FOIL per chocolate and
-  // chocolatesRecycled (challenge 1). Wrapped chocolates on the pad are not
-  // pressed (contract 2.2); hunt was already counted at unwrap time.
-  function recycleTray(stateOrData) {
-    const state = asState(stateOrData);
-    const data = state.data;
-    if (!data) return failure("noState");
-    if (state.ended) return failure("ended");
-    const tray = ensureTray(data);
-    const count = trayCountOf(data);
-    if (count <= 0) {
-      return failure("trayEmpty", { count: 0, pad: padCountOf(data) });
-    }
-    tray.chocolates = 0;
-    data.foil += count;
-    data.chocolatesRecycled += count;
-    markStarted(data);
-    const completed =
-      typeof GW.core.evaluateChallenges === "function" ? GW.core.evaluateChallenges(state) : [];
-    emit(state, {
-      type: "recycle",
-      count,
-      gained: count,
-      foil: data.foil,
-      completed,
-      pad: padCountOf(data),
-    });
-    return {
-      ok: true,
-      count,
-      gained: count,
-      foil: data.foil,
-      completed,
-      challenge: data.challenge,
-      pad: padCountOf(data),
-    };
-  }
-
-  // Eat one BARE chocolate from the tray: Sugar Rush 120 s; the chocolate is not
-  // recycled (no FOIL). Wrapped chocolates on the pad cannot be eaten.
-  function eatFromTray(stateOrData) {
-    const state = asState(stateOrData);
-    const data = state.data;
-    if (!data) return failure("noState");
-    if (state.ended) return failure("ended");
-    if (data.sugarRushMsLeft > 0) return failure("sugarActive", { sugarRushMsLeft: data.sugarRushMsLeft });
-    const tray = ensureTray(data);
-    const count = trayCountOf(data);
-    if (count <= 0) return failure("trayEmpty", { count: 0 });
-    tray.chocolates = count - 1;
-    data.sugarRushMsLeft = T.sugarRushMs;
-    markStarted(data);
-    emit(state, { type: "sugarStart", durationMs: T.sugarRushMs });
-    return {
-      ok: true,
-      durationMs: T.sugarRushMs,
-      tray: tray.chocolates,
-      sugarRushMsLeft: data.sugarRushMsLeft,
-    };
-  }
-
-  function handCapacity(stateOrData) {
-    return handCapacityOf(asData(stateOrData));
-  }
-
-  // Chocolates dragged per gesture: the Peeler picks a whole 3x2 layer (6) in
-  // one drag; base/Tongs pick 1 (contract 2.2).
-  function takeSize(stateOrData) {
-    const data = asData(stateOrData);
-    return hasNodeIn(data, PEELER_NODE) ? 6 : 1;
-  }
-
-  function tongsMerge(stateOrData) {
-    return hasNodeIn(asData(stateOrData), TONGS_NODE);
-  }
-
-  function peelerMerge(stateOrData) {
-    return hasNodeIn(asData(stateOrData), PEELER_NODE);
-  }
-
+  // --------------------------------------------------------------------- //
+  // exports                                                               //
+  // --------------------------------------------------------------------- //
   GW.core.createState = createState;
   GW.core.freshData = freshData;
   GW.core.clone = clone;
@@ -1332,10 +2201,84 @@
   GW.core.actionDuration = actionDuration;
   GW.core.nodeStatus = nodeStatus;
   GW.core.handCapacity = handCapacity;
-  GW.core.trayCount = trayCount;
-  GW.core.padCount = padCount;
+  GW.core.trayCount = (stateOrData) => trayCountOf(asData(stateOrData));
+  GW.core.ensureTray = ensureTray;
   GW.core.SAVE_VERSION = SAVE_VERSION;
   GW.core.STATE_FIELDS = Object.keys(freshData());
+  GW.core.HAND_STACK_NODES = STACK_NODES.slice();
+  GW.core.TRAY_NODE = TRAY_NODE;
+  GW.core.CROWBAR_NODE = CROWBAR_NODE;
+  GW.core.PRY_NEEDED_BARE = PRY_NEEDED_BARE;
+  GW.core.PRY_NEEDED_CROWBAR = PRY_NEEDED_CROWBAR;
+
+  // top-level v0.7.3 API names (docs/14 §4)
+  GW.core.pryCrate = pryCrate;
+  GW.core.pryStatus = pryStatus;
+  GW.core.pickChocolate = pickChocolate;
+  GW.core.pickTrayChocolate = pickTrayChocolate;
+  GW.core.placeChocolates = placeChocolates;
+  GW.core.unwrapHeld = unwrapHeld;
+  GW.core.setTrayPosition = setTrayPosition;
+  GW.core.recycleTray = recycleTray;
+  GW.core.depositHeldChocolates = depositHeldChocolates;
+  GW.core.eatChocolate = eatChocolate;
+  GW.core.takeBox = takeBox;
+  GW.core.placeBox = placeBox;
+  GW.core.pourBox = pourBox;
+  GW.core.recycle = recycle;
+  GW.core.freeSlot = freeSlot;
+  GW.core.openCrate = openCrate;
+  GW.core.cells = cells;
+  GW.core.cellCenter = cellCenter;
+  GW.core.pileLayout = pileLayout;
+  GW.core.isExposed = isExposed;
+  GW.core.exposedIndices = exposedIndices;
+  GW.core.openCrates = openCrates;
+  GW.core.isCrateOpen = isCrateOpen;
+  GW.core.totalChocolates = totalChocolates;
+  GW.core.boxSlots = boxSlots;
+  GW.core.pileZ = pileZ;
+  GW.core.trayHome = trayHome;
+  GW.core.conveyorDock = conveyorDock;
+  GW.core.tableRect = tableRect;
+
+  // namespaced helpers (docs/14 §4)
+  GW.core.hand = {
+    capacity: handCapacity,
+    items: handItems,
+    count: (stateOrData) => handItemCount(asData(stateOrData)),
+    free: (stateOrData) => {
+      const data = asData(stateOrData);
+      return Math.max(0, handCapacityOf(data) - handItemCount(data));
+    },
+    chocolateState: (stateOrData) => handChocolateState(asData(stateOrData)),
+    chocolateCount: (stateOrData) => handChocolateItems(asData(stateOrData)).length,
+    boxCount: (stateOrData) => handBoxItems(asData(stateOrData)).length,
+  };
+  GW.core.stacks = {
+    list: stacksList,
+    stackCount: stackCountOf,
+    stackBits: stackBitsOf,
+    capacity: STACK_CAPACITY,
+    maxFree: MAX_FREE_STACKS,
+    mergeRadius: MERGE_RADIUS,
+    fixedSlots: FIXED_STACK_SLOTS,
+    heapBits: HEAP_BITS,
+    popcount: popcountBits,
+    hasBit: hasHeapBit,
+    emptyBits: emptyBitsText,
+    fullBits: fullBitsText,
+  };
+  GW.core.tray = {
+    unlocked: (stateOrData) => trayUnlocked(asData(stateOrData)),
+    count: (stateOrData) => trayCountOf(asData(stateOrData)),
+    trayCount: (stateOrData) => trayCountOf(asData(stateOrData)),
+    capacity: TRAY_CAPACITY,
+    position: (stateOrData) => trayPositionOf(asData(stateOrData)),
+    isDocked: (stateOrData) => trayDocked(asData(stateOrData)),
+  };
+
+  // legacy GW.core.pile namespace kept for compatible world/QA callers.
   GW.core.pile = {
     cells,
     cellCenter,
@@ -1345,36 +2288,22 @@
     openCrates,
     isCrateOpen,
     openCrate,
+    pryCrate,
+    pryStatus,
     takeBox,
     freeSlot,
     placeBox,
     pourBox,
-    pickPile,
-    returnPile,
-    placePickedOnPad,
-    unwrapPickedToTray,
-    unwrapFromPad,
-    padCount,
-    trayCount,
-    trayCapacity: TRAY_CAPACITY,
-    padCapacity: PAD_CAPACITY,
-    recycleTray,
-    eatFromTray,
+    recycle,
     totalChocolates,
-    pileBits,
-    pileCount,
-    handCapacity,
-    takeSize,
-    tongsMerge,
-    peelerMerge,
-    spawnGolden(state) {
-      return typeof GW.core.spawnGolden === "function" ? !!GW.core.spawnGolden(state) : false;
-    },
-    claimGolden(state) {
-      return typeof GW.core.claimGolden === "function"
-        ? GW.core.claimGolden(state)
-        : { ok: false, reason: "unavailable" };
-    },
+    pickChocolate,
+    pickTrayChocolate,
+    placeChocolates,
+    unwrapHeld,
+    setTrayPosition,
+    recycleTray,
+    depositHeldChocolates,
+    eatChocolate,
     pileSize: PILE_LENGTH,
     tableSlots: TABLE_SLOTS,
     boxesPerCrate: BOXES_PER_CRATE,
@@ -1385,5 +2314,18 @@
     fullBits: fullBitsText,
     popcount: popcountBits,
     hasBit: hasHeapBit,
+    stackCapacity: STACK_CAPACITY,
+    maxFreeStacks: MAX_FREE_STACKS,
+    mergeRadius: MERGE_RADIUS,
+    fixedStackSlots: FIXED_STACK_SLOTS,
+    trayCapacity: TRAY_CAPACITY,
+    handCapacity,
+    boxSlots,
+    pileZ,
+    trayHome,
+    conveyorDock,
+    trayCount: (stateOrData) => trayCountOf(asData(stateOrData)),
+    stackCount: stackCountOf,
+    stackBits: stackBitsOf,
   };
 })();

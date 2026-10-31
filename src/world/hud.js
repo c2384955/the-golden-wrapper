@@ -1,9 +1,10 @@
-/* OWNER: interaction-dev — text-only HUD. No clickable elements.
+/* OWNER: interaction-dev — v0.7.3 text-only HUD. No clickable elements.
  *
- * v0.7.1 additions (docs/10 §2.3): "PAD n/12" (wrapped chocolates on the tear
- * pad), "IN HAND n/max" and "TRAY n/24" (bare chocolates) text lines under the
- * FOIL counter, and a single-dot crosshair (the shell owns the dot CSS; this
- * module only toggles .hit and the subtle focus pulse).
+ * docs/14 §2: the PAD line is gone (the tear pad no longer exists), the TRAY
+ * line only appears once the tray node is installed, and the long-press unwrap
+ * gets a circular progress ring around the crosshair.  The shell owns the ring
+ * markup/CSS (#crosshair-ring / #crosshair-ring-progress); this module only
+ * writes the SVG dash offset and the .active class.  Text stays COPY-driven.
  */
 (() => {
   const GW = window.GW;
@@ -11,7 +12,9 @@
   const COPY = GW.COPY;
   const T = GW.TUNING;
   const TRAY_CAPACITY = (T.layout && T.layout.tray && T.layout.tray.capacity) || 24;
-  const PAD_CAPACITY = (T.layout && T.layout.pad && T.layout.pad.capacity) || 12;
+  // 2 * PI * r with r = 16 (the circle in shell.html); the CSS dasharray is the
+  // same number so progress is a pure offset write (no layout, no new assets).
+  const RING_CIRCUMFERENCE = 100.53;
 
   let elements = null;
   let last = {};
@@ -21,6 +24,7 @@
   let promptPulseUntil = 0;
   let lastFoil = 0;
   let toastTimer = 0;
+  let unwrapRatio = 0;
 
   function el(id) {
     return document.getElementById(id);
@@ -89,7 +93,6 @@
       foil: el("hud-foil-value"),
       rate: el("hud-rate"),
       hand: el("hud-hand"),
-      pad: el("hud-pad"),
       tray: el("hud-tray"),
       challengeTitle: el("hud-challenge-title"),
       challengeProgress: el("hud-challenge-progress"),
@@ -101,16 +104,46 @@
       banner: el("hud-banner"),
       crosshair: el("crosshair"),
       crosshairDot: el("crosshair-dot"),
+      ring: el("crosshair-ring"),
+      ringProgress: el("crosshair-ring-progress"),
       demoBadge: el("hud-demo-badge"),
       flash: null,
     };
+    if (elements.ringProgress && !elements.ringProgress.style.strokeDasharray) {
+      elements.ringProgress.style.strokeDasharray = String(RING_CIRCUMFERENCE);
+    }
     if (elements.hud) elements.flash = makeFlash();
     last = {};
+    unwrapRatio = 0;
   };
 
   GW.hud.setVisible = function setVisible(visible) {
     if (!elements || !elements.hud) return;
     elements.hud.hidden = !visible;
+    if (!visible) GW.hud.setUnwrapProgress(0);
+  };
+
+  /* Long-press ring (docs/14 §2.2): ratio 0..1 fills the ring clockwise.
+   * 0 hides the ring.  Called by interaction every frame while holding; pure
+   * style writes, no layout reads. */
+  GW.hud.setUnwrapProgress = function setUnwrapProgress(ratio) {
+    const value = Math.max(0, Math.min(1, typeof ratio === "number" && isFinite(ratio) ? ratio : 0));
+    unwrapRatio = value;
+    if (!elements) return;
+    const ring = elements.ring;
+    const progress = elements.ringProgress;
+    if (ring) {
+      const active = value > 0.001;
+      if (ring.classList.contains("active") !== active) ring.classList.toggle("active", active);
+    }
+    if (progress) {
+      const offset = RING_CIRCUMFERENCE * (1 - value);
+      progress.style.strokeDashoffset = offset.toFixed(2);
+    }
+  };
+
+  GW.hud.getUnwrapProgress = function getUnwrapProgress() {
+    return unwrapRatio;
   };
 
   function readDerived(state) {
@@ -157,38 +190,35 @@
     }
   }
 
+  function trayUnlocked(data, derived) {
+    if (typeof derived.trayUnlocked === "boolean") return derived.trayUnlocked;
+    if (data && data.tray) return true;
+    const nodes = data && Array.isArray(data.nodes) ? data.nodes : [];
+    return nodes.indexOf("t1-tray") >= 0;
+  }
+
   function updateHandAndTray(state, derived) {
     const hand = elements.hand;
-    const pad = elements.pad;
     const tray = elements.tray;
     const data = state.data;
-    const handCount =
-      typeof derived.handCount === "number"
-        ? derived.handCount
-        : Array.isArray(data.hand)
-          ? data.hand.length
-          : 0;
+    const items = Array.isArray(data.hand) ? data.hand : [];
+    const handCount = typeof derived.handCount === "number" ? derived.handCount : items.length;
     const handMax = typeof derived.handCapacity === "number" ? derived.handCapacity : 1;
-    const trayCount = typeof derived.trayCount === "number" ? derived.trayCount : 0;
+    const trayInfo = data.tray && typeof data.tray === "object" ? data.tray : null;
+    const trayCount =
+      typeof derived.trayCount === "number" ? derived.trayCount : trayInfo ? Math.max(0, Math.floor(trayInfo.chocolates || 0)) : 0;
     const trayMax = typeof derived.trayCapacity === "number" ? derived.trayCapacity : TRAY_CAPACITY;
-    const padCount =
-      typeof derived.padCount === "number"
-        ? derived.padCount
-        : data.tearPad && typeof data.tearPad.wrapped === "number"
-          ? data.tearPad.wrapped
-          : 0;
-    const padMax = typeof derived.padCapacity === "number" ? derived.padCapacity : PAD_CAPACITY;
     if (hand) {
       hand.hidden = false;
       setText(hand, COPY.hud.hand.replace("{n}", String(handCount)).replace("{max}", String(handMax)));
     }
-    if (pad) {
-      pad.hidden = false;
-      setText(pad, COPY.hud.pad.replace("{n}", String(padCount)).replace("{max}", String(padMax)));
-    }
     if (tray) {
-      tray.hidden = false;
-      setText(tray, COPY.hud.tray.replace("{n}", String(trayCount)).replace("{max}", String(trayMax)));
+      if (trayUnlocked(data, derived)) {
+        tray.hidden = false;
+        setText(tray, COPY.hud.tray.replace("{n}", String(trayCount)).replace("{max}", String(trayMax)));
+      } else {
+        tray.hidden = true;
+      }
     }
   }
 
@@ -263,7 +293,7 @@
     if (events && events.length) {
       for (const event of events) {
         if (!event || !event.type) continue;
-        if (event.type === "recycle" && event.count) {
+        if ((event.type === "recycle" || event.type === "conveyorDeposit") && event.count) {
           showFlash(`+${event.count} ${COPY.hud.foil}`, 1200);
         } else if (event.type === "sugarStart") {
           showBanner("SUGAR RUSH", 1200);
@@ -273,6 +303,8 @@
           showBanner(COPY.prompt.goldenClose, 2000);
         } else if (event.type === "crateEmptied") {
           showFlash(COPY.prompt.crateEmpty, 900);
+        } else if (event.type === "trayDocked") {
+          showFlash(COPY.prompt.trayDocked, 1100);
         }
       }
     }

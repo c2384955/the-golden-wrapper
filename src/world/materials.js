@@ -19,11 +19,16 @@
  *   materials.unitBoxEdges()            -> shared unit-box EdgesGeometry
  *   materials.disposeAll()              -> QA/teardown helper (unused in game)
  *
- * v0.7.2 window depth (docs/12 6.1): the old windowNear/windowMid canvas
- * painters are gone; only the windowFar backdrop canvas + windowHaze sheet are
- * still painted here. The near/mid/far city geometry is real low-poly 3D in
- * scene.js and colours its instances through the outsideNear/outsideFar/
+ * v0.7.2 window depth (archived in docs/13): the old windowNear/windowMid
+ * canvas painters are gone; only the windowFar backdrop canvas + windowHaze
+ * sheet are still painted here. The near/mid/far city geometry is real low-poly
+ * 3D in scene.js and colours its instances through the outsideNear/outsideFar/
  * outsideGlow Basic materials.
+ *
+ * v0.7.3 east conveyor hatch (docs/14 §1.2): the exterior service alley reuses
+ * those same unlit Basic materials (outsideNear per-instance colours, glow
+ * sprite sheet, snowPoint) plus the new alleyBrick Basic material (procedural
+ * brick canvas, cold tint). The rig owns the animated dock/belt/hatch leaf.
  */
 (() => {
   const GW = window.GW;
@@ -1191,6 +1196,16 @@
      * far/mid geometry uses scene fog; near stays crisp. */
     outsideNear: () => basic({ color: 0xffffff, fog: false }),
     outsideFar: () => basic({ color: 0xffffff, fog: true }),
+    /* v0.7.3 east-hatch exterior (docs/14 §1.2): unlit dark brick back wall of
+     * the service alley. Reuses the procedural brick canvas, cold tint, no fog
+     * so it reads crisp through the hatch like the north-window near layer. */
+    alleyBrick: () =>
+      basic({
+        map: repeated("brick", 2, 2),
+        color: 0x5c6675,
+        fog: false,
+        toneMapped: false,
+      }),
     outsideGlow: () =>
       basic({
         map: texture("glow"),

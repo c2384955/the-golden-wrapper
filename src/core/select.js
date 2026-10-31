@@ -1,32 +1,42 @@
-/* OWNER: rules-dev - pure crosshair hit classification / pick policy (v0.7.2).
+/* OWNER: rules-v073 - pure crosshair hit classification / pick policy (v0.7.3).
  *
- * Contract docs/12 section 5: interaction walks the nearest-first raycast hits
- * and asks this pure module which hit wins:
+ * Contract docs/14 §4/§6: interaction walks the nearest-first raycast hits and
+ * asks this pure module which hit wins:
  *   - the FIRST hit that classifies as "target" is adopted;
- *   - the FIRST hit that classifies as "blocker" stops the walk (no target);
- *   - "ignore" hits are skipped (stale / flying / pouring-heap instances).
+ *   - the FIRST hit that classifies as "blocker" stops the walk (no target),
+ *     EXCEPT the shell same-crate lookahead below;
+ *   - "ignore" hits are skipped (stale / pouring / invalid-proxy instances).
+ *
+ * v0.7.3 types: crate-pile, crate-box, table-box, table-stack, tray, conveyor,
+ * golden, tech-board, table, occluder. Removed: tear-pad, wrapped-chocolate,
+ * press, pile-chocolate.
+ *
+ * Shell lookahead (docs/14 §6): when the nearest hit is the open-shell occluder
+ * of crate C, and a later crate-box proxy of the SAME crate C classifies as a
+ * target within the lookahead window, that box wins. Otherwise the shell keeps
+ * occluding. This is the frozen fix for "right-click always picks the inner
+ * crate instead of the box inside the opened crate".
  *
  * No THREE / DOM / window: hits are plain objects supplied by interaction and
  * every rig mapping is either already resolved on the hit or passed through a
  * pure callback on `ctx`.
  *
  * Hit shape (all optional except `type`; nearest-first list):
- *   { type, instanceId, distance, index, crateIndex, boxIndex, slot, bit,
- *     padSlot, nodeId, exposed, crateOpen, occluderType, userData, object, point }
- *
- * Mappings resolve in order: hit field -> hit.userData field -> ctx callback ->
- * GW.core.pile/data fallback.
+ *   { type, instanceId, distance, index, crateIndex, boxIndex, slot, stackId,
+ *     nodeId, exposed, crateOpen, occluderType, userData, object, point }
  *
  * Context shape (all optional):
- *   { state, data, derived, hand, handCount, handCapacity,
- *     pileCount(slot), pileHasBit(slot,bit), padHasSlot(padSlot),
- *     isExposed(index), isCrateOpen(index), isSlotPouring(slot),
- *     pouring: [slot,...] | {slot:true,...}, has(nodeId), phase }
+ *   { state, data, derived, hand, handCount, handItems, handCapacity,
+ *     trayUnlocked, trayCount, trayDocked,
+ *     stackCount(stackId), stackExists(stackId), stackAt(stackId),
+ *     isExposed(index), isCrateOpen(index), isSlotPouring(slot), pouring,
+ *     crateIndexFromInstance(id), boxFromOpenInstance(id),
+ *     stackFromInstance(id), goldenSpawned(), has(nodeId), phase }
  *
  * Result shape:
  *   { verdict: "target"|"blocker"|"ignore", kind: same string, target: bool,
- *     type, reason, action,
- *     crateIndex, boxIndex, slot, bit, padSlot, nodeId, occluderType }
+ *     type, reason, action, crateIndex, boxIndex, slot, stackId, nodeId,
+ *     occluderType }
  *
  * pick(hits, ctx) result:
  *   { verdict: "target"|"blocked"|"none", kind, index, hit, target, blocked,
@@ -42,7 +52,7 @@
   const IGNORE = "ignore";
   const BLOCKED = "blocked";
   const NONE = "none";
-
+  const SHELL_LOOKAHEAD = 12;
   const HEAP_HEX_CHARS = 15;
   const NIBBLE_POPCOUNT = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
 
@@ -80,7 +90,7 @@
       return ctx.state;
     }
     // A bare data snapshot may be passed directly as the context.
-    if (Array.isArray(ctx.pile) || Array.isArray(ctx.table) || Array.isArray(ctx.tablePiles)) return ctx;
+    if (Array.isArray(ctx.pile) || Array.isArray(ctx.table) || Array.isArray(ctx.stacks)) return ctx;
     return null;
   }
 
@@ -136,21 +146,8 @@
     return ((value >> bit % 4) & 1) === 1;
   }
 
-  function tablePilesOf(ctx, data) {
-    if (Array.isArray(ctx && ctx.tablePiles)) return ctx.tablePiles;
-    if (data && Array.isArray(data.tablePiles)) return data.tablePiles;
-    return null;
-  }
-
-  function padSlotsOf(ctx, data) {
-    if (isObject(ctx) && Array.isArray(ctx.padSlots)) return ctx.padSlots;
-    const pad = isObject(ctx) && isObject(ctx.tearPad) ? ctx.tearPad : data && data.tearPad;
-    if (isObject(pad) && Array.isArray(pad.slots)) return pad.slots;
-    return null;
-  }
-
   // ------------------------------------------------------------------- //
-  // Resolution helpers                                                  //
+  // resolution helpers                                                  //
   // ------------------------------------------------------------------- //
   function resolveCrateIndex(hit, ctx) {
     const direct = toInt(valueOf(hit, "crateIndex"), -1);
@@ -166,31 +163,19 @@
     if (hit && Number.isInteger(hit.instanceId) && hit.instanceId >= 0) {
       const mapped = callOr(ctx && ctx.boxFromOpenInstance, null, [hit.instanceId]);
       if (isObject(mapped)) {
-        return {
-          crateIndex: toInt(mapped.crateIndex, -1),
-          boxIndex: toInt(mapped.boxIndex, -1),
-        };
+        return { crateIndex: toInt(mapped.crateIndex, -1), boxIndex: toInt(mapped.boxIndex, -1) };
       }
     }
     return { crateIndex, boxIndex };
   }
 
-  function resolvePileTarget(hit, ctx) {
-    const slot = toInt(valueOf(hit, "slot"), -1);
-    const bit = toInt(valueOf(hit, "bit"), -1);
-    if (slot >= 0 && bit >= 0) return { slot, bit };
-    if (hit && Number.isInteger(hit.instanceId) && hit.instanceId >= 0) {
-      const mapped = callOr(ctx && ctx.pileFromInstance, null, [hit.instanceId]);
-      if (isObject(mapped)) return { slot: toInt(mapped.slot, -1), bit: toInt(mapped.bit, -1) };
-    }
-    return { slot, bit };
-  }
-
-  function resolvePadSlot(hit, ctx) {
-    const direct = toInt(valueOf(hit, "padSlot"), -1);
+  function resolveStackId(hit, ctx) {
+    const direct = toInt(valueOf(hit, "stackId"), -1);
     if (direct >= 0) return direct;
     if (hit && Number.isInteger(hit.instanceId) && hit.instanceId >= 0) {
-      return toInt(callOr(ctx && ctx.padSlotFromInstance, -1, [hit.instanceId]), -1);
+      const mapped = callOr(ctx && ctx.stackFromInstance, undefined, [hit.instanceId]);
+      if (isObject(mapped)) return toInt(mapped.stackId, -1);
+      return toInt(mapped, -1);
     }
     return -1;
   }
@@ -198,10 +183,63 @@
   function resolveHandCount(ctx) {
     if (!isObject(ctx)) return 0;
     if (Number.isInteger(ctx.handCount)) return ctx.handCount;
-    if (Array.isArray(ctx.hand)) return ctx.hand.length;
+    if (Array.isArray(ctx.handItems)) return ctx.handItems.length;
+    if (Array.isArray(ctx.hand)) {
+      return ctx.hand.length;
+    }
     if (isObject(ctx.derived) && Number.isInteger(ctx.derived.handCount)) return ctx.derived.handCount;
     const data = dataOf(ctx);
     return data && Array.isArray(data.hand) ? data.hand.length : 0;
+  }
+
+  function trayUnlocked(ctx, data) {
+    if (isObject(ctx)) {
+      if (typeof ctx.trayUnlocked === "boolean") return ctx.trayUnlocked;
+      if (typeof ctx.has === "function" && ctx.has("t1-tray")) return true;
+      if (isObject(ctx.derived) && typeof ctx.derived.trayUnlocked === "boolean") return ctx.derived.trayUnlocked;
+    }
+    return !!(data && Array.isArray(data.nodes) && data.nodes.indexOf("t1-tray") >= 0);
+  }
+
+  function stackInfo(stackId, ctx, data) {
+    if (isObject(ctx)) {
+      if (typeof ctx.stackAt === "function") {
+        const found = callOr(ctx.stackAt, null, [stackId]);
+        if (found && isObject(found)) return found;
+      }
+      if (Array.isArray(ctx.stacks)) {
+        const record = ctx.stacks[stackId];
+        if (isObject(record)) return record;
+      }
+    }
+    if (data && Array.isArray(data.stacks)) {
+      const record = data.stacks[stackId];
+      if (isObject(record)) return record;
+    }
+    return null;
+  }
+
+  function stackExistsAt(stackId, ctx, data) {
+    if (stackId < 0) return false;
+    if (isObject(ctx) && typeof ctx.stackExists === "function") {
+      return !!callOr(ctx.stackExists, false, [stackId]);
+    }
+    return !!stackInfo(stackId, ctx, data);
+  }
+
+  function stackCountAt(stackId, ctx, data) {
+    if (isObject(ctx)) {
+      if (typeof ctx.stackCount === "function") {
+        const value = callOr(ctx.stackCount, undefined, [stackId]);
+        if (Number.isFinite(Number(value))) return Math.max(0, Math.floor(Number(value)));
+      }
+      if (Array.isArray(ctx.stackCounts) && Number.isFinite(Number(ctx.stackCounts[stackId]))) {
+        return Math.max(0, Math.floor(Number(ctx.stackCounts[stackId])));
+      }
+    }
+    const record = stackInfo(stackId, ctx, data);
+    if (!record) return 0;
+    return popcount(normalizeBits(record.remaining));
   }
 
   function isCrateExposed(index, hit, ctx) {
@@ -209,9 +247,9 @@
     if (typeof flag === "boolean") return flag;
     const fromContext = callOr(ctx && ctx.isExposed, undefined, [index]);
     if (typeof fromContext === "boolean") return fromContext;
-    if (GW.core.pile && typeof GW.core.pile.isExposed === "function") {
+    if (GW.core.isExposed) {
       const data = dataOf(ctx);
-      if (data) return !!GW.core.pile.isExposed(data, index);
+      if (data) return !!GW.core.isExposed(data, index);
     }
     return false;
   }
@@ -236,36 +274,12 @@
     return false;
   }
 
-  function pileHasBitAt(slot, bit, ctx, data) {
-    const fromContext = callOr(ctx && ctx.pileHasBit, undefined, [slot, bit]);
-    if (typeof fromContext === "boolean") return fromContext;
-    const piles = tablePilesOf(ctx, data);
-    if (!piles) return false;
-    const pile = piles[slot];
-    return isObject(pile) && hasBit(normalizeBits(pile.remaining), bit);
-  }
-
-  function pileCountAt(slot, ctx, data) {
-    if (isObject(ctx)) {
-      if (typeof ctx.pileCount === "function") {
-        const value = callOr(ctx.pileCount, undefined, [slot]);
-        if (Number.isFinite(Number(value))) return Math.max(0, Math.floor(Number(value)));
-      }
-      if (Array.isArray(ctx.piles) && Number.isFinite(Number(ctx.piles[slot]))) {
-        return Math.max(0, Math.floor(Number(ctx.piles[slot])));
-      }
-    }
-    const piles = tablePilesOf(ctx, data);
-    if (!piles) return 0;
-    const pile = piles[slot];
-    return isObject(pile) ? popcount(normalizeBits(pile.remaining)) : 0;
-  }
-
-  function padHasSlot(padSlot, ctx, data) {
-    const fromContext = callOr(ctx && ctx.padHasSlot, undefined, [padSlot]);
-    if (typeof fromContext === "boolean") return fromContext;
-    const slots = padSlotsOf(ctx, data);
-    return Array.isArray(slots) ? slots.indexOf(padSlot) >= 0 : false;
+  function goldenSpawned(ctx, data) {
+    if (isObject(ctx) && typeof ctx.goldenSpawned === "function") return !!callOr(ctx.goldenSpawned, false, []);
+    if (isObject(ctx) && typeof ctx.goldenSpawned === "boolean") return ctx.goldenSpawned;
+    if (isObject(ctx) && isObject(ctx.golden) && typeof ctx.golden.spawned === "boolean") return ctx.golden.spawned;
+    if (data) return data.huntGolden === 1;
+    return false;
   }
 
   // ------------------------------------------------------------------- //
@@ -282,8 +296,7 @@
       crateIndex: -1,
       boxIndex: -1,
       slot: -1,
-      bit: -1,
-      padSlot: -1,
+      stackId: -1,
       nodeId: null,
       occluderType: "",
     };
@@ -320,11 +333,11 @@
         const crateIndex = resolveCrateIndex(hit, ctx);
         result.crateIndex = crateIndex;
         if (crateIndex < 0) return setBlocker(result, "badMapping");
-        if (!isCrateExposed(crateIndex, hit, ctx)) return setBlocker(result, "notExposed");
-        if (isCrateOpenByIndex(crateIndex, hit, ctx)) return setBlocker(result, "crateOpen");
         const pile = data && Array.isArray(data.pile) ? data.pile : null;
         const boxes = pile ? Math.max(0, Math.floor(Number(pile[crateIndex]) || 0)) : 0;
         if (boxes <= 0) return setBlocker(result, "crateEmpty");
+        if (!isCrateExposed(crateIndex, hit, ctx)) return setBlocker(result, "notExposed");
+        if (isCrateOpenByIndex(crateIndex, hit, ctx)) return setBlocker(result, "crateOpen");
         return setTarget(result, "pry");
       }
       case "crate-box": {
@@ -348,36 +361,33 @@
         if (!isObject(box) || box.open === true) return setBlocker(result, "noClosedBox");
         return setTarget(result, "pour");
       }
-      case "pile-chocolate": {
-        const target = resolvePileTarget(hit, ctx);
-        result.slot = target.slot;
-        result.bit = target.bit;
-        if (target.slot < 0 || target.bit < 0) return setIgnore(result, "badMapping");
-        if (isPouringSlot(target.slot, ctx)) return setIgnore(result, "pouring");
-        if (!pileHasBitAt(target.slot, target.bit, ctx, data)) return setIgnore(result, "emptyBit");
-        return setTarget(result, "drag");
+      case "table-stack": {
+        const stackId = resolveStackId(hit, ctx);
+        result.stackId = stackId;
+        if (stackId < 0) return setIgnore(result, "badMapping");
+        const record = stackInfo(stackId, ctx, data);
+        if (!record) return setIgnore(result, "staleStack");
+        const slot = toInt(toInt(valueOf(hit, "slot"), -1) >= 0 ? valueOf(hit, "slot") : record.slot, -1);
+        result.slot = slot;
+        if (isPouringSlot(slot, ctx)) return setIgnore(result, "pouring");
+        if (stackCountAt(stackId, ctx, data) <= 0) return setIgnore(result, "emptyStack");
+        return setTarget(result, "pick");
       }
-      case "wrapped-chocolate": {
-        const padSlot = resolvePadSlot(hit, ctx);
-        result.padSlot = padSlot;
-        if (padSlot < 0) return setIgnore(result, "badMapping");
-        if (!padHasSlot(padSlot, ctx, data)) return setIgnore(result, "stalePad");
-        return setTarget(result, "unwrap");
-      }
-      case "tear-pad":
-        return setTarget(result, "dropPad");
       case "tray":
+        if (!trayUnlocked(ctx, data)) return setIgnore(result, "locked");
         return setTarget(result, "tray");
-      case "press":
-        return setTarget(result, "press");
-      case "golden":
+      case "conveyor":
+        return setTarget(result, "deposit");
+      case "golden": {
+        if (!goldenSpawned(ctx, data)) return setIgnore(result, "notSpawned");
         return setTarget(result, "golden");
+      }
       case "tech-board": {
         result.nodeId = valueOf(hit, "nodeId") || null;
         return setTarget(result, "buy");
       }
       case "table": {
-        if (resolveHandCount(ctx) > 0) return setTarget(result, "placeBox");
+        if (resolveHandCount(ctx) > 0) return setTarget(result, "place");
         return setBlocker(result, "handEmpty");
       }
       case "occluder": {
@@ -389,37 +399,74 @@
     }
   }
 
+  function isShellBlocker(hit, result) {
+    if (!result || result.verdict !== BLOCKER) return false;
+    if (result.type !== "occluder") return false;
+    return occluderTypeOf(hit) === "shell";
+  }
+
+  // docs/14 §6: a shell hit does not stop the walk while a same-crate box proxy
+  // is still ahead in the window; otherwise the shell keeps occluding.
+  function shellLookaheadIndex(hits, startIndex, hit, ctx) {
+    const crateIndex = resolveCrateIndex(hit, ctx);
+    if (crateIndex < 0) return -1;
+    const end = Math.min(hits.length, startIndex + 1 + SHELL_LOOKAHEAD);
+    for (let index = startIndex + 1; index < end; index += 1) {
+      const candidate = hits[index];
+      if (!isObject(candidate)) continue;
+      if (typeOf(candidate) !== "crate-box") continue;
+      const mapped = resolveOpenBoxIndex(candidate, ctx);
+      if (mapped.crateIndex !== crateIndex || mapped.boxIndex < 0) continue;
+      const classified = classify(candidate, ctx);
+      if (classified.verdict === TARGET) return index;
+    }
+    return -1;
+  }
+
+  function targetResult(index, hit, result) {
+    return {
+      verdict: TARGET,
+      kind: TARGET,
+      index,
+      hit,
+      target: result,
+      result,
+      blocked: false,
+      blockedBy: null,
+      occluderType: "",
+    };
+  }
+
+  function blockedResult(index, hit, result) {
+    return {
+      verdict: BLOCKED,
+      kind: BLOCKED,
+      index,
+      hit,
+      target: null,
+      result,
+      blocked: true,
+      blockedBy: result,
+      occluderType: result.occluderType || result.type,
+    };
+  }
+
   function pick(hits, ctx) {
     if (!Array.isArray(hits) || hits.length === 0) return noneResult();
     for (let index = 0; index < hits.length; index += 1) {
       const hit = hits[index];
       if (!isObject(hit)) continue;
       const result = classify(hit, ctx);
-      if (result.verdict === TARGET) {
-        return {
-          verdict: TARGET,
-          kind: TARGET,
-          index,
-          hit,
-          target: result,
-          result,
-          blocked: false,
-          blockedBy: null,
-          occluderType: "",
-        };
-      }
+      if (result.verdict === TARGET) return targetResult(index, hit, result);
       if (result.verdict === BLOCKER) {
-        return {
-          verdict: BLOCKED,
-          kind: BLOCKED,
-          index,
-          hit,
-          target: null,
-          result,
-          blocked: true,
-          blockedBy: result,
-          occluderType: result.occluderType || result.type,
-        };
+        if (isShellBlocker(hit, result)) {
+          const boxIndex = shellLookaheadIndex(hits, index, hit, ctx);
+          if (boxIndex >= 0) {
+            const boxHit = hits[boxIndex];
+            return targetResult(boxIndex, boxHit, classify(boxHit, ctx));
+          }
+        }
+        return blockedResult(index, hit, result);
       }
     }
     return noneResult();
@@ -451,10 +498,11 @@
     IGNORE,
     BLOCKED,
     NONE,
+    SHELL_LOOKAHEAD,
     classify,
     pick,
     classifyAll,
     // exposed for tests/tools; keeps the policy testable without meshes
-    helpers: { typeOf, dataOf, normalizeBits, popcount, hasBit },
+    helpers: { typeOf, dataOf, normalizeBits, popcount, hasBit, resolveStackId, resolveOpenBoxIndex, resolveCrateIndex },
   };
 })();

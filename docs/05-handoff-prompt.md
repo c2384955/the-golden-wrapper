@@ -1,3 +1,5 @@
+> **历史文档（已被 [docs/14-v0.7.3-contract.md](14-v0.7.3-contract.md) 与 [docs/13-history.md](13-history.md) 取代）。仅用于追溯，不作为当前实现依据。**
+
 # 新对话开始提示词（交接用 — v0.4 历史版）
 
 > 2026-10-31 检查点：本轮实现已到 M3（tag `v0.6-inspection`），M4 暂停。**下一轮 v0.7 大仓库改版请使用 [docs/07-next-conversation-prompt.md](07-next-conversation-prompt.md)**；本文件保留第一轮交接记录，不要直接用本文件的旧环境假设开始大改。

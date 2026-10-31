@@ -1,7 +1,7 @@
 # 历史记录（归档）— v0.7.2 之前
 
 > 本文件只存放历史版本、历史验收修改、历史模拟/测试与检查点。**除本文件与 [docs/04-prompt-log.md](04-prompt-log.md) 外，其他文档只记录当前状态。**
-> 当前实现合同：[docs/12-v0.7.2-contract.md](12-v0.7.2-contract.md)。
+> 当前实现合同：[docs/14-v0.7.3-contract.md](14-v0.7.3-contract.md)；v0.7.2 合同 [docs/12](12-v0.7.2-contract.md) 为历史。
 > 历史专项文档（保留）：[docs/10-v0.7.1-acceptance-changes.md](10-v0.7.1-acceptance-changes.md)（v0.7.1 验收，已归档）、[docs/08-mouse-diagnosis.md](08-mouse-diagnosis.md)（鼠标诊断记录）。
 
 ## 1. GDD 版本变更（v0.1–v0.5.1）
@@ -83,3 +83,20 @@
 | `v0.5-tech-tree` | M2 科技树、C1/C2、Sugar Rush、存档/CONTINUE/DEMO；Chrome+Edge 232/232 |
 | `v0.6-inspection` | M3 检查模式、金色糖纸、结局、DEMO；Chrome+Edge 280/280 |
 | `v0.7.1-checkpoint` | v0.7.1 阶段性检查点（WIP，非最终） |
+
+
+## 8. v0.7.2 验收/检查点（历史）
+
+- 代码/静态：build `1,243,080 B / sha256 99c84f11…`；core 605/0、select 122/0、interaction 138/138、static 29/0、balance 1000×3 PASS（normal p50 3:36/p95 3:39；slow p95 4:35；fast p50 2:57）。
+- 内容：物理比例（巧克力 0.18×0.032×0.095、箱 0.572×0.35×0.222、板条箱 1.19×0.74×0.49、箱堆 7.19×2.99×1.99 m、房间 15×10×5）；倒箱成堆/逐块拖拽/拆糖动画/窗外 3D/去冷却/遮挡拾取；save v4。
+- 未做：Chrome/Edge 运行验收 HELD；真人 5 局、教室 fps、M4、M1/M2 手工修改；未打 tag。
+- 已知问题：旧文档把“箱堆/主窗”写成屏幕左侧，实际面向主窗时屏幕右 = 世界 -x，v0.7.3 已修正；旧压机/拆纸垫/Tongs/Peeler/Gloves 已在 v0.7.3 移除。
+
+## 9. v0.7.3 变更摘要（当前）
+
+- 布局：桌面右→左箱位 → 工作区 → 托盘 → 东墙传送带舱门；箱堆/主窗不动。
+- 交互：右键拿放巧克力/箱子；长按 700ms 拆整叠；撬棍 1 下/无撬棍 4 下；拖拽只保留托盘。
+- 系统：单托盘科技解锁/自动放置；桌面 5 固定堆+8 散堆、托盘 24 堆叠；传送带回收替代压机；14 节点/C2 156；save v5；放大拾取代理。
+- 真实门禁：build `1,234,597 B / bf41db00…`；core 523/0、select 113/0、interaction 69/69、static 32/0、balance 1000×3 PASS（rebaselined）、真实集成审计 43/43。
+- 平衡：normal ≈5:16（集成 5:27）、slow ≈7:03（7:18）、fast ≈4:07（4:15）；原 3–5 分钟目标未达成，用户 2026-10-31 知情接受保留 156 成本。
+- 仍未做：Chrome/Edge 运行验收 HELD；真人 5 局、教室 fps、M4、M1/M2 手工修改；未打 tag。

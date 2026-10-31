@@ -12,7 +12,8 @@ Checks:
     only hide it with CSS while pointer-locked and read movementX/Y)
   * file size is within the single-file budget
   * copy.json does not invent show time/price/line-up fields
-  * v0.7 tuning contract: 14 nodes, 50 crates x 8 boxes x 60 chocolates, save v2
+  * v0.7.3 tuning contract: 14 nodes, 50 crates x 8 boxes x 60 chocolates,
+    save v5, right-to-left table, tray + east conveyor hatch, no pad/press.
 
 Only Python's standard library is used.
 """
@@ -155,34 +156,60 @@ def main() -> int:
     if size > 1_250_000:
         fail(f"built HTML is too large for the single-file target: {size:,} bytes")
 
-    # v0.7.2 frozen tuning contract (docs/12).  Values that are deliberately
+    # v0.7.3 frozen tuning contract (docs/14).  Values that are deliberately
     # calibrated (gesture timings) are not asserted here; the structural ones are.
     nodes = tuning.get("nodes", [])
     if len(nodes) != 14:
-        fail(f"tuning.json must define exactly 14 v0.7 tech nodes, found {len(nodes)}")
+        fail(f"tuning.json must define exactly 14 v0.7.3 tech nodes, found {len(nodes)}")
     node_ids = {node.get("id"): node for node in nodes}
-    stack = node_ids.get("t1-stack")
-    if not stack or stack.get("cost") != 18 or stack.get("column") != "tools" or stack.get("requires") != ["t1-crowbar"]:
-        fail("tuning.json t1-stack must be tools/cost 18/requires t1-crowbar")
+    expected_nodes = {
+        "t1-crowbar": (12, "tools", [], 1),
+        "t1-tray": (12, "tools", [], 1),
+        "t1-stack1": (18, "tools", [], 2),
+        "t1-stack2": (45, "tools", ["t1-stack1"], 2),
+        "t1-stack3": (90, "tools", ["t1-stack2"], 2),
+        "t2-conveyor": (24, "machines", ["t1-crowbar", "t1-tray", "t1-stack1"], 2),
+        "t2-winder": (36, "machines", ["t2-conveyor"], 2),
+        "t2-chute": (54, "machines", ["t2-winder"], 2),
+        "t2-pulley": (51, "machines", ["t2-chute"], 2),
+        "t2-secondline": (77, "machines", ["t2-pulley"], 2),
+        "t3-magnet": (60, "detectors", [], 3),
+        "t3-ratchet": (100, "detectors", ["t3-magnet"], 3),
+        "t3-xray": (150, "detectors", ["t3-ratchet"], 3),
+        "t3-goldentongs": (240, "detectors", ["t3-xray"], 3),
+    }
+    for node_id, (cost, column, requires, unlock) in expected_nodes.items():
+        node = node_ids.get(node_id)
+        if not node:
+            fail(f"tuning.json missing node {node_id}")
+        if node.get("cost") != cost or node.get("column") != column or node.get("requires") != requires or node.get("unlockChallenge") != unlock:
+            fail(f"tuning.json node {node_id} must be cost {cost}/{column}/requires {requires}/unlock {unlock}, found {node!r}")
+    c2_min = sum(node_ids[node_id]["cost"] for node_id in ("t1-crowbar", "t1-tray", "t1-stack1", "t2-conveyor", "t2-winder", "t2-chute"))
+    if c2_min != 156:
+        fail(f"tuning.json C2 minimum must be 156, found {c2_min}")
     pile = tuning.get("pile", {})
     if pile.get("crates") != 50 or pile.get("boxesPerCrate") != 8 or pile.get("chocolatesPerBox") != 60:
         fail("tuning.json pile must be 50 x 8 x 60")
     if pile.get("grid") != [3, 2, 10]:
         fail("tuning.json pile.grid must be [3,2,10]")
-    if pile.get("heapLayers") != [12, 11, 10, 9, 8, 6, 4]:
-        fail("tuning.json pile.heapLayers must be [12,11,10,9,8,6,4] (60)")
+    if pile.get("heapLayers") != [6, 6, 6, 6, 6, 6, 6, 6, 6, 6]:
+        fail("tuning.json pile.heapLayers must be ten layers of 6 (60)")
     save_cfg = tuning.get("save", {})
-    if save_cfg.get("version") != 4:
-        fail(f"tuning.json save.version must be 4 (v0.7.2), found {save_cfg.get('version')!r}")
-    tear_pad = tuning.get("layout", {}).get("pad", {})
-    if tear_pad.get("capacity") != 12:
-        fail(f"tuning.json layout.pad.capacity must be 12, found {tear_pad.get('capacity')!r}")
-    pad_pos = tuning.get("layout", {}).get("table", {}).get("tearPad", {})
-    if not isinstance(pad_pos, dict) or "x" not in pad_pos or "z" not in pad_pos:
-        fail("tuning.json layout.table.tearPad must have x/z")
-    tray_cfg = tuning.get("layout", {}).get("tray", {})
-    if tray_cfg.get("capacity") != 24:
-        fail(f"tuning.json layout.tray.capacity must be 24, found {tray_cfg.get('capacity')!r}")
+    if save_cfg.get("version") != 5 or tuning.get("version") != 5:
+        fail(f"tuning.json save.version/version must be 5 (v0.7.3), found {save_cfg.get('version')!r}/{tuning.get('version')!r}")
+    tray_cfg = tuning.get("layout", {}).get("table", {}).get("tray", {})
+    if tray_cfg.get("capacity") != 24 or round(tray_cfg.get("x", 0), 2) != 3.35 or round(tray_cfg.get("z", 0), 2) != 0.45:
+        fail(f"tuning.json layout.table.tray must be (3.35,0.45)/24, found {tray_cfg!r}")
+    hand_cfg = tuning.get("layout", {}).get("hand", {})
+    if hand_cfg.get("baseCapacity") != 1 or hand_cfg.get("stackBonuses") != [1, 3, 5]:
+        fail(f"tuning.json layout.hand must be base 1 + [1,3,5], found {hand_cfg!r}")
+    stacks_cfg = tuning.get("layout", {}).get("stacks", {})
+    if stacks_cfg.get("maxFree") != 8 or stacks_cfg.get("capacity") != 60:
+        fail(f"tuning.json layout.stacks must be maxFree 8/capacity 60, found {stacks_cfg!r}")
+    conveyor = tuning.get("layout", {}).get("conveyor", {})
+    hatch = conveyor.get("hatch", {})
+    if round(conveyor.get("x", 0), 2) != 4.60 or round(conveyor.get("z", 0), 2) != 0.60 or hatch.get("wall") != "east":
+        fail(f"tuning.json layout.conveyor must be dock (4.60,0.60) with east hatch, found {conveyor!r}")
     layout = tuning.get("layout", {})
     room = layout.get("room", {})
     if (room.get("width"), room.get("depth"), room.get("height")) != (15.0, 10.0, 5.0):
@@ -191,8 +218,8 @@ def main() -> int:
     if (table.get("length"), table.get("width"), table.get("topY")) != (8.4, 1.6, 0.95):
         fail(f"tuning.json table must be 8.4x1.6x0.95, found {table!r}")
     slots = table.get("boxSlots", [])
-    if len(slots) != 5 or [round(slot.get("x", -1), 2) for slot in slots] != [0.35, 1.40, 2.45, 3.50, 4.55]:
-        fail(f"tuning.json table.boxSlots must be 5 at x 0.35/1.40/2.45/3.50/4.55, found {slots!r}")
+    if len(slots) != 5 or [round(slot.get("x", -1), 2) for slot in slots] != [-2.65, -1.60, -0.55, 0.50, 1.55]:
+        fail(f"tuning.json table.boxSlots must be 5 at x -2.65/-1.60/-0.55/0.50/1.55, found {slots!r}")
     if layout.get("interact", {}).get("range") != 2.6:
         fail(f"tuning.json layout.interact.range must be 2.6, found {layout.get('interact', {}).get('range')!r}")
     pile_origin = layout.get("pile", {})
@@ -208,17 +235,25 @@ def main() -> int:
         if found != expected:
             fail(f"tuning.json {name} must be {expected}, found {found}")
     timings = tuning.get("timings", {})
-    if "actionLockMs" in timings:
-        fail("tuning.json timings.actionLockMs must be removed in v0.7.2")
-    for key in ("pourMs", "unwrapMs", "takeBoxMs", "placeBoxMs", "pressMs", "eatMs"):
+    for forbidden in ("actionLockMs", "pressMs", "tongsMergeMs", "peelerMergeMs", "glovesMult"):
+        if forbidden in timings:
+            fail(f"tuning.json timings.{forbidden} must be removed in v0.7.3")
+    for key in ("pryPanelMs", "pryShakeMs", "pourMs", "unwrapMs", "holdUnwrapMs", "takeBoxMs", "placeBoxMs", "eatMs", "conveyorOpenMs"):
         if not isinstance(timings.get(key), (int, float)) or timings.get(key) <= 0:
             fail(f"tuning.json timings.{key} missing/not positive")
     prompt = copy.get("prompt", {})
-    for key in ("pourBox", "dragChocolate", "dropPad", "dropTray", "unwrap", "padFull", "pressWrapped", "trayFull"):
+    for key in ("pourBox", "pickChocolate", "placeChocolate", "holdUnwrap", "unwrapFirst", "dragTray", "dockTray", "depositChocolate", "trayFull", "trayLocked", "pryMore"):
         if key not in prompt:
-            fail(f"copy.json prompt.{key} missing (v0.7.2 pour/drag flow)")
-    if "pad" not in copy.get("hud", {}):
-        fail("copy.json hud.pad missing (v0.7 tear pad HUD)")
+            fail(f"copy.json prompt.{key} missing (v0.7.3 flow)")
+    hud = copy.get("hud", {})
+    if "tray" not in hud or "pad" in hud:
+        fail("copy.json hud must keep tray and remove pad")
+    controls = copy.get("title", {}).get("controls", "")
+    if "hold to unwrap" not in controls or "Right-drag tray" not in controls:
+        fail("copy.json title.controls must describe hold-to-unwrap and right-drag tray")
+    for forbidden_prompt in ("dropPad", "dragChocolate", "press", "padFull", "pressWrapped", "dragTrayToPress"):
+        if forbidden_prompt in prompt:
+            fail(f"copy.json prompt.{forbidden_prompt} is obsolete in v0.7.3")
     look = tuning.get("layout", {}).get("look", {})
     if look.get("lockGraceMs") != 400:
         fail(f"tuning.json lockGraceMs must be 400, found {look.get('lockGraceMs')!r}")
@@ -228,7 +263,7 @@ def main() -> int:
 
     print(f"[copy] OK: {target.relative_to(ROOT) if target.is_relative_to(ROOT) else target}")
     print(f"[copy] {size:,} bytes; 1 inline <script>; facts=5; credits tokens={len(CREDIT_TOKENS)}; cursor-control guards={len(FORBIDDEN_CURSOR_CONTROL)}")
-    print(f"[copy] nodes={len(nodes)}; pile=50x8x60; save v4; heap 60/pad 12/tray 24; room 15x10x5; copy keys={len(copy)}")
+    print(f"[copy] nodes={len(nodes)}; pile=50x8x60; save v5; heap 60/10x6; tray 24; C2 min 156; room 15x10x5; copy keys={len(copy)}")
     return 0
 
 

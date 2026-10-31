@@ -1,76 +1,99 @@
-/* OWNER: interaction-dev —v0.7.2 interaction: same-frame dispatch, 1-frame
- * debounce, per-target settle, occlusion selection and the pour/drag/unwrap flow.
+/* OWNER: interaction-dev — v0.7.3 interaction layer (docs/14 contract).
  *
- * Rules live in GW.core.pile (v4), pure picking policy in GW.core.select and
- * visuals in GW.world.rig (docs/12 §2/§3/§4/§5).  This module only decides:
+ * v0.7.3 flow (docs/14 §2):
+ *   LEFT   press: immediate action (pry crate, buy board, claim golden, eat a
+ *          bare chocolate from tray/stack).  While the hand holds WRAPPED
+ *          chocolate, holding LEFT for holdUnwrapMs (700 ms) fills the shell's
+ *          crosshair ring and calls core.unwrapHeld ONCE; releasing / focus
+ *          loss / pause / hand change cancels.  Pointing at tech-board/golden
+ *          still executes immediately even with wrapped chocolate in hand.
+ *   RIGHT  crate-box -> take 1 box; table-box -> pour; table-stack -> pick the
+ *          whole stack into free capacity (same wrapped state) or put the held
+ *          chocolate stack back/merge; table -> place box (empty slot) or place
+ *          the held chocolate stack; tray -> hold-drag the tray anywhere valid
+ *          on the table (release over the conveyor dock to dock); conveyor ->
+ *          deposit held BARE chocolates (wrapped is rejected).
  *
- *   LEFT  pry an exposed crate (crowbar also takes the first box)
- *         unwrap a wrapped chocolate from the tear pad -> tray
- *         eat a bare tray chocolate
- *         buy a board node / claim the golden wrapper
- *   RIGHT pour a closed table box onto the tabletop heap
- *         take a chocolate box from an open crate into the hand
- *         place the carried box on a free tabletop slot
- *         hold-drag tabletop chocolates to the pad/tray (Tongs/Peeler unwrap)
- *         hold-drag the tray to the press (FOIL is credited at the piston strike)
+ * Only the tray is draggable.  Input adds onPrimaryUp/onPrimaryCancel (see
+ * src/input/input.js) and nothing else about mouse look/lock changes.
  *
- * v0.7.2 rules of engagement (docs/12 §1.4/§4.1):
- *   - clicking dispatches into the core in the SAME frame; animations never gate
- *     input.  The old global action-lock timer and the global busy gate are
- *     gone entirely;
- *   - a second left/right press inside the same RAF frame is ignored (1-frame
- *     debounce);
- *   - only per-target settle rejects that target: a pouring slot ignores its own
- *     heap drag for 1.4 s (scaled by core.actionDuration), the press rejects a
- *     second press while its piston cycle runs —nothing else;
- *   - raycast/hover/prompt keep running during all animations;
- *   - picking uses GW.core.select.pick/classify when present (rules-dev), with an
- *     identical local fallback (contract §5) so the layer stays correct while
- *     select.js lands: the first target wins, the first blocker stops the ray.
+ * Rules live in GW.core v5 (hand/stacks/tray/pry), picking policy in
+ * GW.core.select when present (with an identical local fallback), visuals in
+ * GW.world.rig.  This module only decides what happens and keeps the v0.7.2
+ * invariants: same-frame dispatch, 1-frame debounce, per-target settle only, no
+ * global lock, raycast/hover/prompt keep running during animations.
  */
 (() => {
   const GW = window.GW;
   const COPY = GW.COPY;
-  const T = GW.TUNING;
-  const L = T.layout;
-  const I = (L && L.interact) || {};
+  const T = GW.TUNING || {};
+  const L = T.layout || {};
+  const I = L.interact || {};
+  const SIM = T.sim || {};
+  const TIMINGS = T.timings || {};
   const RANGE = typeof I.range === "number" ? I.range : 2.6;
   const PITCH_LIMIT = ((L.look && L.look.pitchLimitDeg) || 80) * (Math.PI / 180);
+  const INSET = typeof I.dragInset === "number" ? I.dragInset : 0.06;
   const CENTER = new THREE.Vector2(0, 0);
   const TABLE_SLOTS = 5;
-  const TRAY_CAPACITY = (L.tray && L.tray.capacity) || 24;
-  const PAD_CAPACITY = (L.pad && L.pad.capacity) || 12;
-  const TIMINGS = T.timings || {};
+  const TRAY_CAPACITY = (L.tray && typeof L.tray.capacity === "number" && L.tray.capacity) || 24;
+  const CONVEYOR = L.conveyor || { x: 4.6, z: 0.6, dock: { w: 0.9, d: 0.56 } };
   const MAX_HIT_ORDER = 5;
   const MAX_RAY_HITS = 96;
+  const BOXES_PER_CRATE = (T.pile && typeof T.pile.boxesPerCrate === "number" && T.pile.boxesPerCrate) || 8;
+  // HOLD_UNWRAP_MS is a read-bar duration, not an animation: docs/14 freezes
+  // 700 ms and the balance model uses the same number, so it is NOT scaled by
+  // Sugar Rush (the unwrap animation itself is scaled by the rig/core).
+  const HOLD_UNWRAP_MS = numOr(SIM.holdUnwrapMs, numOr(TIMINGS.holdUnwrapMs, 700));
 
-  // v0.7.2 timing names (docs/12 §1.4) with v0.7.1 aliases so the module stays
-  // correct while tuning.json is mid-landing.  actionDuration still applies the
-  // Work Gloves / Sugar Rush multipliers in GW.core.actionDuration.
-  const TIMING_KEYS = {
-    pryPanel: ["pryPanelMs", "pryMs", "pryAndTakeMs"],
-    takeBox: ["takeBoxMs"],
-    placeBox: ["placeBoxMs"],
-    pour: ["pourMs"],
-    dropArc: ["dropArcMs"],
-    unwrap: ["unwrapMs"],
-    tongsMerge: ["tongsMergeMs", "takeAndUnwrapMs"],
-    peelerMerge: ["peelerMergeMs", "unwrapLayerMs"],
-    press: ["pressMs"],
-    eat: ["eatMs"],
-    buy: ["buyMs"],
-  };
-
-  // English fallbacks for the six new COPY.prompt keys (Lead ships them in
-  // copy.json; the fallbacks only protect the build while copy lands).
+  // English fallbacks for prompt keys; COPY v5 ships all of them, these only
+  // protect the build while copy.json is mid-landing.
   const NEW_PROMPTS = {
+    pryPanel: "PRY THE PANEL",
+    pryMore: "PRY THE PANEL · {n} MORE",
+    pryOpen: "PRY OPEN",
+    takeBox: "TAKE CHOCOLATE BOX",
+    handFull: "HAND FULL",
+    placeBox: "PLACE BOX ON THE TABLE",
+    tableFull: "TABLE FULL",
     pourBox: "POUR THE CHOCOLATES",
-    dragChocolate: "HOLD RIGHT TO DRAG",
-    dropPad: "DROP ON THE TEAR PAD",
-    dropTray: "DROP IN THE TRAY",
     boxPouring: "POURING",
+    pickChocolate: "PICK UP CHOCOLATE",
+    pickChocolateStack: "PICK UP {n} CHOCOLATES",
+    placeChocolate: "PUT DOWN CHOCOLATES",
+    placeOnTable: "DROP THE CHOCOLATES ON THE TABLE",
+    holdUnwrap: "HOLD LEFT TO UNWRAP",
+    unwrapBatch: "UNWRAPPING",
+    unwrapFirst: "UNWRAP FIRST",
+    trayOnlyBare: "ONLY UNWRAPPED CHOCOLATES",
+    stateMismatch: "FINISH THIS STACK FIRST",
+    stackFull: "STACK FULL",
+    dragTray: "DRAG THE TRAY",
+    dockTray: "DROP THE TRAY ON THE CONVEYOR",
+    depositChocolate: "SEND TO THE CONVEYOR",
+    conveyorRunning: "CONVEYOR RUNNING",
+    trayDocked: "TRAY DOCKED",
+    trayLocked: "TRAY LOCKED",
+    trayFull: "TRAY FULL · RECYCLE",
+    eat: "EAT (+SUGAR RUSH)",
+    eatBlocked: "SUGAR RUSH ACTIVE",
+    claim: "CLAIM THE GOLDEN WRAPPER",
     pileEmpty: "EMPTY PILE",
+    crateEmpty: "EMPTY",
   };
+
+  function numOr(value, fallback) {
+    return typeof value === "number" && isFinite(value) ? value : fallback;
+  }
+
+  function okResult(result) {
+    if (result === true) return true;
+    return !!(result && typeof result === "object" && result.ok === true);
+  }
+
+  function reasonOf(result) {
+    return result && typeof result === "object" && typeof result.reason === "string" ? result.reason : "";
+  }
 
   GW.world = GW.world || {};
   GW.interaction = {};
@@ -79,11 +102,13 @@
   let state = null;
   let ready = false;
   const raycaster = new THREE.Raycaster();
+  const aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.95);
+  const aimPoint = new THREE.Vector3();
   const timers = [];
   let frame = 0;
-  let hit = null; // final (first actionable) target
-  let hitOrder = []; // first MAX_HIT_ORDER raw hits for getDebug()
-  let blocked = false; // a blocker stopped the ray before any target
+  let hit = null;
+  let hitOrder = [];
+  let blocked = false;
   let blockedBy = "";
   let occluderType = "";
   let hovered = null;
@@ -93,16 +118,13 @@
   let prompt = "";
   let dragging = false;
   let dragKind = "";
-  let dragPayload = null;
-  let pouring = []; // [{slot, leftMs, durationMs}] per-target pour settle
-  let pressInFlight = false;
-  let pressCredited = false;
-  let pressEndsAt = 0;
+  let pouring = []; // [{slot, leftMs}] per-target pour settle
+  let prySettles = []; // [{crateIndex, leftMs}] per-crate pry settle
+  const hold = { active: false, elapsedMs: 0, ratio: 0, sig: "", completed: false, targetType: "" };
   let forcedRay = true;
   let rayCount = 0;
   let lastBoardHover = null;
   let lastSpeedMult = -1;
-  let lastHeldCount = -1;
   let goldenClaimed = false;
   let phase = "idle";
   let lastDispatchFrame = -1;
@@ -111,9 +133,10 @@
   let debounceDrops = 0;
   let rigStateCache = null;
   let rigStateFrame = -1;
+  const apiGaps = Object.create(null);
 
   // ---------------------------------------------------------------------------
-  // Safe API access helpers (the layers land independently; never throw)
+  // Safe API access helpers (rules/rig layers land independently; never throw)
   // ---------------------------------------------------------------------------
 
   function call(api, name) {
@@ -135,8 +158,21 @@
     }
   }
 
-  // Try several rig method names in order (docs/12 §3.3 leaves the animation
-  // names to the rig owner; interaction degrades gracefully if one is missing).
+  function noteApiGap(name) {
+    if (!name) return;
+    apiGaps[name] = (apiGaps[name] || 0) + 1;
+  }
+
+  function coreCall(name) {
+    const args = Array.prototype.slice.call(arguments, 1);
+    const api = GW.core || {};
+    const value = invoke(api, name, args);
+    if (value === null) noteApiGap("core." + name);
+    return value;
+  }
+
+  // Try several rig method names in order (the rig owner may rename a polish
+  // helper; interaction never crashes when one is missing).
   function rigCall(names, args) {
     const rig = rigApi();
     for (let i = 0; i < names.length; i += 1) {
@@ -164,10 +200,6 @@
     return (GW.world && GW.world.drag) || {};
   }
 
-  function pileApi() {
-    return (GW.core && GW.core.pile) || null;
-  }
-
   function derived() {
     if (GW.core && typeof GW.core.derived === "function") {
       try {
@@ -192,22 +224,123 @@
         return false;
       }
     }
-    const d2 = data();
-    return !!(d2 && Array.isArray(d2.nodes) && d2.nodes.indexOf(id) >= 0);
+    const d = data();
+    return !!(d && Array.isArray(d.nodes) && d.nodes.indexOf(id) >= 0);
   }
 
   function noteAction() {
-    call(GW.core, "noteAction", state);
+    const api = GW.core || {};
+    if (typeof api.noteAction === "function") call(api, "noteAction", state);
+  }
+
+  function toast(text) {
+    if (text && GW.hud && typeof GW.hud.toast === "function") GW.hud.toast(text, 1600);
+  }
+
+  function flash(text) {
+    if (text && GW.hud && typeof GW.hud.flash === "function") GW.hud.flash(text, 1400);
+  }
+
+  // COPY.prompt with the local fallbacks above.
+  function P(key) {
+    const prompts = (COPY && COPY.prompt) || {};
+    const value = prompts[key];
+    if (typeof value === "string" && value) return value;
+    return NEW_PROMPTS[key] || "";
+  }
+
+  function Pn(key, n) {
+    const text = P(key);
+    return text.replace("{n}", String(n));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Hand / stacks / tray / pry (data v5 reads; rules remain in GW.core)
+  // ---------------------------------------------------------------------------
+
+  function handItems() {
+    const d = data();
+    return d && Array.isArray(d.hand) ? d.hand : [];
   }
 
   function handCount() {
-    const d = data();
-    return d && Array.isArray(d.hand) ? d.hand.length : 0;
+    const info = derived();
+    if (typeof info.handCount === "number") return info.handCount;
+    return handItems().length;
   }
 
   function handCapacity() {
     const info = derived();
-    return typeof info.handCapacity === "number" ? info.handCapacity : (L.hand && L.hand.baseCapacity) || 1;
+    if (typeof info.handCapacity === "number") return info.handCapacity;
+    const coreHand = GW.core && GW.core.hand;
+    if (coreHand && typeof coreHand.capacity === "function") {
+      const value = call(coreHand, "capacity", state);
+      if (typeof value === "number" && isFinite(value)) return value;
+    }
+    // v5 fallback: base 1 + Stack I/II/III cumulative +1/+3/+5.
+    const nodes = (data() && data().nodes) || [];
+    let bonus = 0;
+    if (nodes.indexOf("t1-stack1") >= 0) bonus = 1;
+    if (nodes.indexOf("t1-stack2") >= 0) bonus = 3;
+    if (nodes.indexOf("t1-stack3") >= 0) bonus = 5;
+    return 1 + bonus;
+  }
+
+  function chocolateItems() {
+    const out = [];
+    for (const item of handItems()) if (item && item.kind === "chocolate") out.push(item);
+    return out;
+  }
+
+  function handBoxCount() {
+    let count = 0;
+    for (const item of handItems()) if (item && item.kind === "box") count += 1;
+    return count;
+  }
+
+  function handChocolateCount() {
+    return chocolateItems().length;
+  }
+
+  function handChocolateState() {
+    const items = chocolateItems();
+    if (!items.length) return null;
+    return items[0].wrapped === true;
+  }
+
+  function handWrappedCount() {
+    let count = 0;
+    for (const item of chocolateItems()) if (item.wrapped === true) count += 1;
+    return count;
+  }
+
+  function handSignature() {
+    return handCount() + ":" + handChocolateCount() + ":" + handWrappedCount() + ":" + handBoxCount();
+  }
+
+  function trayInfo() {
+    const d = data();
+    return d && d.tray && typeof d.tray === "object" ? d.tray : null;
+  }
+
+  function trayUnlocked() {
+    const info = derived();
+    if (typeof info.trayUnlocked === "boolean") return info.trayUnlocked;
+    const coreTray = GW.core && GW.core.tray;
+    if (coreTray && typeof coreTray.unlocked === "function") {
+      const value = call(coreTray, "unlocked", state);
+      if (typeof value === "boolean") return value;
+    }
+    if (trayInfo()) return true;
+    return hasNode("t1-tray");
+  }
+
+  function trayCount() {
+    const info = derived();
+    if (typeof info.trayCount === "number") return info.trayCount;
+    const tray = trayInfo();
+    if (!tray) return 0;
+    return Math.max(0, Math.floor(numOr(tray.chocolates, 0)));
   }
 
   function trayCapacity() {
@@ -215,132 +348,59 @@
     return typeof info.trayCapacity === "number" ? info.trayCapacity : TRAY_CAPACITY;
   }
 
-  function padCapacity() {
-    const info = derived();
-    return typeof info.padCapacity === "number" ? info.padCapacity : PAD_CAPACITY;
+  function trayPos() {
+    const tray = trayInfo();
+    if (!tray) return null;
+    if (typeof tray.x !== "number" || typeof tray.z !== "number") return null;
+    return { x: tray.x, z: tray.z };
   }
 
-  // Bare (unwrapped) chocolates in the tray.
-  function trayCount() {
-    const info = derived();
-    if (typeof info.trayCount === "number") return info.trayCount;
-    return call(pileApi(), "trayCount", state) || 0;
-  }
-
-  // Wrapped chocolates waiting on the tear pad.
-  function padCount() {
-    const info = derived();
-    if (typeof info.padCount === "number") return info.padCount;
+  function stacksList() {
     const d = data();
-    if (d && d.tearPad && typeof d.tearPad.wrapped === "number") return d.tearPad.wrapped;
-    return call(pileApi(), "padCount", state) || 0;
+    return d && Array.isArray(d.stacks) ? d.stacks : [];
   }
 
-  function tableCount() {
-    const info = derived();
-    return typeof info.tableCount === "number" ? info.tableCount : 0;
+  function stackById(stackId) {
+    if (!Number.isInteger(stackId) || stackId < 0) return null;
+    const list = stacksList();
+    return list[stackId] && typeof list[stackId] === "object" ? list[stackId] : null;
   }
 
-  function tongsMerge() {
-    const info = derived();
-    return typeof info.tongsMerge === "boolean" ? info.tongsMerge : hasNode("t1-tongs");
-  }
-
-  function peelerMerge() {
-    const info = derived();
-    return typeof info.peelerMerge === "boolean" ? info.peelerMerge : hasNode("t1-peeler");
-  }
-
-  // Chocolates taken per pick gesture: the Peeler takes 6 (one layer), otherwise
-  // 1 (base flow and Tongs both pick 1 per drag).
-  function pickSize() {
-    return peelerMerge() ? 6 : 1;
-  }
-
-  function takeSize() {
-    const info = derived();
-    if (typeof info.takeSize === "number") return info.takeSize;
-    return peelerMerge() ? 6 : 1;
-  }
-
-  function isCoreV4() {
-    const pile = pileApi();
-    if (pile && typeof pile.pourBox === "function") return true;
-    return !!(GW.core && typeof GW.core.SAVE_VERSION === "number" && GW.core.SAVE_VERSION >= 4);
-  }
-
-  function sugarActive() {
-    const info = derived();
-    if (typeof info.sugarActive === "boolean") return info.sugarActive;
-    const d = data();
-    return !!(d && d.sugarRushMsLeft > 0);
-  }
-
-  function openCrateList() {
-    const pile = pileApi();
-    const d = data();
-    if (pile && typeof pile.openCrates === "function") {
-      const fromData = call(pile, "openCrates", d);
-      if (Array.isArray(fromData)) return fromData.slice();
-      const fromState = call(pile, "openCrates", state);
-      if (Array.isArray(fromState)) return fromState.slice();
+  function stackCount(stackId) {
+    const st = stackById(stackId);
+    if (!st) return 0;
+    const coreStacks = GW.core && GW.core.stacks;
+    if (coreStacks && typeof coreStacks.stackCount === "function") {
+      const value = call(coreStacks, "stackCount", state, stackId);
+      if (typeof value === "number" && isFinite(value)) return Math.max(0, Math.floor(value));
     }
-    if (d && Array.isArray(d.openCrates)) return d.openCrates.slice();
-    if (d && Number.isInteger(d.openCrate) && d.openCrate >= 0) return [d.openCrate];
-    return [];
+    return popcountHex(st.remaining);
   }
 
-  function isCrateOpen(index) {
-    if (!Number.isInteger(index) || index < 0) return false;
-    const pile = pileApi();
-    if (pile && typeof pile.isCrateOpen === "function") {
-      const value = call(pile, "isCrateOpen", state, index);
-      if (typeof value === "boolean") return value;
+  function stackWrapped(stackId) {
+    const st = stackById(stackId);
+    return !!(st && st.wrapped === true);
+  }
+
+  function stacksSnapshot() {
+    const list = stacksList();
+    const out = [];
+    for (let i = 0; i < list.length; i += 1) {
+      const st = list[i];
+      if (!st || typeof st !== "object") continue;
+      const count = stackCount(i);
+      if (count <= 0) continue;
+      out.push({
+        stackId: i,
+        slot: Number.isInteger(st.slot) ? st.slot : -1,
+        x: numOr(st.x, 0),
+        z: numOr(st.z, 0),
+        count,
+        wrapped: st.wrapped === true,
+        seed: numOr(st.seed, -1),
+      });
     }
-    return openCrateList().indexOf(index) >= 0;
-  }
-
-  function isCrateExposed(index) {
-    if (!Number.isInteger(index) || index < 0) return false;
-    const rigExposed = call(rigApi(), "isCrateExposed", index);
-    if (typeof rigExposed === "boolean") return rigExposed;
-    const pile = pileApi();
-    if (pile && typeof pile.isExposed === "function") {
-      const value = call(pile, "isExposed", state, index);
-      if (typeof value === "boolean") return value;
-    }
-    return false;
-  }
-
-  // Crate boxes left in pile cell `index` (data.pile; this is NOT the tabletop
-  // heap count —v4 GW.core.pile.pileCount(state, slot) counts heap chocolates).
-  function crateBoxCount(index) {
-    if (!Number.isInteger(index) || index < 0) return 0;
-    const d = data();
-    if (!d || !Array.isArray(d.pile)) return 0;
-    return typeof d.pile[index] === "number" ? d.pile[index] : 0;
-  }
-
-  // Chocolates left on the tabletop heap in table slot `slot` (v4).
-  function tablePileCount(slot) {
-    if (!Number.isInteger(slot) || slot < 0) return 0;
-    const pile = pileApi();
-    if (pile && typeof pile.pileCount === "function") {
-      const value = call(pile, "pileCount", state, slot);
-      if (typeof value === "number") return value;
-    }
-    const entry = tablePilesEntry(slot);
-    if (!entry) return 0;
-    if (typeof entry.remaining === "string") return popcountHex(entry.remaining);
-    if (Array.isArray(entry.remaining)) return entry.remaining.filter(Boolean).length;
-    return 0;
-  }
-
-  // v4 table heap: data.tablePiles[slot] = {seed, remaining:"<60-bit hex>"}.
-  function tablePilesEntry(slot) {
-    const d = data();
-    if (!d || !Array.isArray(d.tablePiles)) return null;
-    return d.tablePiles[slot] || null;
+    return out;
   }
 
   function popcountHex(value) {
@@ -363,183 +423,198 @@
     return count;
   }
 
-  // Bit i == 1 means heap position i still holds a chocolate (docs/12 §2.1).
-  // Returns null when the encoding is unknown so callers can stay permissive.
-  function pileHasBit(slot, bit) {
-    if (!Number.isInteger(slot) || !Number.isInteger(bit) || slot < 0 || bit < 0 || bit > 59) return false;
-    const pile = pileApi();
-    if (pile && typeof pile.pileBits === "function") {
-      const bits = call(pile, "pileBits", state, slot);
-      if (Array.isArray(bits)) {
-        if (bits.length > bit && typeof bits[bit] === "boolean") return bits[bit];
-        return bits.indexOf(bit) >= 0;
-      }
-      if (typeof bits === "string") return bitSetIn(bits, bit);
-      if (typeof bits === "number") return !!(bits & (1 << bit));
-    }
-    const entry = tablePilesEntry(slot);
-    if (!entry) return false;
-    if (typeof entry.remaining === "string") return bitSetIn(entry.remaining, bit);
-    if (Array.isArray(entry.remaining)) return !!entry.remaining[bit];
-    if (typeof entry.remaining === "number") return !!(entry.remaining & (1 << bit));
-    return true;
+  function pryNeeded() {
+    if (hasNode("t1-crowbar")) return Math.max(1, Math.floor(numOr(SIM.pryCrowbarNeeded, 1)));
+    return Math.max(1, Math.floor(numOr(SIM.pryNeeded, 4)));
   }
 
-  function bitSetIn(hex, bit) {
-    try {
-      return ((BigInt("0x" + hex) >> BigInt(bit)) & BigInt(1)) === BigInt(1);
-    } catch (error) {
-      return true; // encoding unknown while core lands: allow the attempt
-    }
-  }
-
-  function padSlotsArray() {
+  function pryProgress(crateIndex) {
     const d = data();
-    if (d && d.tearPad && Array.isArray(d.tearPad.slots)) return d.tearPad.slots.slice();
-    const count = padCount();
-    const out = [];
-    for (let i = 0; i < count; i += 1) out.push(i);
-    return out;
+    if (!d || !d.pry || typeof d.pry !== "object") return 0;
+    const value = d.pry[String(crateIndex)];
+    return typeof value === "number" && isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
   }
 
-  function padHasSlot(padSlot) {
-    if (!Number.isInteger(padSlot) || padSlot < 0) return false;
-    return padSlotsArray().indexOf(padSlot) >= 0;
+  function sugarActive() {
+    const info = derived();
+    if (typeof info.sugarActive === "boolean") return info.sugarActive;
+    const d = data();
+    return !!(d && d.sugarRushMsLeft > 0);
   }
 
-  function firstPadSlot() {
-    const slots = padSlotsArray();
-    return slots.length ? slots[0] : -1;
-  }
-
-  function pileCountsArray() {
-    const out = [];
-    for (let slot = 0; slot < TABLE_SLOTS; slot += 1) out.push(tablePileCount(slot));
-    return out;
-  }
-
-  function refreshRigState(force) {
-    if (!force && rigStateCache && rigStateFrame === frame) return rigStateCache;
-    const value = call(rigApi(), "getRigState");
-    rigStateCache = value && typeof value === "object" ? value : {};
-    rigStateFrame = frame;
-    return rigStateCache;
-  }
-
-  function rigPouringSlots() {
-    const info = refreshRigState();
-    const list = info && info.pouring;
-    if (!Array.isArray(list)) return [];
-    const out = [];
-    for (const item of list) {
-      if (typeof item === "number" && Number.isInteger(item)) out.push(item);
-      else if (item && typeof item.slot === "number") out.push(item.slot);
+  function openCrateList() {
+    const d = data();
+    if (GW.core && typeof GW.core.openCrates === "function") {
+      const list = call(GW.core, "openCrates", d);
+      if (Array.isArray(list)) return list.slice();
     }
-    return out;
+    if (d && Array.isArray(d.openCrates)) return d.openCrates.slice();
+    return [];
   }
 
-  function isSlotPouring(slot) {
-    if (!Number.isInteger(slot) || slot < 0) return false;
-    for (const entry of pouring) if (entry.slot === slot) return true;
-    const rig = rigApi();
-    if (typeof rig.isSlotPouring === "function") {
-      const value = call(rig, "isSlotPouring", slot);
+  function isCrateOpen(index) {
+    if (!Number.isInteger(index) || index < 0) return false;
+    if (GW.core && typeof GW.core.isCrateOpen === "function") {
+      const value = call(GW.core, "isCrateOpen", data(), index);
       if (typeof value === "boolean") return value;
     }
-    return rigPouringSlots().indexOf(slot) >= 0;
+    return openCrateList().indexOf(index) >= 0;
   }
 
-  function pouringSlots() {
-    const out = [];
-    for (const entry of pouring) if (out.indexOf(entry.slot) < 0) out.push(entry.slot);
-    for (const slot of rigPouringSlots()) if (out.indexOf(slot) < 0) out.push(slot);
-    out.sort((a, b) => a - b);
-    return out;
-  }
-
-  function toast(text) {
-    if (text && GW.hud && typeof GW.hud.toast === "function") GW.hud.toast(text, 1600);
-  }
-
-  function flash(text) {
-    if (text && GW.hud && typeof GW.hud.flash === "function") GW.hud.flash(text, 1400);
-  }
-
-  // COPY.prompt with English fallbacks for the six new v0.7.2 keys.
-  function P(key) {
-    const prompts = (COPY && COPY.prompt) || {};
-    const value = prompts[key];
-    if (typeof value === "string" && value) return value;
-    return NEW_PROMPTS[key] || "";
-  }
-
-  // ---------------------------------------------------------------------------
-  // Tech board (Lead-owned canvas): prompts come from COPY through the board.
-  // ---------------------------------------------------------------------------
-
-  function boardPromptFor(nodeId) {
-    if (!nodeId || !state) return "";
-    const board = boardApi();
-    if (typeof board.promptFor !== "function") return "";
-    return call(board, "promptFor", state, nodeId) || "";
-  }
-
-  // ---------------------------------------------------------------------------
-  // Timing: frozen v0.7.2 keys, scaled by GW.core.actionDuration (gloves/sugar).
-  // ---------------------------------------------------------------------------
-
-  function rawTiming(name, fallback) {
-    const keys = TIMING_KEYS[name] || [name + "Ms"];
-    for (const key of keys) {
-      const value = TIMINGS[key];
-      if (typeof value === "number" && isFinite(value) && value >= 0) return value;
+  function isCrateExposed(index) {
+    if (!Number.isInteger(index) || index < 0) return false;
+    if (GW.core && typeof GW.core.isExposed === "function") {
+      const value = call(GW.core, "isExposed", data(), index);
+      if (typeof value === "boolean") return value;
     }
-    const fromRig = call(rigApi(), "getActionDuration", name);
-    if (typeof fromRig === "number" && fromRig > 0) return fromRig;
-    return typeof fallback === "number" ? fallback : 400;
-  }
-
-  function scaledMs(baseMs) {
-    let ms = baseMs;
-    if (GW.core && typeof GW.core.actionDuration === "function") {
-      const value = call(GW.core, "actionDuration", state, baseMs);
-      if (typeof value === "number" && isFinite(value) && value > 0) ms = value;
+    const rig = rigApi();
+    if (typeof rig.isCrateExposed === "function") {
+      const value = call(rig, "isCrateExposed", index);
+      if (typeof value === "boolean") return value;
     }
-    return Math.max(60, ms);
+    return false;
   }
 
-  function worldActionMult() {
-    const info = derived();
-    const anim = typeof info.animTimeMult === "number" ? info.animTimeMult : 1;
-    const action = typeof info.actionTimeMult === "number" ? info.actionTimeMult : 1;
-    return Math.max(0.05, anim * action);
+  function crateBoxCount(index) {
+    const d = data();
+    if (!Number.isInteger(index) || index < 0 || !d || !Array.isArray(d.pile)) return 0;
+    const value = d.pile[index];
+    return typeof value === "number" && isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
   }
 
-  function syncWorldSpeed() {
-    const mult = worldActionMult();
-    if (Math.abs(mult - lastSpeedMult) < 0.005) return;
-    lastSpeedMult = mult;
-    call(rigApi(), "setActionSpeed", mult);
-    const api = objectsApi();
-    if (typeof api.setActionTimeScale === "function") call(api, "setActionTimeScale", mult);
+  function tableBoxAt(slot) {
+    const d = data();
+    if (!Number.isInteger(slot) || slot < 0 || !d || !Array.isArray(d.table)) return null;
+    return d.table[slot] && typeof d.table[slot] === "object" ? d.table[slot] : null;
   }
 
-  // The held-box model is a rig overlay driven by the hand count (docs/10 §4).
-  function syncHeldVisual() {
-    const count = handCount();
-    if (count === lastHeldCount) return;
-    lastHeldCount = count;
-    call(rigApi(), "setHandCount", count);
+  function freeTableSlot() {
+    if (GW.core && typeof GW.core.freeSlot === "function") {
+      const value = call(GW.core, "freeSlot", state);
+      if (Number.isInteger(value)) return value;
+      if (value === null) return null;
+    }
+    const d = data();
+    if (!d || !Array.isArray(d.table)) return null;
+    const stacks = stacksList();
+    for (let slot = 0; slot < TABLE_SLOTS; slot += 1) {
+      if (d.table[slot]) continue;
+      let occupied = false;
+      for (let i = 0; i < stacks.length; i += 1) {
+        const st = stacks[i];
+        if (st && st.slot === slot && stackCount(i) > 0) {
+          occupied = true;
+          break;
+        }
+      }
+      if (!occupied) return slot;
+    }
+    return null;
   }
 
-  function getPressStrikeRaw() {
-    const value = call(rigApi(), "getPressStrikeMs");
-    if (typeof value === "number" && value > 0) return value;
-    return rawTiming("press", 1050);
+  function goldenVisible() {
+    const status = call(rigApi(), "getGoldenState");
+    if (status && typeof status.visible === "boolean") return status.visible;
+    const golden = call(rigApi(), "getGolden");
+    return !!(golden && golden.visible);
+  }
+
+  function goldenSpawned() {
+    const d = data();
+    if (d && d.huntGolden === 1) return true;
+    return goldenVisible();
   }
 
   // ---------------------------------------------------------------------------
-  // Player controller (same movement model as M1-M3)
+  // Layout helpers (table plane, conveyor dock, tray validity)
+  // ---------------------------------------------------------------------------
+
+  function tableRect() {
+    const world = GW.world || {};
+    if (world.tableRect) return world.tableRect;
+    const table = L.table || { length: 8.4, width: 1.6 };
+    const center = table.center || { x: 0.9, z: 0.6 };
+    return {
+      minX: center.x - table.length / 2,
+      maxX: center.x + table.length / 2,
+      minZ: center.z - table.width / 2,
+      maxZ: center.z + table.width / 2,
+    };
+  }
+
+  function tableTopY() {
+    const world = GW.world || {};
+    if (typeof world.tableTopY === "number") return world.tableTopY;
+    return (L.table && typeof L.table.topY === "number" && L.table.topY) || 0.95;
+  }
+
+  function inZone(x, z, zone, margin) {
+    if (!zone || typeof x !== "number" || typeof z !== "number") return false;
+    const m = margin || 0;
+    return x >= zone.minX - m && x <= zone.maxX + m && z >= zone.minZ - m && z <= zone.maxZ + m;
+  }
+
+  function conveyorZone() {
+    const rig = rigApi();
+    if (typeof rig.getConveyorZone === "function") {
+      const zone = call(rig, "getConveyorZone");
+      if (zone && typeof zone.minX === "number") return zone;
+    }
+    const world = GW.world || {};
+    if (world.zones && world.zones.conveyor) return world.zones.conveyor;
+    if (world.conveyorZone) return world.conveyorZone;
+    const dock = CONVEYOR.dock || { w: 0.9, d: 0.56 };
+    const w = numOr(dock.w, 0.9);
+    const d = numOr(dock.d, 0.56);
+    const cx = numOr(CONVEYOR.x, 4.6);
+    const cz = numOr(CONVEYOR.z, 0.6);
+    return { minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2, maxZ: cz + d / 2 };
+  }
+
+  function dockCenter() {
+    const rig = rigApi();
+    if (typeof rig.getConveyorDockPosition === "function") {
+      const pos = call(rig, "getConveyorDockPosition");
+      if (pos && typeof pos.x === "number" && typeof pos.z === "number") return { x: pos.x, z: pos.z };
+    }
+    return { x: numOr(CONVEYOR.x, 4.6), z: numOr(CONVEYOR.z, 0.6) };
+  }
+
+  function trayDocked() {
+    const rig = rigApi();
+    if (typeof rig.isTrayDocked === "function") {
+      const value = call(rig, "isTrayDocked");
+      if (typeof value === "boolean") return value;
+    }
+    const pos = trayPos();
+    if (!pos) return false;
+    return inZone(pos.x, pos.z, conveyorZone(), 0.02);
+  }
+
+  function aimTablePoint(fresh) {
+    if (fresh && fresh.point && typeof fresh.point.x === "number" && typeof fresh.point.z === "number") {
+      return { x: fresh.point.x, z: fresh.point.z };
+    }
+    if (!camera) return null;
+    if (typeof camera.updateMatrixWorld === "function") camera.updateMatrixWorld();
+    raycaster.setFromCamera(CENTER, camera);
+    aimPlane.constant = -tableTopY();
+    const point = raycaster.ray.intersectPlane(aimPlane, aimPoint);
+    if (!point) return null;
+    return { x: aimPoint.x, z: aimPoint.z };
+  }
+
+  function clampTablePoint(point) {
+    if (!point) return null;
+    const rect = tableRect();
+    return {
+      x: Math.max(rect.minX + INSET, Math.min(rect.maxX - INSET, point.x)),
+      z: Math.max(rect.minZ + INSET, Math.min(rect.maxZ - INSET, point.z)),
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Player controller (same movement model as v0.7.2)
   // ---------------------------------------------------------------------------
 
   function spawnPoint() {
@@ -558,14 +633,16 @@
   function resetPlayer() {
     if (!camera) return;
     const spawn = spawnPoint();
-    camera.position.set(spawn.x, L.player.eyeY, spawn.z);
+    const eyeY = (L.player && L.player.eyeY) || 1.6;
+    camera.position.set(spawn.x, eyeY, spawn.z);
     yaw = spawn.yaw;
     pitch = spawn.pitch;
     applyView();
   }
 
   function applyView() {
-    if (camera) camera.position.y = L.player.eyeY;
+    const eyeY = (L.player && L.player.eyeY) || 1.6;
+    if (camera) camera.position.y = eyeY;
     if (GW.world && typeof GW.world.setView === "function") {
       call(GW.world, "setView", yaw, pitch);
     } else if (camera) {
@@ -629,7 +706,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Crosshair raycast + occlusion picking (docs/12 §5)
+  // Crosshair raycast + occlusion picking (docs/14 §6)
   // ---------------------------------------------------------------------------
 
   function interactables() {
@@ -669,40 +746,54 @@
   function openBoxMapping(instanceId, userData) {
     let crateIndex = Number.isInteger(userData.crateIndex) ? userData.crateIndex : -1;
     let boxIndex = Number.isInteger(userData.boxIndex) ? userData.boxIndex : -1;
-    if (instanceId >= 0 && typeof rigApi().boxFromOpenInstance === "function") {
-      const mapped = call(rigApi(), "boxFromOpenInstance", instanceId);
+    const rig = rigApi();
+    if (instanceId >= 0 && typeof rig.boxFromOpenInstance === "function") {
+      const mapped = call(rig, "boxFromOpenInstance", instanceId);
       if (mapped && Number.isInteger(mapped.crateIndex)) {
         crateIndex = mapped.crateIndex;
         if (Number.isInteger(mapped.boxIndex)) boxIndex = mapped.boxIndex;
       }
     }
+    // docs/14 §6: the invisible crate-box proxy uses the stable id
+    // instanceId = crateIndex * boxesPerCrate + boxIndex.
+    if ((crateIndex < 0 || boxIndex < 0) && instanceId >= 0) {
+      crateIndex = Math.floor(instanceId / BOXES_PER_CRATE);
+      boxIndex = instanceId % BOXES_PER_CRATE;
+    }
     return { crateIndex, boxIndex };
   }
 
-  function pileMapping(instanceId, userData) {
-    let slot = Number.isInteger(userData.slot) ? userData.slot : -1;
-    let bit = Number.isInteger(userData.bit) ? userData.bit : Number.isInteger(userData.index) ? userData.index : -1;
-    if (instanceId >= 0 && typeof rigApi().pileFromInstance === "function") {
-      const mapped = call(rigApi(), "pileFromInstance", instanceId);
-      if (mapped && Number.isInteger(mapped.slot)) {
-        slot = mapped.slot;
-        if (Number.isInteger(mapped.bit)) bit = mapped.bit;
+  function stackIdOf(instanceId, userData) {
+    let id = Number.isInteger(userData.stackId) ? userData.stackId : -1;
+    if (id < 0 && Number.isInteger(userData.id)) id = userData.id;
+    const rig = rigApi();
+    if (id < 0 && instanceId >= 0) {
+      const names = ["stackFromInstance", "stackIdFromInstance", "stackFromProxy"];
+      for (const name of names) {
+        if (typeof rig[name] !== "function") continue;
+        const mapped = call(rig, name, instanceId);
+        if (Number.isInteger(mapped)) {
+          id = mapped;
+          break;
+        }
+        if (mapped && Number.isInteger(mapped.stackId)) {
+          id = mapped.stackId;
+          break;
+        }
       }
     }
-    return { slot, bit };
+    if (id < 0 && Number.isInteger(userData.index)) id = userData.index;
+    return id;
   }
 
-  function padMapping(instanceId, userData) {
-    let padSlot = Number.isInteger(userData.padSlot)
-      ? userData.padSlot
-      : Number.isInteger(userData.slot)
-        ? userData.slot
-        : -1;
-    if (instanceId >= 0 && typeof rigApi().padSlotFromInstance === "function") {
-      const mapped = call(rigApi(), "padSlotFromInstance", instanceId);
-      if (Number.isInteger(mapped)) padSlot = mapped;
+  function crateFromShell(instanceId, userData) {
+    const rig = rigApi();
+    if (instanceId >= 0 && typeof rig.crateIndexFromOpenInstance === "function") {
+      const mapped = call(rig, "crateIndexFromOpenInstance", instanceId);
+      if (Number.isInteger(mapped)) return mapped;
     }
-    return padSlot;
+    if (Number.isInteger(userData.crateIndex)) return userData.crateIndex;
+    return -1;
   }
 
   function normalizeHit(entry) {
@@ -712,12 +803,7 @@
     const node = info.node;
     const userData = (node && node.userData) || (entry.object && entry.object.userData) || {};
     const instanceId = Number.isInteger(entry.instanceId) ? entry.instanceId : -1;
-    const d = data();
-    let type = info.type;
-    // v0.7.1 rig calls the tabletop heap "chocolate"; v4 data only exists with
-    // tablePiles, so map the legacy type only when the v4 heap data is present.
-    if (type === "chocolate" && !(d && Array.isArray(d.tablePiles))) return null;
-    if (type === "chocolate") type = "pile-chocolate";
+    const type = info.type;
     const value = {
       object: entry.object,
       node,
@@ -731,47 +817,47 @@
       uv: entry.uv || null,
       crateIndex: -1,
       boxIndex: -1,
+      stackId: -1,
       slot: -1,
-      bit: -1,
-      padSlot: -1,
       nodeId: null,
       exposed: false,
       crateOpen: false,
+      couldLookahead: false,
       occluderType: "",
       verdict: "",
     };
     if (type === "tech-board") {
       value.nodeId = call(boardApi(), "hitFromUV", entry.uv) || null;
     } else if (type === "crate-pile") {
-      const mapped = call(rigApi(), "crateIndexFromInstance", instanceId);
-      const index = Number.isInteger(mapped) ? mapped : -1;
-      value.crateIndex = index;
-      if (index >= 0) {
-        value.exposed = isCrateExposed(index);
-        value.crateOpen = isCrateOpen(index);
+      const rig = rigApi();
+      const mapped = typeof rig.crateIndexFromInstance === "function"
+        ? call(rig, "crateIndexFromInstance", instanceId)
+        : null;
+      value.crateIndex = Number.isInteger(mapped) ? mapped : instanceId;
+      if (value.crateIndex >= 0) {
+        value.exposed = isCrateExposed(value.crateIndex);
+        value.crateOpen = isCrateOpen(value.crateIndex);
       }
     } else if (type === "crate-box") {
       const mapping = openBoxMapping(instanceId, userData);
       value.crateIndex = mapping.crateIndex;
       value.boxIndex = mapping.boxIndex;
-      // The select policy reads these flags off the hit first; an open crate's
-      // box is only a target while that crate is actually open and non-empty.
       if (mapping.crateIndex >= 0) {
         value.exposed = true;
         value.crateOpen = isCrateOpen(mapping.crateIndex);
       }
     } else if (type === "table-box") {
       value.slot = Number.isInteger(userData.slot) ? userData.slot : -1;
-    } else if (type === "pile-chocolate") {
-      const mapping = pileMapping(instanceId, userData);
-      value.slot = mapping.slot;
-      value.bit = mapping.bit;
-    } else if (type === "wrapped-chocolate") {
-      value.padSlot = padMapping(instanceId, userData);
-    } else if (type === "tear-pad") {
-      value.slot = 0;
+    } else if (type === "table-stack") {
+      value.stackId = stackIdOf(instanceId, userData);
+      const st = stackById(value.stackId);
+      if (st) value.slot = Number.isInteger(st.slot) ? st.slot : -1;
     } else if (type === "occluder") {
       value.occluderType = typeof userData.occluder === "string" ? userData.occluder : "";
+      if (value.occluderType === "shell") {
+        value.crateIndex = crateFromShell(instanceId, userData);
+        value.couldLookahead = value.crateIndex >= 0;
+      }
     }
     return value;
   }
@@ -779,69 +865,84 @@
   function selectionContext() {
     const d = data() || {};
     const info = derived();
-    const hand = handCount();
+    const handNow = handCount();
     const trayNow = trayCount();
-    const padNow = padCount();
     return {
       state,
       data: d,
       derived: info,
-      hand,
-      handCount: hand,
+      hand: handNow,
+      handCount: handNow,
       handCapacity: handCapacity(),
-      handFull: hand >= handCapacity(),
-      table: Array.isArray(d.table) ? d.table : [],
-      tablePiles: Array.isArray(d.tablePiles) ? d.tablePiles : [],
-      tearPad: d.tearPad || null,
-      padSlots: padSlotsArray(),
-      pile: Array.isArray(d.pile) ? d.pile : [],
-      openCrates: openCrateList(),
+      handFull: handNow >= handCapacity(),
+      handChocolates: { count: handChocolateCount(), wrapped: handWrappedCount() },
+      handChocolateState: handChocolateState(),
+      handItems: handItems().slice(),
+      trayUnlocked: trayUnlocked(),
       trayCount: trayNow,
       trayCapacity: trayCapacity(),
       trayFull: trayNow >= trayCapacity(),
-      padCount: padNow,
-      padCapacity: padCapacity(),
-      padFull: padNow >= padCapacity(),
+      trayDocked: trayDocked(),
+      table: Array.isArray(d.table) ? d.table : [],
+      stacks: stacksSnapshot(),
+      stackList: stacksList(),
+      stackCount: function (stackId) {
+        return stackCount(stackId);
+      },
+      stackExists: function (stackId) {
+        return !!stackById(stackId) && stackCount(stackId) > 0;
+      },
+      stackWrapped: function (stackId) {
+        return stackWrapped(stackId);
+      },
+      stackAt: function (stackId) {
+        const st = stackById(stackId);
+        if (!st) return null;
+        return { slot: st.slot, wrapped: st.wrapped, count: stackCount(stackId) };
+      },
+      pile: Array.isArray(d.pile) ? d.pile : [],
+      openCrates: openCrateList(),
       pouring: pouringSlots(),
       pouringSlots: pouringSlots(),
       isSlotPouring,
       isCrateOpen,
       isExposed: isCrateExposed,
-      pileCount: tablePileCount,
       crateBoxCount,
-      pileCounts: pileCountsArray(),
-      pileHasBit,
-      padHasSlot,
-      // Instance mappers for GW.core.select when a hit has no resolved ids.
-      crateIndexFromInstance: function (id) {
-        return call(rigApi(), "crateIndexFromInstance", id);
+      pileHasBit: function () {
+        return false; // v0.7.3 stacks are addressed by stackId, not per-bit
       },
-      boxFromOpenInstance: function (id) {
-        return call(rigApi(), "boxFromOpenInstance", id);
-      },
-      pileFromInstance: function (id) {
-        return call(rigApi(), "pileFromInstance", id);
-      },
-      padSlotFromInstance: function (id) {
-        return call(rigApi(), "padSlotFromInstance", id);
-      },
+      pryProgress,
+      pryNeeded: pryNeeded(),
+      crowbar: hasNode("t1-crowbar"),
+      canPry: true,
       goldenVisible: goldenVisible(),
       goldenSpawned: goldenSpawned(),
       goldenClaimed,
-      pressInFlight,
       sugarActive: sugarActive(),
       challenge: d.challenge,
       nodes: Array.isArray(d.nodes) ? d.nodes : [],
       hasNode,
       has: hasNode,
       mode: "look",
+      crateIndexFromInstance: function (id) {
+        const rig = rigApi();
+        return typeof rig.crateIndexFromInstance === "function" ? call(rig, "crateIndexFromInstance", id) : id;
+      },
+      boxFromOpenInstance: function (id) {
+        return openBoxMapping(id, {});
+      },
+      stackFromInstance: function (id) {
+        const rig = rigApi();
+        if (typeof rig.stackFromInstance === "function") return call(rig, "stackFromInstance", id);
+        return null;
+      },
     };
   }
 
-  // Local fallback of docs/12 §5 exactly: target / blocker / ignore per hit.
+  // Local fallback of docs/14 §6: first target wins, first blocker stops, shell
+  // lookahead prefers a crate-box proxy inside the same crate.
   function classifyLocal(item) {
     const type = item.type;
-    const d = data() || {};
     if (type === "crate-pile") {
       if (!Number.isInteger(item.crateIndex) || item.crateIndex < 0) return "blocker";
       if (item.crateOpen || isCrateOpen(item.crateIndex)) return "blocker";
@@ -853,41 +954,48 @@
         item.crateIndex >= 0 &&
         item.boxIndex >= 0 &&
         isCrateOpen(item.crateIndex) &&
-        crateBoxCount(item.crateIndex) > 0;
+        crateBoxCount(item.crateIndex) > item.boxIndex;
       return valid ? "target" : "blocker";
     }
     if (type === "table-box") {
-      const box = Array.isArray(d.table) && item.slot >= 0 ? d.table[item.slot] : null;
-      return box ? "target" : "blocker";
+      if (!Number.isInteger(item.slot) || item.slot < 0) return "blocker";
+      if (isSlotPouring(item.slot)) return "ignore"; // docs/14 §6: pouring boxes are inert
+      return tableBoxAt(item.slot) ? "target" : "blocker";
     }
-    if (type === "pile-chocolate") {
-      if (item.slot < 0 || item.bit < 0) return "ignore";
-      if (!pileHasBit(item.slot, item.bit)) return "ignore";
-      if (isSlotPouring(item.slot)) return "ignore"; // pouring heaps are inert
-      return "target";
+    if (type === "table-stack") {
+      if (!Number.isInteger(item.stackId) || item.stackId < 0) return "ignore";
+      const st = stackById(item.stackId);
+      if (st && Number.isInteger(st.slot) && isSlotPouring(st.slot)) return "ignore";
+      return stackCount(item.stackId) > 0 ? "target" : "ignore";
     }
-    if (type === "wrapped-chocolate") {
-      return item.padSlot >= 0 && padHasSlot(item.padSlot) ? "target" : "ignore";
-    }
-    if (type === "tear-pad" || type === "tray" || type === "press" || type === "tech-board") {
-      return "target";
-    }
+    if (type === "tray") return "target";
+    if (type === "conveyor") return "target";
     if (type === "golden") return goldenSpawned() ? "target" : "ignore";
+    if (type === "tech-board") return "target";
     if (type === "table") return handCount() > 0 ? "target" : "blocker";
     if (type === "occluder") return "blocker";
     return "ignore";
   }
 
+  function verdictOf(result) {
+    if (typeof result === "string") return result;
+    if (result && typeof result === "object") {
+      const verdict = typeof result.verdict === "string" ? result.verdict : result.kind;
+      if (verdict === "target" || verdict === "blocker" || verdict === "ignore") return verdict;
+      if (verdict === "blocked") return "blocker";
+      if (verdict === "none") return "ignore";
+      if (result.target === true) return "target";
+    }
+    return "";
+  }
+
+  // docs/14 §4: GW.core.select owns the v0.7.3 policy; the local fallback above
+  // is only used while the rules layer is absent so the layer never goes inert.
   function classifyVerdict(item, ctx) {
     const select = GW.core && GW.core.select;
     if (select && typeof select.classify === "function") {
-      const value = call(select, "classify", item, ctx || selectionContext());
-      if (value === "target" || value === "blocker" || value === "ignore") return value;
-      if (value && typeof value === "object") {
-        const verdict = typeof value.verdict === "string" ? value.verdict : value.kind;
-        if (verdict === "target" || verdict === "blocker" || verdict === "ignore") return verdict;
-        if (value.target === true) return "target";
-      }
+      const verdict = verdictOf(call(select, "classify", item, ctx || selectionContext()));
+      if (verdict === "target" || verdict === "blocker" || verdict === "ignore") return verdict;
     }
     return classifyLocal(item);
   }
@@ -899,39 +1007,22 @@
     return { hit: hits[index], index, blocked: false, blockedBy: "", occluderType: "" };
   }
 
-  // Accept whatever shape GW.core.select.pick() returns (rules-dev owns it):
-  // number, {index}, {hit}, or the landed v4 shape
-  // {verdict:"target"|"blocked"|"none", index, hit, target, blocked, blockedBy,
-  //  occluderType} where blockedBy is a classify object.
   function interpretSelection(result, hits) {
     if (result === null || result === undefined) return null;
-    if (typeof result === "number") {
-      return selectionFromIndex(result, hits);
-    }
+    if (typeof result === "number") return selectionFromIndex(result, hits);
     if (typeof result !== "object") return null;
-    const verdict =
-      typeof result.verdict === "string"
-        ? result.verdict
-        : typeof result.kind === "string"
-          ? result.kind
-          : typeof result.blocked === "boolean"
-            ? result.blocked
-              ? "blocked"
-              : "target"
-            : "";
+    const verdict = verdictOf(result);
     let built = null;
     if (verdict === "target") {
       const candidate = result.hit || null;
-      if (typeof result.index === "number" && result.index >= 0) {
-        built = selectionFromIndex(result.index, hits);
-      }
+      if (typeof result.index === "number" && result.index >= 0) built = selectionFromIndex(result.index, hits);
       if (!built && candidate && typeof candidate === "object") {
         const index = hits.indexOf(candidate);
         if (index >= 0) built = { hit: candidate, index, blocked: false, blockedBy: "", occluderType: "" };
       }
       if (!built || !built.hit) return null;
       built.blocked = false;
-    } else if (verdict === "blocked") {
+    } else if (verdict === "blocker") {
       built = {
         hit: null,
         index: typeof result.index === "number" ? result.index : -1,
@@ -939,28 +1030,23 @@
         blockedBy: "",
         occluderType: "",
       };
-    } else if (verdict === "none") {
-      return { hit: null, index: -1, blocked: false, blockedBy: "", occluderType: "" };
+    } else if (verdict === "ignore") {
+      return null;
     } else {
-      // Legacy {index} / {hit} payloads without an explicit verdict.
       if (typeof result.index === "number") built = selectionFromIndex(result.index, hits);
-      if (!built && result.hit && typeof result.hit === "object") {
-        const index = hits.indexOf(result.hit);
-        built = { hit: result.hit, index, blocked: !!result.blocked, blockedBy: "", occluderType: "" };
-      }
       if (!built) return null;
       if (typeof result.blocked === "boolean") built.blocked = result.blocked && !built.hit;
     }
     if (built.blocked) {
       built.hit = null;
-      const blockedBy = result.blockedBy;
-      if (blockedBy && typeof blockedBy === "object") {
-        built.blockedBy = String(blockedBy.type || blockedBy.verdict || blockedBy.reason || "");
-        if (typeof blockedBy.occluderType === "string" && blockedBy.occluderType) {
-          built.occluderType = blockedBy.occluderType;
+      const blockedByValue = result.blockedBy;
+      if (blockedByValue && typeof blockedByValue === "object") {
+        built.blockedBy = String(blockedByValue.type || blockedByValue.verdict || blockedByValue.reason || "");
+        if (typeof blockedByValue.occluderType === "string" && blockedByValue.occluderType) {
+          built.occluderType = blockedByValue.occluderType;
         }
-      } else if (typeof blockedBy === "string") {
-        built.blockedBy = blockedBy;
+      } else if (typeof blockedByValue === "string") {
+        built.blockedBy = blockedByValue;
       }
       if (!built.occluderType && typeof result.occluderType === "string" && result.occluderType) {
         built.occluderType = result.occluderType;
@@ -969,14 +1055,7 @@
     return built;
   }
 
-  function selectHit(hits, ctx) {
-    const select = GW.core && GW.core.select;
-    if (select && typeof select.pick === "function") {
-      const result = call(select, "pick", hits, ctx);
-      const interpreted = interpretSelection(result, hits);
-      if (interpreted) return interpreted;
-    }
-    // Pure fallback loop (identical to contract §5).
+  function selectLocal(hits, ctx) {
     for (let index = 0; index < hits.length; index += 1) {
       const item = hits[index];
       item.verdict = classifyVerdict(item, ctx);
@@ -984,11 +1063,24 @@
         return { hit: item, index, blocked: false, blockedBy: "", occluderType: "" };
       }
       if (item.verdict === "blocker") {
+        // docs/14 §6 shell lookahead: if this shell is the nearest hit but a
+        // crate-box proxy of the SAME crate follows, prefer the box.
+        if (item.type === "occluder" && item.occluderType === "shell" && item.couldLookahead) {
+          for (let next = index + 1; next < hits.length; next += 1) {
+            const candidate = hits[next];
+            if (candidate.type !== "crate-box") continue;
+            if (candidate.crateIndex !== item.crateIndex) continue;
+            candidate.verdict = classifyVerdict(candidate, ctx);
+            if (candidate.verdict === "target") {
+              return { hit: candidate, index: next, blocked: false, blockedBy: "", occluderType: "" };
+            }
+          }
+        }
         return {
           hit: null,
           index,
           blocked: true,
-          blockedBy: item.type,
+          blockedBy: item.occluderType || item.type,
           occluderType: item.occluderType || "",
         };
       }
@@ -996,10 +1088,20 @@
     return { hit: null, index: -1, blocked: false, blockedBy: "", occluderType: "" };
   }
 
+  function selectHit(hits, ctx) {
+    const select = GW.core && GW.core.select;
+    if (select && typeof select.pick === "function") {
+      const interpreted = interpretSelection(call(select, "pick", hits, ctx), hits);
+      if (interpreted && (interpreted.hit || interpreted.blocked)) return interpreted;
+    }
+    return selectLocal(hits, ctx);
+  }
+
   function raycastNow() {
     if (!camera) return null;
-    camera.position.y = L.player.eyeY;
-    camera.updateMatrixWorld();
+    const eyeY = (L.player && L.player.eyeY) || 1.6;
+    camera.position.y = eyeY;
+    if (typeof camera.updateMatrixWorld === "function") camera.updateMatrixWorld();
     raycaster.setFromCamera(CENTER, camera);
     raycaster.far = RANGE;
     refreshRigState(true);
@@ -1028,7 +1130,6 @@
       if (hits.length >= MAX_RAY_HITS) break;
     }
     const ctx = selectionContext();
-    // hitOrder = the first 5 ray hits with their verdicts (docs/12 §5).
     for (let i = 0; i < hits.length && hitOrder.length < MAX_HIT_ORDER; i += 1) {
       const item = hits[i];
       item.verdict = classifyVerdict(item, ctx);
@@ -1036,14 +1137,12 @@
         type: item.type,
         distance: typeof item.distance === "number" ? Math.round(item.distance * 1000) / 1000 : 0,
         instanceId: item.instanceId,
+        stackId: item.stackId,
         slot: item.slot,
-        bit: item.bit,
-        padSlot: item.padSlot,
         crateIndex: item.crateIndex,
         boxIndex: item.boxIndex,
         exposed: item.exposed,
         crateOpen: item.crateOpen,
-        pileCount: item.crateIndex >= 0 ? crateBoxCount(item.crateIndex) : -1,
         occluder: item.occluderType,
         verdict: item.verdict,
       });
@@ -1054,6 +1153,13 @@
     blockedBy = blocked ? selection.blockedBy || "" : "";
     occluderType = blocked ? selection.occluderType || "" : "";
     return hit;
+  }
+
+  function syncBoardHover(nodeId) {
+    const next = nodeId || null;
+    if (next === lastBoardHover) return;
+    lastBoardHover = next;
+    call(boardApi(), "setHover", next);
   }
 
   function setHighlight(node, on, instanceId) {
@@ -1070,21 +1176,13 @@
     if (type === "crate-pile") call(rig, "setCrateHighlight", instanceId, on);
     else if (type === "table-box") call(rig, "setTableBoxHighlight", userData.slot, on);
     else if (type === "tray") call(rig, "setTrayHighlight", on);
-    else if (type === "press") call(rig, "setPressHighlight", on);
     else if (type === "golden") call(rig, "setGoldenHighlight", on);
-  }
-
-  function syncBoardHover(nodeId) {
-    const next = nodeId || null;
-    if (next === lastBoardHover) return;
-    lastBoardHover = next;
-    call(boardApi(), "setHover", next);
   }
 
   function hoverInstanceOf(found) {
     if (!found) return -1;
     if (found.type === "crate-pile" || found.type === "crate-box") return found.instanceId;
-    if (found.type === "pile-chocolate" || found.type === "wrapped-chocolate") return found.instanceId;
+    if (found.type === "table-stack") return found.instanceId;
     return -1;
   }
 
@@ -1118,8 +1216,24 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Timers + per-target settle (pour slot, press piston)
+  // Timers + per-target settle (pour slot, pry crate).  No global action lock.
   // ---------------------------------------------------------------------------
+
+  const TIMING_KEYS = {
+    pryPanel: ["pryPanelMs"],
+    pryShake: ["pryShakeMs"],
+    prySettle: ["prySettleMs"],
+    pour: ["pourMs"],
+    takeBox: ["takeBoxMs"],
+    placeBox: ["placeBoxMs"],
+    unwrap: ["unwrapMs"],
+    dropArc: ["dropArcMs"],
+    eat: ["eatMs"],
+    buy: ["buyMs"],
+    trayDock: ["trayDockMs"],
+    conveyorOpen: ["conveyorOpenMs"],
+    conveyorRun: ["conveyorRunMs"],
+  };
 
   function schedule(delayMs, callback) {
     timers.push({ leftMs: Math.max(0, delayMs || 0), callback });
@@ -1137,6 +1251,40 @@
         // A late callback must never break the frame loop.
       }
     }
+  }
+
+  function rawTiming(name, fallback) {
+    const keys = TIMING_KEYS[name] || [name + "Ms"];
+    for (const key of keys) {
+      const value = TIMINGS[key];
+      if (typeof value === "number" && isFinite(value) && value >= 0) return value;
+    }
+    return typeof fallback === "number" ? fallback : 400;
+  }
+
+  function scaledMs(baseMs) {
+    let ms = baseMs;
+    if (GW.core && typeof GW.core.actionDuration === "function") {
+      const value = call(GW.core, "actionDuration", state, baseMs);
+      if (typeof value === "number" && isFinite(value) && value > 0) ms = value;
+    }
+    return Math.max(60, ms);
+  }
+
+  function worldActionMult() {
+    const info = derived();
+    const anim = typeof info.animTimeMult === "number" ? info.animTimeMult : 1;
+    const action = typeof info.actionTimeMult === "number" ? info.actionTimeMult : 1;
+    return Math.max(0.05, anim * action);
+  }
+
+  function syncWorldSpeed() {
+    const mult = worldActionMult();
+    if (Math.abs(mult - lastSpeedMult) < 0.005) return;
+    lastSpeedMult = mult;
+    call(rigApi(), "setActionSpeed", mult);
+    const api = objectsApi();
+    if (typeof api.setActionTimeScale === "function") call(api, "setActionTimeScale", mult);
   }
 
   function beginPourSettle(slot) {
@@ -1164,114 +1312,169 @@
     }
   }
 
-  function creditPress() {
-    if (pressCredited) return;
-    pressCredited = true;
-    const result = call(pileApi(), "recycleTray", state);
-    if (!result || !result.ok) {
-      const viaEconomy = call(GW.core, "recycleTray", state);
-      if (viaEconomy && viaEconomy.ok) call(rigApi(), "setTrayCount", 0);
-      forcedRay = true;
-      return;
+  function pouringSlots() {
+    const out = [];
+    for (const entry of pouring) if (out.indexOf(entry.slot) < 0) out.push(entry.slot);
+    const info = refreshRigState();
+    const list = info && Array.isArray(info.pouring) ? info.pouring : [];
+    for (const item of list) {
+      const slot = typeof item === "number" ? item : item && item.slot;
+      if (Number.isInteger(slot) && out.indexOf(slot) < 0) out.push(slot);
     }
-    call(rigApi(), "setTrayCount", 0);
-    forcedRay = true;
+    out.sort((a, b) => a - b);
+    return out;
+  }
+
+  function isSlotPouring(slot) {
+    if (!Number.isInteger(slot) || slot < 0) return false;
+    for (const entry of pouring) if (entry.slot === slot) return true;
+    const rig = rigApi();
+    if (typeof rig.isSlotPouring === "function") {
+      const value = call(rig, "isSlotPouring", slot);
+      if (typeof value === "boolean") return value;
+    }
+    return pouringSlots().indexOf(slot) >= 0;
+  }
+
+  function beginPrySettle(crateIndex) {
+    if (!Number.isInteger(crateIndex) || crateIndex < 0) return;
+    const ms = scaledMs(rawTiming("prySettle", 300));
+    let entry = null;
+    for (const item of prySettles) if (item.crateIndex === crateIndex) entry = item;
+    if (!entry) prySettles.push({ crateIndex, leftMs: ms });
+    else entry.leftMs = ms;
+  }
+
+  function updatePrySettles(dtMs) {
+    if (!prySettles.length) return;
+    for (let i = prySettles.length - 1; i >= 0; i -= 1) {
+      const entry = prySettles[i];
+      entry.leftMs -= dtMs;
+      if (entry.leftMs > 0) continue;
+      prySettles.splice(i, 1);
+      forcedRay = true;
+    }
+  }
+
+  function isPrySettling(crateIndex) {
+    for (const entry of prySettles) if (entry.crateIndex === crateIndex) return true;
+    return false;
   }
 
   // ---------------------------------------------------------------------------
-  // LEFT actions —dispatched synchronously into the core (same frame)
+  // LEFT actions — dispatched synchronously into the core (same frame)
   // ---------------------------------------------------------------------------
 
   function startPry(crateIndex) {
     if (!state) return false;
     if (!Number.isInteger(crateIndex) || crateIndex < 0) return false;
-    const pile = pileApi();
-    if (!pile || typeof pile.openCrate !== "function") return false;
-    if (isCrateOpen(crateIndex)) return false; // already open: no auto-close, no re-open
-    const opened = call(pile, "openCrate", state, crateIndex);
-    if (!opened || !opened.ok) return false;
-    noteAction();
-    call(rigApi(), "openCrate", crateIndex);
-    syncHeldVisual();
-    const crowbar = hasNode("t1-crowbar");
-    if (crowbar && handCount() < handCapacity()) {
-      const taken = call(pile, "takeBox", state, crateIndex);
-      if (taken && taken.ok) {
-        syncHeldVisual();
-        const delay = Math.max(120, scaledMs(rawTiming("pryPanel", 1200)) * 0.45);
-        schedule(delay, () => {
-          rigCall(["takeBoxVisual"], [crateIndex, -1]);
-          forcedRay = true;
-        });
-      } else if (taken && taken.reason === "handFull") {
-        toast(P("handFull"));
-      }
-    }
-    forcedRay = true;
-    return true;
-  }
-
-  // Left click on wrapped chocolate / tear pad: pad slot -> bare tray (640 ms tear).
-  function startUnwrapFromPad(fresh) {
-    if (!state) return false;
-    if (padCount() <= 0) return false;
-    if (trayCount() >= trayCapacity()) {
-      toast(P("trayFull"));
+    if (isCrateOpen(crateIndex)) return false;
+    if (isPrySettling(crateIndex)) return false;
+    const needed = pryNeeded();
+    const result = coreCall("pryCrate", state, crateIndex);
+    if (!okResult(result)) {
+      const reason = reasonOf(result);
+      if (reason === "settle" || reason === "busy") return false;
       return false;
     }
-    const padSlot = fresh && fresh.padSlot >= 0 ? fresh.padSlot : firstPadSlot();
-    if (padSlot < 0) return false;
-    const pile = pileApi();
-    if (!pile || typeof pile.unwrapFromPad !== "function") return false;
-    let result;
-    if (isCoreV4()) {
-      result = call(pile, "unwrapFromPad", state, padSlot);
+    noteAction();
+    forcedRay = true;
+    beginPrySettle(crateIndex);
+    const opened = !!(result && result.opened === true) || isCrateOpen(crateIndex);
+    const progress = Math.max(
+      1,
+      Math.floor(numOr(result && result.progress, numOr(result && result.hits, opened ? needed : pryProgress(crateIndex) + 1)))
+    );
+    const need = Math.max(1, Math.floor(numOr(result && result.needed, needed)));
+    if (opened) {
+      rigCall(["openCrate"], [crateIndex]);
     } else {
-      // Transitional v0.7.1 shape (count) until rules-dev lands v4: unwrap one.
-      result = call(pile, "unwrapFromPad", state, 1);
+      rigCall(["rattlePanelVisual", "rattlePanel", "pryPanelVisual"], [crateIndex, progress, need]);
     }
-    if (!result || !result.ok) {
-      if (result && result.reason === "trayFull") toast(P("trayFull"));
+    return true;
+  }
+
+  function startTakeBox(crateIndex, boxIndex) {
+    if (!state) return false;
+    if (handCount() >= handCapacity()) {
+      toast(P("handFull"));
+      return false;
+    }
+    const result = coreCall("takeBox", state, crateIndex);
+    if (!okResult(result)) {
+      if (reasonOf(result) === "handFull") toast(P("handFull"));
       return false;
     }
     noteAction();
-    const info = {
-      padSlot,
-      trayCount: typeof result.tray === "number" ? result.tray : trayCount(),
-      golden: !!result.golden,
-      count: 1,
-    };
-    const handled = rigCall(["unwrapFromPadVisual", "tearFromPad", "startUnwrapFromPad"], [info]);
-    if (handled !== true) {
-      rigCall(["setPadSlots"], [padSlotsArray()]);
-      call(rigApi(), "setTrayCount", trayCount());
-    }
+    forcedRay = true;
+    rigCall(["takeBoxVisual"], [crateIndex, Number.isInteger(boxIndex) ? boxIndex : -1]);
+    return true;
+  }
+
+  function startPourBox(slot) {
+    if (!state) return false;
+    if (!Number.isInteger(slot) || slot < 0 || slot >= TABLE_SLOTS) return false;
+    if (isSlotPouring(slot)) return false;
+    if (!tableBoxAt(slot)) return false;
+    const result = coreCall("pourBox", state, slot);
+    if (!okResult(result)) return false;
+    noteAction();
+    rigCall(["pourBox", "pourBoxVisual", "pourTableBox"], [slot]);
+    beginPourSettle(slot);
     forcedRay = true;
     return true;
   }
 
-  function startEat() {
+  function startPlaceBox() {
+    if (!state) return false;
+    if (handBoxCount() <= 0) return false;
+    const slot = freeTableSlot();
+    if (slot === null || slot === undefined) {
+      toast(P("tableFull"));
+      return false;
+    }
+    const result = coreCall("placeBox", state, slot);
+    if (!okResult(result)) {
+      const reason = reasonOf(result);
+      if (reason === "occupied" || reason === "slot") toast(P("tableFull"));
+      return false;
+    }
+    noteAction();
+    forcedRay = true;
+    const handled = rigCall(["placeBoxVisual"], [slot]);
+    if (handled !== true) call(rigApi(), "syncTable", state);
+    return true;
+  }
+
+  function startEat(kind, stackId) {
     if (!state) return false;
     if (sugarActive()) {
       toast(P("eatBlocked"));
       return false;
     }
-    if (trayCount() <= 0) return false;
-    const result = call(GW.core, "eat", state) || call(pileApi(), "eatFromTray", state);
-    if (!result || !result.ok) {
-      if (result && result.reason === "sugarActive") toast(P("eatBlocked"));
+    if (kind === "tray" && (!trayUnlocked() || trayCount() <= 0)) return false;
+    if (kind === "stack" && stackCount(stackId) <= 0) return false;
+    const source = kind === "stack" ? { kind: "stack", stackId } : { kind: "tray" };
+    const result = coreCall("eatChocolate", state, source);
+    if (!okResult(result)) {
+      const reason = reasonOf(result);
+      if (reason === "sugarActive") toast(P("eatBlocked"));
+      else if (reason === "wrapped") toast(P("unwrapFirst"));
       return false;
     }
     noteAction();
-    rigCall(["eatFromTrayVisual"]);
     forcedRay = true;
+    rigCall(["eatChocolateVisual"], [{ source: kind, stackId: Number.isInteger(stackId) ? stackId : -1 }]);
     return true;
   }
 
   function buyTechBoard(nodeId) {
     if (!nodeId || !state) return false;
     const core = GW.core;
-    if (!core || typeof core.buyNode !== "function") return false;
+    if (!core || typeof core.buyNode !== "function") {
+      noteApiGap("core.buyNode");
+      return false;
+    }
     const failText = boardPromptFor(nodeId);
     const result = call(core, "buyNode", state, nodeId);
     if (result && result.ok) {
@@ -1285,17 +1488,11 @@
     return false;
   }
 
-  function goldenVisible() {
-    const status = call(rigApi(), "getGoldenState");
-    if (status && typeof status.visible === "boolean") return status.visible;
-    const golden = call(rigApi(), "getGolden");
-    return !!(golden && golden.visible);
-  }
-
-  function goldenSpawned() {
-    const d = data();
-    if (d && d.huntGolden === 1) return true;
-    return goldenVisible();
+  function boardPromptFor(nodeId) {
+    if (!nodeId || !state) return "";
+    const board = boardApi();
+    if (typeof board.promptFor !== "function") return "";
+    return call(board, "promptFor", state, nodeId) || "";
   }
 
   function claimGolden() {
@@ -1313,132 +1510,151 @@
   }
 
   // ---------------------------------------------------------------------------
-  // RIGHT actions —take box, pour, place box, drags
+  // RIGHT actions — pick/place chocolate stacks, boxes, pour, tray drag, conveyor
   // ---------------------------------------------------------------------------
 
-  function startTakeBox(crateIndex, boxIndex) {
+  function pickStack(stackId) {
     if (!state) return false;
-    const pile = pileApi();
-    if (!pile || typeof pile.takeBox !== "function") return false;
-    let crate = Number.isInteger(crateIndex) && crateIndex >= 0 ? crateIndex : -1;
-    if (crate < 0) {
-      const list = openCrateList();
-      crate = list.length ? list[0] : -1;
+    const st = stackById(stackId);
+    if (!st || stackCount(stackId) <= 0) return false;
+    const wrapped = st.wrapped === true;
+    const heldState = handChocolateState();
+    if (heldState !== null && heldState !== wrapped) {
+      toast(P("stateMismatch"));
+      return false;
     }
-    if (crate < 0) return false;
-    const result = call(pile, "takeBox", state, crate);
-    if (!result || !result.ok) {
-      if (result && result.reason === "handFull") toast(P("handFull"));
+    if (handCount() >= handCapacity()) {
+      toast(P("handFull"));
+      return false;
+    }
+    const result = coreCall("pickChocolate", state, stackId);
+    if (!okResult(result)) {
+      const reason = reasonOf(result);
+      if (reason === "handFull") toast(P("handFull"));
+      else if (reason === "state" || reason === "stateMismatch") toast(P("stateMismatch"));
       return false;
     }
     noteAction();
-    syncHeldVisual();
-    rigCall(["takeBoxVisual"], [crate, Number.isInteger(boxIndex) ? boxIndex : -1]);
     forcedRay = true;
+    const count = Math.max(1, Math.floor(numOr(result && result.count, 1)));
+    const pickedWrapped = result && typeof result.wrapped === "boolean" ? result.wrapped : wrapped;
+    rigCall(["pickChocolateVisual"], [{ source: "stack", stackId, count, wrapped: pickedWrapped }]);
     return true;
   }
 
-  function startPourBox(slot) {
+  function pickFromTray() {
     if (!state) return false;
-    if (!Number.isInteger(slot) || slot < 0 || slot >= TABLE_SLOTS) return false;
-    if (isSlotPouring(slot)) return false;
-    const d = data();
-    const box = d && Array.isArray(d.table) ? d.table[slot] : null;
-    if (!box) return false;
-    const pile = pileApi();
-    if (!pile || typeof pile.pourBox !== "function") return false;
-    const result = call(pile, "pourBox", state, slot);
-    if (!result || !result.ok) return false;
+    if (!trayUnlocked() || trayCount() <= 0) return false;
+    if (handChocolateState() === true) {
+      toast(P("stateMismatch"));
+      return false;
+    }
+    if (handCount() >= handCapacity()) {
+      toast(P("handFull"));
+      return false;
+    }
+    const result = coreCall("pickTrayChocolate", state);
+    if (!okResult(result)) {
+      const reason = reasonOf(result);
+      if (reason === "handFull") toast(P("handFull"));
+      else if (reason === "state") toast(P("stateMismatch"));
+      return false;
+    }
     noteAction();
-    rigCall(["pourBox", "beginPour", "pourVisual"], [slot]);
-    beginPourSettle(slot);
     forcedRay = true;
+    const count = Math.max(1, Math.floor(numOr(result && result.count, 1)));
+    rigCall(["pickChocolateVisual"], [{ source: "tray", stackId: -1, count, wrapped: false }]);
     return true;
   }
 
-  function freeSlot() {
-    const pile = pileApi();
-    const result = call(pile, "freeSlot", state);
-    if (Number.isInteger(result)) return result;
-    const d = data();
-    if (!d || !Array.isArray(d.table)) return null;
-    for (let slot = 0; slot < TABLE_SLOTS; slot += 1) if (!d.table[slot]) return slot;
-    return null;
-  }
-
-  function startPlaceBox() {
+  // Core validates hand state and placement; this layer only routes the toast.
+  function placeHeldChocolates(target) {
     if (!state) return false;
-    if (handCount() <= 0) return false;
-    const slot = freeSlot();
-    if (slot === null || slot === undefined) {
-      toast(P("tableFull"));
+    const total = handChocolateCount();
+    if (total <= 0) return false;
+    const wrapped = handWrappedCount();
+    if (wrapped > 0 && wrapped < total) {
+      toast(P("stateMismatch"));
       return false;
     }
-    const result = call(pileApi(), "placeBox", state, slot);
-    if (!result || !result.ok) {
-      if (result && (result.reason === "occupied" || result.reason === "slot")) {
-        toast(P("tableFull"));
-      }
+    if (target.kind === "tray" && !trayUnlocked()) {
+      toast(P("trayLocked"));
+      return false;
+    }
+    const result = coreCall("placeChocolates", state, target);
+    if (!okResult(result)) {
+      const reason = reasonOf(result);
+      if (reason === "trayFull") toast(P("trayFull"));
+      else if (reason === "wrapped") toast(P("trayOnlyBare"));
+      else if (reason === "locked") toast(P("trayLocked"));
+      else if (reason === "stacksFull" || reason === "stackFull") toast(P("stackFull"));
+      else if (reason === "tableFull") toast(P("tableFull"));
+      else if (reason === "state") toast(P("stateMismatch"));
       return false;
     }
     noteAction();
-    syncHeldVisual();
-    const handled = rigCall(["placeBoxVisual", "placeBox"], [slot]);
-    if (handled !== true) call(rigApi(), "syncTable", state);
     forcedRay = true;
+    const count = Math.max(1, Math.floor(numOr(result && result.count, total)));
+    const docked = !!(result && result.docked);
+    rigCall(["placeChocolatesVisual", "placeChocolateVisual"], [{ target, count, docked }]);
+    if (docked) rigCall(["beginConveyorDeposit", "conveyorDepositVisual"], [{ count }]);
     return true;
   }
 
-  // Right press on a tabletop heap: pick 1 (base/Tongs) or 6 (Peeler) and start
-  // the camera-relative hold-and-carry drag.
-  function startChocolateDrag(fresh) {
-    if (!state || !fresh) return false;
-    if (!Number.isInteger(fresh.slot) || fresh.slot < 0) return false;
-    if (!Number.isInteger(fresh.bit) || fresh.bit < 0) return false;
-    if (isSlotPouring(fresh.slot)) return false;
-    if (!pileHasBit(fresh.slot, fresh.bit)) return false;
-    const pile = pileApi();
-    if (!pile || typeof pile.pickPile !== "function") return false;
-    const want = pickSize();
-    const result = call(pile, "pickPile", state, fresh.slot, fresh.bit, want);
-    if (!result || !result.ok) return false;
-    const bits = Array.isArray(result.picked) ? result.picked.slice() : [fresh.bit];
-    if (!bits.length) return false;
+  function depositHeldChocolates() {
+    if (!state) return false;
+    const total = handChocolateCount();
+    if (total <= 0) return false;
+    if (handWrappedCount() > 0) {
+      toast(P("unwrapFirst"));
+      return false;
+    }
+    const result = coreCall("depositHeldChocolates", state);
+    if (!okResult(result)) {
+      if (reasonOf(result) === "wrapped") toast(P("unwrapFirst"));
+      return false;
+    }
     noteAction();
-    const drag = dragApi();
-    if (!drag || typeof drag.begin !== "function") {
-      call(pile, "returnPile", state, fresh.slot, bits);
-      return false;
-    }
-    const payload = { slot: fresh.slot, bits, count: bits.length };
-    const held = rigCall(["beginChocolateDrag", "beginChocolateHold", "holdChocolate"], [payload]);
-    const heldObject = objectFromRig(held);
-    if (!drag.begin(heldObject, "chocolate", { mode: "camera", slot: fresh.slot, bits, count: bits.length })) {
-      call(pile, "returnPile", state, fresh.slot, bits);
-      rigCall(["returnChocolate", "dropChocolate"], [payload]);
-      return false;
-    }
-    dragging = true;
-    dragKind = "chocolate";
-    dragPayload = payload;
-    phase = "dragging";
-    prompt = "";
-    clearHover();
     forcedRay = true;
+    const count = Math.max(1, Math.floor(numOr(result && result.count, total)));
+    rigCall(["beginConveyorDeposit", "conveyorDepositVisual"], [{ count }]);
     return true;
   }
 
-  function objectFromRig(value) {
-    if (!value || typeof value !== "object") return null;
-    if (value.position && typeof value.position.set === "function") return value;
-    if (value.object && value.object.position) return value.object;
-    if (value.mesh && value.mesh.position) return value.mesh;
-    return null;
+  // Tray movement: core.setTrayPosition is the authoritative validator (table
+  // footprint, box/stack overlaps, dock overhang); the rig then follows the
+  // committed position.  Returns the core result so the caller can decide
+  // between commit (drag.end) and restore (drag.cancel).
+  function commitTrayPosition(x, z) {
+    if (!state) return { ok: false, reason: "noState" };
+    const result = coreCall("setTrayPosition", state, x, z);
+    if (!okResult(result)) return result || { ok: false, reason: "unavailable" };
+    rigCall(["setTrayPositionVisual"], [result.x, result.z, { docked: !!result.docked }]);
+    noteAction();
+    forcedRay = true;
+    return result;
+  }
+
+  // Dock arrival: hatch opens + belt runs; every bare chocolate is credited once
+  // (docs/14 §2.4).  The tray stays docked and empty.
+  function depositDockedTray() {
+    if (!state || !trayDocked()) return false;
+    const count = trayCount();
+    let result = null;
+    if (count > 0) {
+      result = coreCall("recycleTray", state);
+      if (!okResult(result)) noteApiGap("core.recycleTray");
+    }
+    const credited = okResult(result) ? Math.max(1, Math.floor(numOr(result && result.count, count))) : count;
+    rigCall(["beginConveyorDeposit", "conveyorDepositVisual"], [{ count: credited }]);
+    noteAction();
+    forcedRay = true;
+    return okResult(result);
   }
 
   function startTrayDrag() {
     if (!state) return false;
-    if (trayCount() <= 0) return false;
+    if (!trayUnlocked()) return false;
     const tray = call(rigApi(), "getTrayObject");
     if (!tray) return false;
     const drag = dragApi();
@@ -1446,7 +1662,6 @@
     if (!drag.begin(tray, "tray", { mode: "table" })) return false;
     dragging = true;
     dragKind = "tray";
-    dragPayload = null;
     phase = "dragging";
     prompt = "";
     clearHover();
@@ -1455,296 +1670,236 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Press: FOIL is credited at the piston strike, never as a global lock
+  // Long-press unwrap (docs/14 §2.2)
   // ---------------------------------------------------------------------------
 
-  function startPress() {
-    if (!state) return false;
-    if (pressInFlight) return false; // only repeated press entry is rejected
-    if (trayCount() <= 0) return false;
-    const rig = rigApi();
-    pressCredited = false;
-    // The rig fires the strike callback when the piston lands; the scheduled
-    // timer below is only a fallback for a rig that does not call it.  The
-    // pressCredited guard makes the double path safe.
-    let started = true;
-    if (typeof rig.pressTray === "function") {
-      const value = invoke(rig, "pressTray", [creditPress]);
-      if (value === false) started = false;
-    }
-    if (!started) {
-      pressCredited = false;
-      return false;
-    }
-    pressInFlight = true;
-    noteAction();
-    phase = "pressing";
-    const strikeRaw = getPressStrikeRaw();
-    const strikeMs = scaledMs(strikeRaw);
-    const endRaw = Math.max(rawTiming("press", 1050), strikeRaw + 300);
-    const endMs = Math.max(scaledMs(endRaw), strikeMs + 80);
-    pressEndsAt = performance.now() + endMs;
-    schedule(strikeMs, () => {
-      if (!pressCredited) creditPress();
-    });
-    schedule(endMs, () => {
-      if (!pressCredited) creditPress();
-      pressInFlight = false;
-      forcedRay = true;
-    });
+  function canHoldUnwrap() {
+    return handWrappedCount() > 0;
+  }
+
+  function startUnwrapHold(fresh) {
+    if (!state || hold.active) return false;
+    if (!canHoldUnwrap()) return false;
+    if (handChocolateState() !== true) return false;
+    hold.active = true;
+    hold.elapsedMs = 0;
+    hold.ratio = 0;
+    hold.sig = handSignature();
+    hold.completed = false;
+    hold.targetType = fresh && fresh.type ? fresh.type : "";
+    if (GW.hud && typeof GW.hud.setUnwrapProgress === "function") GW.hud.setUnwrapProgress(0);
     forcedRay = true;
     return true;
   }
 
-  function pressZone() {
-    const zone = call(rigApi(), "getPressZone");
-    if (zone) return zone;
-    return (GW.world && (GW.world.pressZone || (GW.world.zones && GW.world.zones.press))) || null;
+  function cancelUnwrapHold() {
+    hold.active = false;
+    hold.elapsedMs = 0;
+    hold.ratio = 0;
+    hold.sig = "";
+    if (GW.hud && typeof GW.hud.setUnwrapProgress === "function") GW.hud.setUnwrapProgress(0);
+    if (prompt === P("holdUnwrap")) prompt = "";
+    forcedRay = true;
   }
 
-  function inZone(x, z, zone, margin) {
-    if (!zone) return false;
-    if (GW.world && typeof GW.world.isInZone === "function") {
-      const value = call(GW.world, "isInZone", x, z, zone, margin || 0);
-      if (typeof value === "boolean") return value;
+  // core.unwrapHeld owns the whole outcome (docs/14 §2.2/§4): batch unwrap,
+  // all-or-nothing auto-place on the tray, docked auto-recycle, hunt ticks.
+  // This layer only forwards audio/visual state and the ring reset.
+  function completeUnwrapHold() {
+    if (!state) return false;
+    const wrapped = handWrappedCount();
+    const trayUnlockedNow = trayUnlocked();
+    const docked = trayDocked();
+    if (wrapped <= 0) {
+      cancelUnwrapHold();
+      return false;
     }
-    const m = margin || 0;
-    return x >= zone.minX - m && x <= zone.maxX + m && z >= zone.minZ - m && z <= zone.maxZ + m;
+    const result = coreCall("unwrapHeld", state);
+    if (!okResult(result)) {
+      if (reasonOf(result) === "trayFull") toast(P("trayFull"));
+      cancelUnwrapHold();
+      return false;
+    }
+    noteAction();
+    forcedRay = true;
+    hold.active = false;
+    hold.elapsedMs = 0;
+    hold.ratio = 0;
+    hold.completed = true;
+    if (GW.hud && typeof GW.hud.setUnwrapProgress === "function") GW.hud.setUnwrapProgress(0);
+    const count = Math.max(1, Math.floor(numOr(result && result.count, wrapped)));
+    const target = typeof result.target === "string" ? result.target : "hand";
+    rigCall(["unwrapHeldVisual"], [
+      {
+        count,
+        wrapped: true,
+        trayUnlocked: target !== "hand" || trayUnlockedNow,
+        trayCount: Math.floor(numOr(result && result.trayCount, trayCount())),
+        trayCapacity: trayCapacity(),
+        docked,
+        target,
+      },
+    ]);
+    if (target === "conveyor" || (okResult(result) && result.docked)) {
+      rigCall(["beginConveyorDeposit", "conveyorDepositVisual"], [{ count }]);
+    }
+    return true;
+  }
+
+  function updateUnwrapHold(dtMs) {
+    if (!hold.active) return;
+    if (state && state.ended) {
+      cancelUnwrapHold();
+      return;
+    }
+    if (GW.input && typeof GW.input.canControl === "function" && !GW.input.canControl()) {
+      cancelUnwrapHold();
+      return;
+    }
+    // Physical-release fallback: if the input layer exposes button state and the
+    // button is already up (some synthetic harnesses never deliver mouseup),
+    // cancel instead of completing.
+    if (GW.input && typeof GW.input.isPrimaryHeld === "function") {
+      const held = GW.input.isPrimaryHeld();
+      if (held === false) {
+        cancelUnwrapHold();
+        return;
+      }
+    }
+    if (handSignature() !== hold.sig || !canHoldUnwrap()) {
+      cancelUnwrapHold();
+      return;
+    }
+    hold.elapsedMs += Math.max(0, Math.min(dtMs, 100));
+    hold.ratio = Math.max(0, Math.min(1, hold.elapsedMs / HOLD_UNWRAP_MS));
+    if (GW.hud && typeof GW.hud.setUnwrapProgress === "function") GW.hud.setUnwrapProgress(hold.ratio);
+    if (hold.ratio >= 1) completeUnwrapHold();
   }
 
   // ---------------------------------------------------------------------------
-  // Drag release resolution (docs/12 §4.1)
+  // Drag release resolution (tray only)
   // ---------------------------------------------------------------------------
 
   function finishDrag(cancelled) {
     if (!dragging) return;
-    const kind = dragKind;
-    const payload = dragPayload;
-    const drag = dragApi();
     dragging = false;
     dragKind = "";
-    dragPayload = null;
     if (phase === "dragging") phase = "idle";
     forcedRay = true;
-    if (kind === "tray") {
-      finishTrayDrag(drag, cancelled);
+    const drag = dragApi();
+    if (cancelled || !drag || typeof drag.cancel !== "function") {
+      if (drag && typeof drag.cancel === "function") call(drag, "cancel");
       return;
     }
-    finishChocolateDrag(drag, payload, cancelled);
-  }
-
-  function finishTrayDrag(drag, cancelled) {
-    if (!drag) return;
-    if (cancelled || pressInFlight) {
-      call(drag, "cancel");
-      return;
-    }
-    const target = call(drag, "getTarget");
-    const plane = call(drag, "getPlanePoint") || (target && target.position ? { x: target.position.x, z: target.position.z } : null);
-    const zone = pressZone();
-    const inside = plane ? inZone(plane.x, plane.z, zone, 0.12) : false;
-    if (inside && trayCount() > 0) {
+    const moved = !!call(drag, "isMoved");
+    if (!moved) {
+      // RMB click on the tray: put the held chocolate stack on it / pick from it.
       call(drag, "end");
-      if (!startPress()) rigCall(["returnTray", "resetTrayVisual"]);
-    } else {
-      call(drag, "cancel");
+      if (handChocolateCount() > 0) placeHeldChocolates({ kind: "tray" });
+      else if (handBoxCount() === 0) pickFromTray();
+      return;
     }
-    forcedRay = true;
-  }
-
-  function finishChocolateDrag(drag, payload, cancelled) {
-    if (!payload) {
+    // Dock first: when the tray is dragged over the conveyor dock it snaps to the
+    // dock centre (docs/14 §2.4).  Everywhere else core.setTrayPosition is the
+    // validator: on reject the drag restores the previous valid position.
+    const plane = call(drag, "getPlanePoint") || null;
+    if (!plane) {
       call(drag, "cancel");
       return;
     }
-    if (!cancelled && state && !state.ended) {
-      const fresh = raycastNow();
-      applyHover();
-      if (fresh && (fresh.type === "tear-pad" || fresh.type === "wrapped-chocolate")) {
-        if (dropChocolateOnPad(drag, payload, fresh)) return;
-      } else if (fresh && fresh.type === "tray" && (tongsMerge() || peelerMerge())) {
-        if (dropChocolateInTray(drag, payload)) return;
-      }
+    const dockedNow = inZone(plane.x, plane.z, conveyorZone(), 0.10);
+    const destination = dockedNow ? dockCenter() : plane;
+    const result = commitTrayPosition(destination.x, destination.z);
+    if (!result || !okResult(result)) {
+      call(drag, "cancel");
+      return;
     }
-    returnChocolate(drag, payload, cancelled);
-    forcedRay = true;
-  }
-
-  function detachDrag(drag, cancelled) {
-    if (!drag) return;
-    if (cancelled) call(drag, "cancel");
-    else call(drag, "end");
-  }
-
-  function dropChocolateOnPad(drag, payload, fresh) {
-    if (padCount() >= padCapacity()) {
-      toast(P("padFull"));
-      return false;
-    }
-    const pile = pileApi();
-    if (!pile || typeof pile.placePickedOnPad !== "function") return false;
-    const result = call(pile, "placePickedOnPad", state, payload.bits);
-    if (!result || !result.ok) {
-      if (result && result.reason === "padFull") toast(P("padFull"));
-      return false;
-    }
-    detachDrag(drag, false);
-    noteAction();
-    const padSlots = Array.isArray(result.slots) ? result.slots.slice() : padSlotsArray();
-    const info = {
-      target: "pad",
-      slot: payload.slot,
-      bits: payload.bits,
-      count: payload.count,
-      padSlots,
-      padSlot: padSlots.length ? padSlots[0] : fresh && fresh.padSlot >= 0 ? fresh.padSlot : -1,
-      trayCount: trayCount(),
-    };
-    const handled = rigCall(["dropChocolate", "dropHeldChocolate"], [info]);
-    if (handled !== true) {
-      rigCall(["setPadSlots"], [padSlots]);
-      call(rigApi(), "setPadCount", padCount());
-    }
-    forcedRay = true;
-    return true;
-  }
-
-  function dropChocolateInTray(drag, payload) {
-    if (trayCount() >= trayCapacity()) {
-      toast(P("trayFull"));
-      return false;
-    }
-    const pile = pileApi();
-    if (!pile || typeof pile.unwrapPickedToTray !== "function") return false;
-    const result = call(pile, "unwrapPickedToTray", state, payload.bits);
-    if (!result || !result.ok) {
-      if (result && result.reason === "trayFull") toast(P("trayFull"));
-      return false;
-    }
-    detachDrag(drag, false);
-    noteAction();
-    const info = {
-      target: "tray",
-      slot: payload.slot,
-      bits: payload.bits,
-      count: payload.count,
-      trayCount: typeof result.tray === "number" ? result.tray : trayCount(),
-      golden: !!result.golden,
-      tool: peelerMerge() ? "peeler" : "tongs",
-    };
-    const handled = rigCall(["autoUnwrapVisual", "autoUnwrap", "unwrapPickedToTrayVisual"], [info]);
-    if (handled !== true) {
-      call(rigApi(), "setTrayCount", trayCount());
-      rigCall(["setPileBits"], [payload.slot, pileBits(payload.slot), pileSeed(payload.slot)]);
-    }
-    forcedRay = true;
-    return true;
-  }
-
-  function returnChocolate(drag, payload, cancelled) {
-    detachDrag(drag, !!cancelled);
-    const pile = pileApi();
-    if (pile && typeof pile.returnPile === "function") {
-      const result = call(pile, "returnPile", state, payload.slot, payload.bits);
-      if (result && result.ok) noteAction();
-    }
-    const info = { target: "return", slot: payload.slot, bits: payload.bits, count: payload.count };
-    let handled = rigCall(["returnChocolate"], [info]);
-    if (handled !== true) handled = rigCall(["dropChocolate", "dropHeldChocolate"], [info]);
-    if (handled !== true) {
-      rigCall(["setPileBits"], [payload.slot, pileBits(payload.slot), pileSeed(payload.slot)]);
-      forcedRay = true;
-    } else {
-      forcedRay = true;
-    }
-    return true;
-  }
-
-  function pileBits(slot) {
-    const entry = tablePilesEntry(slot);
-    if (!entry) return null;
-    return typeof entry.remaining !== "undefined" ? entry.remaining : null;
-  }
-
-  function pileSeed(slot) {
-    const entry = tablePilesEntry(slot);
-    return entry && typeof entry.seed === "number" ? entry.seed : -1;
+    call(drag, "end");
+    if (result.docked) depositDockedTray();
   }
 
   // ---------------------------------------------------------------------------
-  // Prompt table (COPY only; new keys via P() fallbacks)
+  // Prompt table (COPY v5)
   // ---------------------------------------------------------------------------
 
-  function pressPrompt() {
-    if (trayCount() > 0) return P("dragTray");
-    if (padCount() > 0) return P("pressWrapped");
-    return "";
+  function cratePrompt(found) {
+    if (!found.exposed || !Number.isInteger(found.crateIndex) || found.crateIndex < 0) return "";
+    if (found.crateOpen || isCrateOpen(found.crateIndex)) return "";
+    if (crateBoxCount(found.crateIndex) <= 0) return "";
+    if (isPrySettling(found.crateIndex)) return P("pryPanel");
+    const needed = pryNeeded();
+    const progress = pryProgress(found.crateIndex);
+    if (needed <= 1) return P("pryOpen");
+    if (progress > 0) return Pn("pryMore", Math.max(0, needed - progress));
+    return P("pryPanel");
   }
 
-  function padPrompt() {
-    if (padCount() <= 0) return "";
-    if (trayCount() >= trayCapacity()) return P("trayFull");
-    return P("unwrap");
+  function stackPrompt(found) {
+    const sid = found.stackId;
+    if (!Number.isInteger(sid) || sid < 0) return "";
+    const count = stackCount(sid);
+    if (count <= 0) return "";
+    const wrapped = stackWrapped(sid);
+    const free = Math.max(0, handCapacity() - handCount());
+    const heldState = handChocolateState();
+    if (heldState === null) {
+      if (!wrapped) return P("eat");
+      if (free <= 0) return P("handFull");
+      return Pn("pickChocolateStack", Math.min(free, count));
+    }
+    if (heldState !== wrapped) return P("stateMismatch");
+    return P("placeChocolate");
   }
 
   function trayPrompt() {
-    if (sugarActive()) return P("eatBlocked");
+    if (!trayUnlocked()) return P("trayLocked");
+    if (trayDocked()) return trayCount() > 0 ? P("conveyorRunning") : P("trayDocked");
+    const heldState = handChocolateState();
+    if (heldState === true) return P("trayOnlyBare");
+    if (heldState === false) {
+      if (trayCount() + handChocolateCount() > trayCapacity()) return P("trayFull");
+      return P("placeChocolate");
+    }
     if (trayCount() > 0) return P("eat");
     return "";
   }
 
-  function cratePrompt(found) {
-    if (!found.exposed || found.crateIndex < 0 || found.crateOpen) return "";
-    if (crateBoxCount(found.crateIndex) <= 0) return "";
-    if (hasNode("t1-crowbar") && handCount() < handCapacity()) return P("pryAndTake");
-    return P("pryPanel");
+  function conveyorPrompt() {
+    if (trayDocked()) return trayCount() > 0 ? P("conveyorRunning") : P("trayDocked");
+    const heldState = handChocolateState();
+    if (heldState === false) return P("depositChocolate");
+    if (heldState === true) return P("unwrapFirst");
+    return P("dockTray");
   }
 
-  function tableBoxPrompt(found) {
-    if (!Number.isInteger(found.slot) || found.slot < 0) return "";
-    const d = data();
-    const box = d && Array.isArray(d.table) ? d.table[found.slot] : null;
-    if (!box) return "";
-    return P("pourBox");
+  function tablePrompt() {
+    if (handBoxCount() > 0) return freeTableSlot() === null ? P("tableFull") : P("placeBox");
+    if (handChocolateCount() > 0) return P("placeOnTable");
+    return "";
   }
 
-  function pilePrompt(found) {
-    if (isSlotPouring(found.slot)) return P("boxPouring");
-    if (!pileHasBit(found.slot, found.bit)) return "";
-    if (tongsMerge() || peelerMerge()) {
-      // Tongs/Peeler drags can unload straight into the tray, so a full pad is
-      // not a dead end; only a full tray blocks the gesture.
-      return trayCount() >= trayCapacity() ? P("trayFull") : P("dragChocolate");
-    }
-    if (padCount() >= padCapacity()) return P("padFull");
-    return P("dragChocolate");
-  }
-
-  // The select policy ignores a pouring heap (the ray continues past it), so the
-  // POURING prompt is driven by the ignored hit itself (docs/12 §4.2).
   function pouringAtAim() {
     for (const item of hitOrder) {
-      if (item.type === "pile-chocolate") {
-        if (item.verdict === "target") return false;
-        if (isSlotPouring(item.slot)) return true;
-      } else if (item.type === "table-box" && isSlotPouring(item.slot)) {
-        // The tipping box body is still a blocker while its heap pours.
-        return true;
+      if (item.type === "table-stack" && Number.isInteger(item.stackId)) {
+        const st = stackById(item.stackId);
+        if (st && Number.isInteger(st.slot) && isSlotPouring(st.slot)) return true;
       }
+      if (item.type === "table-box" && isSlotPouring(item.slot)) return true;
     }
     return false;
   }
 
   function computePrompt() {
     if (!state) return "";
+    if (hold.active) return P("holdUnwrap");
     if (!hit) {
       if (blocked) {
-        const first = hitOrder.length ? hitOrder[0] : null;
-        if (first && first.type === "table-box" && isSlotPouring(first.slot)) return P("boxPouring");
         if (blockedBy === "occluder" && occluderType === "empty-box") return P("pileEmpty");
         return "";
       }
-      return pouringAtAim() ? P("boxPouring") : "";
+      if (pouringAtAim()) return P("boxPouring");
+      // docs/14 §2.2: holding LMB is the wrapped-hand action even on empty air.
+      return handWrappedCount() > 0 ? P("holdUnwrap") : "";
     }
     const type = hit.type;
     if (type === "tech-board") return boardPromptFor(hit.nodeId);
@@ -1752,37 +1907,29 @@
       if (goldenClaimed || state.ended) return "";
       return goldenSpawned() ? P("claim") : "";
     }
+    // Board/golden stay immediate; every other target would start the 700 ms
+    // ring while the hand holds wrapped chocolate.
+    if (handWrappedCount() > 0) return P("holdUnwrap");
     if (type === "crate-pile") return cratePrompt(hit);
     if (type === "crate-box") {
       return handCount() >= handCapacity() ? P("handFull") : P("takeBox");
     }
-    if (type === "table-box") return tableBoxPrompt(hit);
-    if (type === "pile-chocolate") return pilePrompt(hit);
-    if (type === "tear-pad" || type === "wrapped-chocolate") return padPrompt();
-    if (type === "tray") return trayPrompt();
-    if (type === "press") return pressPrompt();
-    if (type === "table") {
-      if (handCount() <= 0) return "";
-      return freeSlot() === null ? P("tableFull") : P("placeBox");
+    if (type === "table-box") {
+      if (!Number.isInteger(hit.slot) || hit.slot < 0) return "";
+      if (isSlotPouring(hit.slot)) return P("boxPouring");
+      return tableBoxAt(hit.slot) ? P("pourBox") : "";
     }
+    if (type === "table-stack") return stackPrompt(hit);
+    if (type === "tray") return trayPrompt();
+    if (type === "conveyor") return conveyorPrompt();
+    if (type === "table") return tablePrompt();
     return "";
   }
 
   function computeDragPrompt() {
     if (!dragging) return "";
-    if (dragKind === "tray") return "";
-    const fresh = hit;
-    if (!fresh) {
-      if (blocked && occluderType) return "";
-      return "";
-    }
-    if (fresh.type === "tear-pad" || fresh.type === "wrapped-chocolate") {
-      return padCount() >= padCapacity() ? P("padFull") : P("dropPad");
-    }
-    if (fresh.type === "tray") {
-      if (!tongsMerge() && !peelerMerge()) return "";
-      return trayCount() >= trayCapacity() ? P("trayFull") : P("dropTray");
-    }
+    if (dragKind !== "tray") return "";
+    if (hit && hit.type === "conveyor") return P("dockTray");
     return "";
   }
 
@@ -1791,22 +1938,43 @@
   // ---------------------------------------------------------------------------
 
   function stampDispatch() {
-    const now = performance.now();
+    const now = typeof performance !== "undefined" ? performance.now() : 0;
     if (frame === lastActionFrame) {
       debounceDrops += 1;
       return false;
     }
     lastActionFrame = frame;
     lastDispatchFrame = frame;
-    const at = GW.input && typeof GW.input.getLastActionAt === "function" ? GW.input.getLastActionAt() : 0;
+    const api = GW.input;
+    const at = api && typeof api.getLastActionAt === "function" ? api.getLastActionAt() : 0;
     lastClickLatencyMs = at > 0 ? Math.max(0, Math.round((now - at) * 10) / 10) : 0;
     return true;
   }
 
+  // Fresh click dispatch: re-sync the rig proxies first so a click that follows a
+  // same-frame core mutation (pick/place/pour) can never address a stale
+  // stackId/boxIndex, then raycast fresh (never the hover cache).
   function dispatchTarget() {
+    rigCall(["syncStacks"], [state]);
+    rigCall(["syncTable"], [state]);
     const fresh = raycastNow();
     applyHover();
     return fresh;
+  }
+
+  function buyOrClaim(fresh) {
+    if (!fresh) return false;
+    if (fresh.type === "tech-board") {
+      buyTechBoard(fresh.nodeId);
+      forcedRay = true;
+      return true;
+    }
+    if (fresh.type === "golden") {
+      claimGolden();
+      forcedRay = true;
+      return true;
+    }
+    return false;
   }
 
   // ---------------------------------------------------------------------------
@@ -1815,12 +1983,9 @@
 
   function cycleReset() {
     pouring = [];
-    pressInFlight = false;
-    pressCredited = false;
-    pressEndsAt = 0;
+    prySettles = [];
     dragging = false;
     dragKind = "";
-    dragPayload = null;
     hit = null;
     hitOrder = [];
     blocked = false;
@@ -1831,7 +1996,6 @@
     prompt = "";
     phase = "idle";
     lastSpeedMult = -1;
-    lastHeldCount = -1;
     timers.length = 0;
     goldenClaimed = false;
     lastBoardHover = null;
@@ -1841,7 +2005,14 @@
     debounceDrops = 0;
     rigStateCache = null;
     rigStateFrame = -1;
+    hold.active = false;
+    hold.completed = false;
+    hold.elapsedMs = 0;
+    hold.ratio = 0;
+    hold.sig = "";
+    hold.targetType = "";
     clearHover();
+    if (GW.hud && typeof GW.hud.setUnwrapProgress === "function") GW.hud.setUnwrapProgress(0);
   }
 
   GW.interaction.init = function init(opts) {
@@ -1867,7 +2038,6 @@
     cycleReset();
     call(dragApi(), "cancel");
     syncWorldSpeed();
-    syncHeldVisual();
     resetPlayer();
   };
 
@@ -1875,10 +2045,13 @@
     if (!ensureCamera()) return;
     if (state && state.ended) {
       if (dragging) finishDrag(true);
+      cancelUnwrapHold();
+      phase = "ended";
       return;
     }
     if (!GW.input || typeof GW.input.canControl !== "function" || !GW.input.canControl()) {
       if (dragging) finishDrag(true);
+      cancelUnwrapHold();
       return;
     }
     const dtMs = Math.max(0, Math.min((dt || 0) * 1000, 100));
@@ -1889,7 +2062,7 @@
     const move = GW.input.consumeMove();
     if (move && (move.x || move.z)) {
       const length = Math.hypot(move.x, move.z) || 1;
-      const distance = L.player.speed * (dt || 0);
+      const distance = ((L.player && L.player.speed) || 3.0) * (dt || 0);
       const forwardX = -Math.sin(yaw);
       const forwardZ = -Math.cos(yaw);
       const rightX = Math.cos(yaw);
@@ -1904,9 +2077,13 @@
     frame += 1;
     updateTimers(dtMs);
     updatePouring(dtMs);
+    updatePrySettles(dtMs);
     syncWorldSpeed();
-    syncHeldVisual();
     refreshRigState(true);
+
+    updateUnwrapHold(dtMs);
+    if (hold.active && phase !== "holding") phase = "holding";
+    if (!hold.active && phase === "holding") phase = "idle";
 
     if (dragging) {
       call(dragApi(), "update", dt || 0);
@@ -1917,7 +2094,7 @@
     }
 
     const everyN = Math.max(1, (I.raycastEveryNFrames | 0) || 2);
-    if (frame % everyN === 0 || forcedRay || turn > 0.035) {
+    if (frame % everyN === 0 || forcedRay || turn > 0.005) {
       forcedRay = false;
       raycastNow();
       applyHover();
@@ -1927,65 +2104,110 @@
 
   GW.interaction.onPrimary = function onPrimary() {
     if (!ensureCamera() || !state || state.ended) return;
-    if (dragging) return; // no new action while carrying (docs/12 §4.1)
+    if (dragging) return;
+    if (hold.completed) return; // latch until the physical button is released
     if (!stampDispatch()) return;
     const fresh = dispatchTarget();
-    if (!fresh) return;
+    // Wrapped chocolate in hand: board/golden stay immediate; everything else
+    // (including empty air) starts the 700 ms ring.
+    if (handWrappedCount() > 0) {
+      if (buyOrClaim(fresh)) return;
+      startUnwrapHold(fresh);
+      forcedRay = true;
+      return;
+    }
+    if (hold.active) return;
+    if (!fresh) {
+      forcedRay = true;
+      return;
+    }
+    if (buyOrClaim(fresh)) return;
     const type = fresh.type;
-    if (type === "tech-board") {
-      buyTechBoard(fresh.nodeId);
-      return;
-    }
-    if (type === "golden") {
-      claimGolden();
-      return;
-    }
     if (type === "crate-pile") {
       if (fresh.exposed && !fresh.crateOpen && fresh.crateIndex >= 0) startPry(fresh.crateIndex);
-      return;
-    }
-    if (type === "crate-box") return; // boxes are right-click targets
-    if (type === "table-box") return; // closed boxes are poured with the right button
-    if (type === "pile-chocolate") return; // heaps are right-drag targets
-    if (type === "wrapped-chocolate" || type === "tear-pad") {
-      startUnwrapFromPad(fresh);
+      forcedRay = true;
       return;
     }
     if (type === "tray") {
-      startEat();
+      startEat("tray");
+      forcedRay = true;
       return;
     }
-    // press: the tray is dragged into it; table: right-click places the box.
+    if (type === "table-stack") {
+      if (fresh.stackId >= 0 && !stackWrapped(fresh.stackId)) startEat("stack", fresh.stackId);
+      forcedRay = true;
+      return;
+    }
+    // crate-box / table-box / table / conveyor: right-click targets, no LMB act.
+    forcedRay = true;
+  };
+
+  GW.interaction.onPrimaryUp = function onPrimaryUp() {
+    if (hold.active) cancelUnwrapHold();
+    hold.completed = false;
+  };
+
+  GW.interaction.onPrimaryCancel = function onPrimaryCancel() {
+    cancelUnwrapHold();
+    hold.completed = false;
   };
 
   GW.interaction.onSecondaryDown = function onSecondaryDown() {
     if (!ensureCamera() || !state || state.ended) return;
-    if (dragging) return;
+    if (dragging || hold.active) return;
     if (!stampDispatch()) return;
     const fresh = dispatchTarget();
     if (fresh) {
-      if (fresh.type === "crate-box") {
+      const type = fresh.type;
+      if (type === "crate-box") {
         startTakeBox(fresh.crateIndex, fresh.boxIndex);
+        forcedRay = true;
         return;
       }
-      if (fresh.type === "table-box") {
+      if (type === "table-box") {
         startPourBox(fresh.slot);
+        forcedRay = true;
         return;
       }
-      if (fresh.type === "pile-chocolate") {
-        startChocolateDrag(fresh);
+      if (type === "table-stack") {
+        if (handChocolateCount() > 0) {
+          const point = clampTablePoint(aimTablePoint(fresh)) || { x: 0, z: 0 };
+          placeHeldChocolates({ kind: "stack", stackId: fresh.stackId, x: point.x, z: point.z });
+        } else {
+          pickStack(fresh.stackId);
+        }
+        forcedRay = true;
         return;
       }
-      if (fresh.type === "tray") {
+      if (type === "tray") {
+        if (!trayUnlocked()) {
+          toast(P("trayLocked"));
+          return;
+        }
         startTrayDrag();
+        forcedRay = true;
         return;
       }
-      if (fresh.type === "table") {
-        startPlaceBox();
+      if (type === "conveyor") {
+        if (handChocolateCount() > 0) depositHeldChocolates();
+        forcedRay = true;
+        return;
+      }
+      if (type === "table") {
+        if (handBoxCount() > 0) {
+          startPlaceBox();
+          forcedRay = true;
+          return;
+        }
+        if (handChocolateCount() > 0) {
+          const point = clampTablePoint(aimTablePoint(fresh));
+          if (point) placeHeldChocolates({ kind: "table", x: point.x, z: point.z });
+        }
+        forcedRay = true;
         return;
       }
     }
-    if (handCount() > 0) toast(P("tableOnly"));
+    forcedRay = true;
   };
 
   GW.interaction.onSecondaryUp = function onSecondaryUp() {
@@ -2002,9 +2224,8 @@
     return { x: camera.position.x, z: camera.position.z, yaw, pitch };
   };
 
-  // QA-only summary: no global busy gate exists any more (docs/12 §4.1).
   GW.interaction.isBusy = function isBusy() {
-    return !!dragging || !!pressInFlight || pouring.length > 0;
+    return !!dragging || hold.active || pouring.length > 0 || prySettles.length > 0;
   };
 
   GW.interaction.isDragging = function isDragging() {
@@ -2025,9 +2246,8 @@
         index: -1,
         crateIndex: -1,
         boxIndex: -1,
+        stackId: -1,
         slot: -1,
-        bit: -1,
-        padSlot: -1,
         instanceId: -1,
         exposed: false,
         crateOpen: false,
@@ -2047,9 +2267,8 @@
       index: hit.index,
       crateIndex: hit.crateIndex,
       boxIndex: hit.boxIndex,
+      stackId: hit.stackId,
       slot: hit.slot,
-      bit: hit.bit,
-      padSlot: hit.padSlot,
       instanceId: hit.instanceId,
       exposed: hit.exposed,
       crateOpen: hit.crateOpen,
@@ -2063,6 +2282,14 @@
       occluderType: "",
     };
   };
+
+  function refreshRigState(force) {
+    if (!force && rigStateCache && rigStateFrame === frame) return rigStateCache;
+    const value = call(rigApi(), "getRigState");
+    rigStateCache = value && typeof value === "object" ? value : {};
+    rigStateFrame = frame;
+    return rigStateCache;
+  }
 
   function linePaused() {
     const inspection = call(objectsApi(), "getInspectionState");
@@ -2086,177 +2313,192 @@
     };
   }
 
-  function heldVisual() {
-    const held = call(rigApi(), "getHeldState");
-    if (held && typeof held === "object") {
-      return {
-        count: typeof held.count === "number" ? held.count : handCount(),
-        visible: typeof held.visible === "boolean" ? held.visible : handCount() > 0,
-      };
-    }
-    return { count: handCount(), visible: handCount() > 0 };
-  }
-
-  function tableSnapshot() {
-    const rigState = refreshRigState(true);
-    if (Array.isArray(rigState.table)) return rigState.table;
-    const d = data();
-    const table = [];
-    for (let slot = 0; slot < TABLE_SLOTS; slot += 1) {
-      const entry = d && Array.isArray(d.table) ? d.table[slot] : null;
-      table.push(
-        entry
-          ? { slot, chocolates: entry.chocolates, open: !!entry.open, poured: false }
-          : { slot, chocolates: 0, open: false, empty: true }
-      );
-    }
-    return table;
-  }
-
-  function pilesSnapshot() {
-    const d = data();
-    const out = [];
-    if (!d) return out;
-    const tablePiles = Array.isArray(d.tablePiles) ? d.tablePiles : [];
-    for (let slot = 0; slot < TABLE_SLOTS; slot += 1) {
-      const entry = tablePiles[slot];
-      if (!entry) continue;
-      out.push({
-        slot,
-        count: tablePileCount(slot),
-        seed: typeof entry.seed === "number" ? entry.seed : -1,
-      });
-    }
-    return out;
-  }
-
-  function heldChocolateSnapshot() {
-    const out = { count: 0, visible: false, bits: [], slot: -1 };
-    if (dragging && dragKind === "chocolate" && dragPayload) {
-      out.count = dragPayload.count;
-      out.visible = true;
-      out.bits = dragPayload.bits.slice();
-      out.slot = dragPayload.slot;
-      return out;
-    }
-    const rigState = refreshRigState(true);
-    const held = rigState && rigState.heldChocolate;
-    if (held && typeof held === "object") {
-      if (typeof held.count === "number") out.count = held.count;
-      if (typeof held.visible === "boolean") out.visible = held.visible;
-      if (Array.isArray(held.bits)) out.bits = held.bits.slice();
-      if (typeof held.slot === "number") out.slot = held.slot;
-    }
-    return out;
-  }
-
-  function dragSnapshot() {
-    if (!dragging) return null;
-    if (dragKind === "chocolate" && dragPayload) {
-      return {
-        kind: "chocolate",
-        slot: dragPayload.slot,
-        bits: dragPayload.bits.slice(),
-        count: dragPayload.count,
-      };
-    }
+  function holdSnapshot() {
     return {
-      kind: dragKind || "tray",
-      moved: !!call(dragApi(), "isMoved"),
+      active: !!hold.active,
+      ratio: Math.round(hold.ratio * 1000) / 1000,
+      elapsedMs: Math.round(hold.elapsedMs),
+      durationMs: HOLD_UNWRAP_MS,
+      completed: !!hold.completed,
+      targetType: hold.targetType || "",
     };
   }
 
-  function exposedCount() {
-    const rigState = refreshRigState();
-    if (typeof rigState.exposedCount === "number") return rigState.exposedCount;
-    if (Array.isArray(rigState.exposed)) return rigState.exposed.length;
-    const pile = pileApi();
-    if (pile && typeof pile.exposedIndices === "function") {
-      const list = call(pile, "exposedIndices", state);
-      if (Array.isArray(list)) return list.length;
+  function conveyorSnapshot() {
+    const info = refreshRigState(true);
+    const conveyor = info && info.conveyor && typeof info.conveyor === "object" ? info.conveyor : {};
+    return {
+      docked: trayDocked(),
+      running: !!conveyor.running,
+      hatchOpen: !!conveyor.hatchOpen,
+      phase: typeof conveyor.phase === "string" ? conveyor.phase : "",
+      dock: dockCenter(),
+      zone: conveyorZone(),
+      position: { x: numOr(CONVEYOR.x, 4.6), z: numOr(CONVEYOR.z, 0.6) },
+    };
+  }
+
+  function handSnapshot() {
+    const items = [];
+    for (const item of handItems()) {
+      if (!item || typeof item !== "object") continue;
+      if (item.kind === "box") items.push({ kind: "box", chocolates: numOr(item.chocolates, 0) });
+      else items.push({ kind: "chocolate", wrapped: item.wrapped === true });
     }
-    return 0;
+    return {
+      count: handCount(),
+      capacity: handCapacity(),
+      free: Math.max(0, handCapacity() - handCount()),
+      boxes: handBoxCount(),
+      chocolates: handChocolateCount(),
+      wrapped: handWrappedCount(),
+      state: handChocolateState(),
+      items,
+    };
   }
 
-  function openTableBoxField() {
-    const d = data();
-    return d && Number.isInteger(d.openTableBox) ? d.openTableBox : -1;
+  function traySnapshot() {
+    const tray = trayInfo();
+    return {
+      unlocked: trayUnlocked(),
+      count: trayCount(),
+      capacity: trayCapacity(),
+      x: tray ? numOr(tray.x, 0) : numOr(L.tray && L.tray.x, 3.35),
+      z: tray ? numOr(tray.z, 0) : numOr(L.tray && L.tray.z, 0.45),
+      visible: !!tray,
+      docked: trayDocked(),
+    };
   }
 
-  // Compact QA snapshot for the v0.7.2 manual flow (docs/12 §4.1).
+  function prySnapshot() {
+    let crateIndex = hit && hit.type === "crate-pile" ? hit.crateIndex : -1;
+    let progress = crateIndex >= 0 ? pryProgress(crateIndex) : 0;
+    if (crateIndex < 0) {
+      const d = data();
+      const pry = d && d.pry && typeof d.pry === "object" ? d.pry : null;
+      if (pry) {
+        let best = -1;
+        let bestValue = 0;
+        for (const key of Object.keys(pry)) {
+          const index = Math.floor(Number(key));
+          if (!Number.isInteger(index) || index < 0) continue;
+          const value = Math.max(0, Math.floor(Number(pry[key]) || 0));
+          if (value > bestValue) {
+            bestValue = value;
+            best = index;
+          }
+        }
+        if (best >= 0) {
+          crateIndex = best;
+          progress = bestValue;
+        }
+      }
+    }
+    return {
+      crateIndex,
+      progress,
+      needed: pryNeeded(),
+      crowbar: hasNode("t1-crowbar"),
+      settling: crateIndex >= 0 ? isPrySettling(crateIndex) : false,
+    };
+  }
+
+  // Compact QA snapshot for the v0.7.3 manual flow (docs/14 §2).
   GW.interaction.getManualState = function getManualState() {
     const info = derived();
-    const rigState = refreshRigState(true);
-    const openCrates = openCrateList();
+    const handInfo = handSnapshot();
+    const trayInfoSnap = traySnapshot();
+    const stackInfo = stacksSnapshot();
+    const d = data();
+    const pourLeft = pouring.length ? Math.max(0, Math.round(pouring[0].leftMs)) : 0;
+    const pryLeft = prySettles.length ? Math.max(0, Math.round(prySettles[0].leftMs)) : 0;
+    const holdLeft = hold.active ? Math.max(0, Math.round(HOLD_UNWRAP_MS - hold.elapsedMs)) : 0;
+    let activePhase = "idle";
+    if (state && state.ended) activePhase = "ended";
+    else if (dragging) activePhase = "dragging";
+    else if (hold.active) activePhase = "holding";
+    else if (pouring.length) activePhase = "pouring";
+    else if (prySettles.length) activePhase = "prying";
     return {
-      phase: state && state.ended ? "ended" : dragging ? "dragging" : pressInFlight ? "pressing" : pouring.length ? "pouring" : "idle",
+      phase: activePhase,
       prompt,
-      hand: handCount(),
-      handCapacity: handCapacity(),
-      handFree: Math.max(0, handCapacity() - handCount()),
-      heldVisual: heldVisual(),
-      openCrates: openCrates.slice(),
-      // Compatibility alias from v0.7 (first open crate; QA may still read it).
-      openCrate: openCrates.length ? openCrates[0] : -1,
-      table: tableSnapshot(),
-      pad: padCount(),
-      padCapacity: padCapacity(),
-      padSlots: padSlotsArray(),
-      tray: trayCount(),
-      trayCapacity: trayCapacity(),
-      openTableBox: openTableBoxField(),
-      exposed: exposedCount(),
-      busy: !!dragging || !!pressInFlight || pouring.length > 0,
+      hand: handInfo.count,
+      handCount: handInfo.count,
+      handCapacity: handInfo.capacity,
+      handFree: handInfo.free,
+      handItems: handInfo.items,
+      handState: handInfo.state,
+      handInfo,
+      stacks: stackInfo,
+      stackCount: stackInfo.length,
+      tray: trayInfoSnap.count,
+      trayCount: trayInfoSnap.count,
+      trayCapacity: trayInfoSnap.capacity,
+      trayUnlocked: trayInfoSnap.unlocked,
+      trayInfo: {
+        unlocked: trayInfoSnap.unlocked,
+        x: trayInfoSnap.x,
+        z: trayInfoSnap.z,
+        count: trayInfoSnap.count,
+        capacity: trayInfoSnap.capacity,
+        visible: trayInfoSnap.visible,
+        docked: trayInfoSnap.docked,
+      },
+      trayDocked: trayInfoSnap.docked,
+      conveyor: conveyorSnapshot(),
+      hold: holdSnapshot(),
+      pry: prySnapshot(),
       dragging,
-      sugarActive: sugarActive(),
-      takeSize: takeSize(),
-      tongsMerge: tongsMerge(),
-      peelerMerge: peelerMerge(),
-      remainingBoxes: typeof info.pileRemainingBoxes === "number" ? info.pileRemainingBoxes : 0,
-      remainingChocolates: typeof info.pileRemainingChocolates === "number" ? info.pileRemainingChocolates : 0,
-      visibleCrates: typeof rigState.visibleCrates === "number" ? rigState.visibleCrates : -1,
-      cratesOpened: data() ? data().cratesOpened : 0,
-      foil: data() ? Math.floor(data().foil || 0) : 0,
-      challenge: data() ? data().challenge : 0,
-      action: pressInFlight ? "press" : pouring.length ? "pour" : dragging ? dragKind : "",
-      actionLeftMs: pressInFlight
-        ? Math.max(0, Math.round(pressEndsAt - performance.now()))
-        : pouring.length
-          ? Math.max(0, Math.round(pouring[0].leftMs))
-          : 0,
-      golden: goldenSnapshot(),
-      // v0.7.2 additions (docs/12 §4.1).
-      piles: pilesSnapshot(),
-      pileCounts: pileCountsArray(),
-      heldChocolate: heldChocolateSnapshot(),
-      drag: dragSnapshot(),
+      drag: dragging ? { kind: dragKind || "tray", moved: !!call(dragApi(), "isMoved") } : null,
+      busy: !!dragging || hold.active || pouring.length > 0 || prySettles.length > 0,
+      openCrates: openCrateList(),
+      openCrate: openCrateList().length ? openCrateList()[0] : -1,
+      exposed: exposedCount(),
       pouring: pouringSlots(),
+      food: {
+        remainingBoxes: typeof info.pileRemainingBoxes === "number" ? info.pileRemainingBoxes : 0,
+        remainingChocolates: typeof info.pileRemainingChocolates === "number" ? info.pileRemainingChocolates : 0,
+      },
+      sugarActive: sugarActive(),
+      golden: goldenSnapshot(),
+      // docs/14 §2.3 QA: pry capability facts also exposed top-level (e2e reads
+      // manualState.canPry/crowbar directly).
+      canPry: typeof info.canPry === "boolean" ? info.canPry : true,
+      crowbar: typeof info.crowbar === "boolean" ? info.crowbar : hasNode("t1-crowbar"),
+      pryNeeded: typeof info.pryNeeded === "number" ? info.pryNeeded : pryNeeded(),
+      foil: d ? Math.floor(d.foil || 0) : 0,
+      challenge: d ? d.challenge : 0,
+      action: hold.active ? "hold" : pouring.length ? "pour" : prySettles.length ? "pry" : dragging ? "tray" : "",
+      actionLeftMs: hold.active ? holdLeft : pouring.length ? pourLeft : pryLeft,
       blocked: !!blocked,
       blockedBy: blocked ? blockedBy : "",
       occluderType: blocked ? occluderType : "",
       lastDispatchFrame,
       lastClickLatencyMs,
-      pressInFlight: !!pressInFlight,
+      debounceDrops,
+      apiGaps: Object.keys(apiGaps),
     };
   };
+
+  function exposedCount() {
+    const rigState = refreshRigState();
+    if (typeof rigState.exposedCount === "number") return rigState.exposedCount;
+    if (Array.isArray(rigState.exposed)) return rigState.exposed.length;
+    if (GW.core && typeof GW.core.exposedIndices === "function") {
+      const list = call(GW.core, "exposedIndices", data());
+      if (Array.isArray(list)) return list.length;
+    }
+    return 0;
+  }
 
   // Kept for older QA helpers: interaction state + the rig summary.
   GW.interaction.getRig = function getRig() {
     const rigState = refreshRigState(true);
-    const openCrates = openCrateList();
-    const phaseName = state && state.ended
-      ? "ENDED"
-      : dragging
-        ? "DRAGGING"
-        : pressInFlight
-          ? "PRESSING"
-          : pouring.length
-            ? "POURING"
-            : "MANUAL";
     return {
-      phase: phaseName,
-      busy: pressInFlight ? "press" : pouring.length ? "pour" : dragging ? dragKind : "",
+      phase: state && state.ended ? "ENDED" : dragging ? "DRAGGING" : hold.active ? "HOLDING" : "MANUAL",
+      busy: dragging ? "tray" : hold.active ? "hold" : pouring.length ? "pour" : "",
       dragging,
+      hold: holdSnapshot(),
       prompt,
       boardHover: lastBoardHover,
       linePaused: linePaused(),
@@ -2264,13 +2506,14 @@
       goldenClaimed,
       goldenSpawned: goldenSpawned(),
       goldenVisible: goldenVisible(),
-      remainingChocolates: trayCount(),
       hand: handCount(),
-      pad: padCount(),
+      handCapacity: handCapacity(),
       tray: trayCount(),
-      openCrates: openCrates.slice(),
-      tableCount: tableCount(),
+      trayUnlocked: trayUnlocked(),
+      trayDocked: trayDocked(),
+      openCrates: openCrateList(),
       exposed: exposedCount(),
+      stacks: stacksSnapshot(),
       rig: rigState,
     };
   };
@@ -2278,6 +2521,8 @@
   GW.interaction.getGolden = goldenSnapshot;
 
   GW.interaction.getDebug = function getDebug() {
+    const handInfo = handSnapshot();
+    const trayInfoSnap = traySnapshot();
     return {
       frame,
       rayCount,
@@ -2285,41 +2530,51 @@
       hitIndex: hit ? hit.index : -1,
       hitCrate: hit ? hit.crateIndex : -1,
       hitBox: hit ? hit.boxIndex : -1,
+      hitStack: hit ? hit.stackId : -1,
       hitSlot: hit ? hit.slot : -1,
-      hitBit: hit ? hit.bit : -1,
-      hitPadSlot: hit ? hit.padSlot : -1,
       hitNodeId: hit ? hit.nodeId || "" : "",
       boardHover: lastBoardHover,
       speedMult: lastSpeedMult,
-      busy: pressInFlight ? "press" : pouring.length ? "pour" : dragging ? dragKind : "",
+      busy: dragging ? "tray" : hold.active ? "hold" : pouring.length ? "pour" : prySettles.length ? "pry" : "",
       dragging,
       phase,
       prompt,
-      hand: handCount(),
-      pad: padCount(),
-      tray: trayCount(),
+      hand: handInfo.count,
+      handCapacity: handInfo.capacity,
+      handInfo,
+      stacks: stacksSnapshot(),
+      stackCounts: (function () {
+        const list = stacksList();
+        const out = [];
+        for (let i = 0; i < list.length; i += 1) out.push(stackCount(i));
+        return out;
+      })(),
+      tray: trayInfoSnap.count,
+      trayUnlocked: trayInfoSnap.unlocked,
+      trayInfo: trayInfoSnap,
+      trayDocked: trayInfoSnap.docked,
+      conveyor: conveyorSnapshot(),
+      hold: holdSnapshot(),
+      pry: prySnapshot(),
       openCrates: openCrateList(),
-      openTableBox: openTableBoxField(),
       goldenVisible: goldenVisible(),
       goldenSpawned: goldenSpawned(),
       goldenClaimed,
       linePaused: linePaused(),
-      // v0.7.2 QA facts (docs/12 §4.1/§5).
       hitOrder: hitOrder.slice(),
       blocked: !!blocked,
       blockedBy: blocked ? blockedBy : "",
       occluderType: blocked ? occluderType : "",
       pouring: pouringSlots(),
-      pressInFlight: !!pressInFlight,
-      piles: pileCountsArray(),
-      padSlots: padSlotsArray(),
-      heldChocolate: heldChocolateSnapshot(),
-      drag: dragSnapshot(),
+      drag: dragging ? { kind: dragKind || "tray", moved: !!call(dragApi(), "isMoved") } : null,
+      canPry: !!derived().canPry,
+      crowbar: hasNode("t1-crowbar"),
+      pryNeeded: pryNeeded(),
       lastDispatchFrame,
       lastClickLatencyMs,
       debounceDrops,
       rigBusy: !!call(rigApi(), "isBusy"),
+      apiGaps: Object.keys(apiGaps),
     };
   };
 })();
-

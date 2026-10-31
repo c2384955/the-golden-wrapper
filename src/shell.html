@@ -180,6 +180,32 @@
     background: var(--gold);
     box-shadow: 0 0 0 1px rgba(30, 20, 8, 0.8), 0 0 10px rgba(255, 215, 106, 0.9);
   }
+  #crosshair-ring {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 42px;
+    height: 42px;
+    transform: translate(-50%, -50%) rotate(-90deg);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms linear;
+  }
+  #crosshair-ring.active { opacity: 0.95; }
+  #crosshair-ring .ring-track {
+    fill: none;
+    stroke: rgba(246, 234, 214, 0.22);
+    stroke-width: 2;
+  }
+  #crosshair-ring-progress {
+    fill: none;
+    stroke: var(--gold);
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    stroke-dasharray: 100.53;
+    stroke-dashoffset: 100.53;
+    filter: drop-shadow(0 0 4px rgba(255, 215, 106, 0.75));
+  }
 
   #hud-prompt {
     position: absolute;
@@ -696,7 +722,6 @@
         <div id="hud-foil">FOIL <span id="hud-foil-value">0</span></div>
         <div id="hud-rate"></div>
         <div id="hud-hand" hidden></div>
-        <div id="hud-pad" hidden></div>
         <div id="hud-tray" hidden></div>
       </div>
       <div id="hud-challenge">
@@ -706,7 +731,13 @@
       <div id="hud-time">TIME<span id="hud-time-value">0:00</span></div>
     </div>
     <div id="hud-demo-badge" hidden>DEMO</div>
-    <div id="crosshair"><span id="crosshair-dot"></span></div>
+    <div id="crosshair">
+      <svg id="crosshair-ring" viewBox="0 0 42 42" aria-hidden="true">
+        <circle class="ring-track" cx="21" cy="21" r="16"></circle>
+        <circle id="crosshair-ring-progress" cx="21" cy="21" r="16"></circle>
+      </svg>
+      <span id="crosshair-dot"></span>
+    </div>
     <div id="hud-prompt"></div>
     <div id="hud-sugar" hidden><span id="hud-sugar-label">SUGAR RUSH 2:00</span><span id="hud-sugar-fill"></span></div>
     <div id="hud-banner"></div>
@@ -733,7 +764,7 @@
           <div class="fact-line wide"><dt>Tickets</dt><dd id="title-fact-tickets">Tickets: ask the concert committee</dd></div>
         </dl>
 
-        <p id="title-controls">WASD to walk · Mouse to look · Left click to work · Right click to carry and drag</p>
+        <p id="title-controls">WASD walk · Mouse look · Left click work / hold to unwrap · Right click pick up / put down · Right-drag tray</p>
 
         <div id="title-menu">
           <button id="btn-play" class="menu-option primary" type="button">PLAY</button>
@@ -750,7 +781,7 @@
           <div class="board-subtitle">Night Shift · Winter Concert</div>
           <div class="board-rule"></div>
           <div id="title-board-list">
-            <div class="row"><span>Line</span><span>One table. Six crates. One golden wrapper.</span></div>
+            <div class="row"><span>Line</span><span>One table. Fifty crates. One golden wrapper.</span></div>
             <div class="row"><span>Shift</span><span>Manual → tools → machines → inspection.</span></div>
             <div class="row"><span>Rule</span><span>Every chocolate is a choice: eat or recycle.</span></div>
             <div class="row"><span>Clock</span><span>The doors open at the end of the shift.</span></div>
