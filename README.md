@@ -22,6 +22,7 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 |---|---|
 | [docs/03-gdd.md](docs/03-gdd.md) | **游戏怎么做**：世界、操作、流程、科技树、挑战、存档、技术方案（v0.7.3） |
 | [docs/14-v0.7.3-contract.md](docs/14-v0.7.3-contract.md) | **v0.7.3 冻结实现合同**：布局/数值/数据 v5/目标/测试 |
+| [docs/15-next-conversation-prompt-v0.7.4.md](docs/15-next-conversation-prompt-v0.7.4.md) | **下一轮 v0.7.4 提示词**（魔法自动化/2 糖纸/短传送带窗口；待执行） |
 | [docs/06-v0.7-revision-backlog.md](docs/06-v0.7-revision-backlog.md) | v0.7.3 需求原话、当前决策、落点、待办 |
 | [docs/04-prompt-log.md](docs/04-prompt-log.md) | 真实 Prompt 记录（M1–M3 + v0.7.1–v0.7.3；M1/M2 手工修改待用户） |
 | [docs/13-history.md](docs/13-history.md) | **历史归档**：v0.1–v0.7.2、旧验收/检查点/历史浏览器记录 |
