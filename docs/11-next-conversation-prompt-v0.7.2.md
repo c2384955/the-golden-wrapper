@@ -3,7 +3,7 @@
 版本 v0.5.2 · 2026-10-31 · 状态：**下一轮执行**（本轮仅保存检查点，未执行以下优化）
 
 > 用法：新对话 → 计划模式 → 把下面「提示词正文」整段复制发送。
-> 当前检查点（上一轮保存）：tag `v0.7.1-checkpoint`（checkpoint commit `67d8c9f`；代码 build 对应 `6e54a2d`），build `game/the-golden-wrapper.html` 1,087,135 B / sha256 `96277dde…`。
+> 当前检查点（上一轮保存）：tag `v0.7.1-checkpoint`（代码 build 对应 commit `6e54a2d`），build `game/the-golden-wrapper.html` 1,087,135 B / sha256 `96277dde…`。
 > **注意**：Chrome/Edge 运行验收仍为 **HELD**（此前自动创建大量浏览器 profile 触发 Windows 登录/密码提示，导致用户账号被锁；之后禁止任何新 profile/headed 自动浏览器测试）。用户可手动验收，或明确授权**单个既有/持久 profile**后再跑。
 
 ---
@@ -14,7 +14,7 @@
 
 你是这个项目的 Lead 工程师。工作目录：`C:\Users\Chace IV\OneDrive\桌面\EAP Project`（Windows，OneDrive）。仓库 `main` 分支。**token、工具调用、时间均无限制**；请做详细调试、逐项对齐需求、真机反复验证，不要为了省时间走捷径或凭猜测改代码。
 
-当前检查点：tag `v0.7.1-checkpoint`（checkpoint commit `67d8c9f`；代码 build 对应 commit `6e54a2d`），build `game/the-golden-wrapper.html` 1,087,135 B / sha256 `96277dde…`。最近稳定历史 tag：`v0.6-inspection`。M1–M3 自动验收已通过；M4 仍暂停/未完成；真人 5 局、教室 fps、M1/M2 手工修改仍未做（不得代填/声称）。**本轮不宣布最终完成，浏览器运行验收还需按下面约束进行。**
+当前检查点：tag `v0.7.1-checkpoint`（代码 build 对应 commit `6e54a2d`），build `game/the-golden-wrapper.html` 1,087,135 B / sha256 `96277dde…`。最近稳定历史 tag：`v0.6-inspection`。M1–M3 自动验收已通过；M4 仍暂停/未完成；真人 5 局、教室 fps、M1/M2 手工修改仍未做（不得代填/声称）。**本轮不宣布最终完成，浏览器运行验收还需按下面约束进行。**
 
 ## 必须遵守的约束（不要重开）
 
