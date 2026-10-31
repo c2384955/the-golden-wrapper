@@ -1,41 +1,41 @@
 #!/usr/bin/env python3
-"""Balance simulator for THE GOLDEN WRAPPER v0.7 (pure rules, no game engine).
+"""Balance simulator for THE GOLDEN WRAPPER v0.7.1 (pure rules, no game engine).
 
-v0.7 flow: crate pile -> chocolate box -> chocolates -> tray -> press (FOIL).
-Each crate holds 8 boxes, each box 3x2x10 = 60 chocolates, 50 crates on the
-pile (24,000 total, redundant stock: a normal clear only processes a small
-part of it). The modelled manual loop is:
+v0.7.1 flow: crate pile -> chocolate box (60 WRAPPED chocolates) -> take wrapped
+chocolate to the TEAR PAD (capacity 12) -> unwrap it -> BARE chocolate on the
+tray (capacity 24) -> drag the tray to the press (1 bare chocolate = 1 FOIL).
+Tongs merge take+unwrap into one action (1 chocolate), the Peeler merges a whole
+3x2 layer (6 chocolates) into one action; the base flow needs 2 actions per
+chocolate (take + unwrap). Challenge 1 = 15 recycled bare chocolates; challenge
+2 = conveyor + winder + chute (156 FOIL including prerequisites); challenge 3 =
+inspection mode where the capped automatic line (6 pieces/s, 10.5 with the Foil
+Magnet) turns every chocolate into a golden-wrapper hunt unit.
+
+Manual loop (normal clear only - the 24,000 stock is redundant; a full clear is
+optional slow play and is reported separately, NOT a gate):
 
     walk to the crate pile -> pry a crate open -> take chocolate boxes (hand
-    capacity 1, or 3 with Box Stack, so the walk is batched) -> walk back to
-    the table -> place each box on one of the 5 table slots -> open it ->
-    take 1/2/6 chocolates (base / Tongs / Peeler) into the 24-slot tray ->
-    walk the full tray to the press (1 chocolate = 1 FOIL) -> challenge 1 at
-    15 recycled -> buy nodes on the tech board -> challenge 2 when
-    conveyor+winder+chute are installed -> inspection mode: the capped
-    automatic line (6 pieces/s, 10.5 with Foil Magnet) makes every chocolate a
-    golden-wrapper hunt unit.
+    capacity 1, or 3 with Box Stack, batching the walk) -> walk back to the
+    table -> place each box on one of the 5 table slots -> open it -> take
+    wrapped chocolates to the tear pad -> unwrap them to the bare tray (or use
+    the Tongs/Peeler merge) -> walk the full tray to the press (+FOIL) ->
+    challenge 1 at 15 -> buy nodes on the tech board -> challenge 2 when
+    conveyor+winder+chute are installed -> inspection mode.
 
 The tool reads the single source of truth `src/tuning.json` (game + simulator),
-models the intended normal clear (not the optional 24,000 full clear), prints:
-
-  1. model ASSUMPTIONS (markdown),
-  2. per-profile milestone distributions (markdown tables + time buckets),
-  3. the acceptance gap analysis (contract docs/09 section 1.3),
-  4. the optional full-clear estimate (reported separately, NOT a gate),
-  5. machine-readable results as a JSON block.
-
-Standard library only (Windows, system Python 3.13: `python tools/balance_sim.py`).
-The tool only reads src/tuning.json; tuning values are owned by rules-dev and
-applied to src/tuning.json by hand after calibration.
+prints model ASSUMPTIONS, milestone distributions, the acceptance gap analysis,
+the optional full-clear estimate and machine-readable JSON. Standard library
+only (Windows, system Python 3.13: `python tools/balance_sim.py`). The tool only
+reads src/tuning.json; only action timings / pad capacity / hunt pacing / the
+new node cost are calibration levers (node costs, C1/C2, autoRates and the base
+hunt constants are frozen by contract).
 
 Usage examples
 --------------
     python tools/balance_sim.py
     python tools/balance_sim.py --runs 1000 --profiles slow,normal,fast
-    python tools/balance_sim.py --eat-policy none
-    python tools/balance_sim.py --timing-scale 0.95 --json-out .tmp/balance-v07.json
-    python tools/balance_sim.py --policy full-tools --no-walk
+    python tools/balance_sim.py --timing-scale 0.9 --json-out .tmp/balance-v071.json
+    python tools/balance_sim.py --pad-capacity 12 --policy tools-stack
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ TUNING_PATH = ROOT / "src" / "tuning.json"
 PROFILE_ORDER = ("slow", "normal", "fast")
 
 # Acceptance targets for the normal clear (in-game milliseconds, from the first
-# successful action - frozen contract, docs/09 section 1.3 / docs/03 section 9.4).
+# successful action; frozen by contract docs/09 section 1.3 + docs/10 section 6).
 TARGETS = {
     "normal_median_min": 200_000,  # 3:20
     "normal_median_max": 220_000,  # 3:40
@@ -64,11 +64,9 @@ TARGETS = {
     "fast_median_min": 170_000,    # 2:50
 }
 
-# The modelled normal player's board order. Contract costs/prereqs are fixed;
-# this is only the *purchase decision* assumption (documented in ASSUMPTIONS).
+# Modelled normal player's board order. Costs/prereqs are frozen; only the
+# purchase decision assumption is ours (documented in ASSUMPTIONS).
 POLICIES = {
-    # Strike-team path: only the 156-FOIL challenge-2 minimum, cheapest useful
-    # action-reduction first, then the three machines.
     "necessary": (
         "t1-crowbar",
         "t1-tongs",
@@ -77,8 +75,6 @@ POLICIES = {
         "t2-winder",
         "t2-chute",
     ),
-    # Tools first plus the new Box Stack (hand capacity 3, 174 FOIL total):
-    # fewer trips between the crate pile and the table.
     "tools-stack": (
         "t1-crowbar",
         "t1-tongs",
@@ -88,8 +84,6 @@ POLICIES = {
         "t2-winder",
         "t2-chute",
     ),
-    # Board-column order: every T1 tool (incl. optional gloves + box stack),
-    # then the machines. Costs 234 FOIL instead of 156.
     "full-tools": (
         "t1-crowbar",
         "t1-tongs",
@@ -100,7 +94,6 @@ POLICIES = {
         "t2-winder",
         "t2-chute",
     ),
-    # Cheap passive income first.
     "passive": (
         "t1-crowbar",
         "t2-conveyor",
@@ -109,10 +102,21 @@ POLICIES = {
         "t2-winder",
         "t2-chute",
     ),
+    "passive-stack": (
+        "t1-crowbar",
+        "t2-conveyor",
+        "t1-tongs",
+        "t1-peeler",
+        "t1-stack",
+        "t2-winder",
+        "t2-chute",
+    ),
 }
-DEFAULT_POLICY = "tools-stack"
+DEFAULT_POLICY = "passive"
 STACK_NODE = "t1-stack"
 GLOVES_NODE = "t1-gloves"
+TONGS_NODE = "t1-tongs"
+PEELER_NODE = "t1-peeler"
 T3_ORDER = ("t3-magnet", "t3-ratchet", "t3-xray", "t3-goldentongs")
 
 BUCKET_EDGES_MS = (
@@ -130,7 +134,7 @@ BUCKET_EDGES_MS = (
 # Tuning view
 # --------------------------------------------------------------------------- #
 class Config:
-    """Convenience view over the frozen v0.7 tuning values the model needs."""
+    """Convenience view over the frozen v0.7.1 tuning values the model needs."""
 
     def __init__(
         self,
@@ -138,6 +142,7 @@ class Config:
         timing_scale: float = 1.0,
         policy: str = DEFAULT_POLICY,
         walk: bool = True,
+        pad_capacity: int | None = None,
     ) -> None:
         self.tuning = tuning
         self.version = tuning.get("version", 0)
@@ -163,6 +168,9 @@ class Config:
         self.hand_capacity = int(tuning["layout"]["hand"]["baseCapacity"])
         self.hand_capacity_stack = int(tuning["layout"]["hand"]["stackCapacity"])
         self.tray_capacity = int(tuning["layout"]["tray"]["capacity"])
+        self.pad_capacity = int(
+            tuning["layout"]["pad"]["capacity"] if pad_capacity is None else pad_capacity
+        )
         self.crate_dim = dict(tuning["crate"])
         self.table_slots = len(tuning["layout"]["table"]["boxSlots"])
         self.crates = int(tuning["pile"]["crates"])
@@ -180,8 +188,8 @@ class Config:
         self.walk = bool(walk)
 
         # Walking targets reconstructed from the frozen scene plan
-        # (contract section 1.1): pile on the west wall, table centre-east,
-        # tray near x=2.8, press near x=3.8, player speed 3 m/s.
+        # (contract section 1.1): pile west wall, table centre-east, tear pad
+        # near x=2.45, tray near x=2.8, press near x=3.8, player speed 3 m/s.
         layout = tuning["layout"]
         self.player_speed = float(layout["player"]["speed"])
         self.player_radius = float(layout["player"]["radius"])
@@ -189,9 +197,10 @@ class Config:
         self.pile_stand_x = self.pile_front_x + self.player_radius + 0.25
         self.pile_stand_z = -2.10 + 3.0 * float(self.crate_dim["w"])
         table = layout["table"]
-        self.table_stand_z = float(table["topY"] * 0) + 0.5 + float(table["width"]) / 2.0 + self.player_radius + 0.2
+        self.table_stand_z = 0.5 + float(table["width"]) / 2.0 + self.player_radius + 0.2
         self.slot_points = [(float(slot["x"]), self.table_stand_z) for slot in table["boxSlots"]]
         self.tray_point = (float(table["tray"]["x"]), self.table_stand_z)
+        self.pad_point = (float(table["tearPad"]["x"]), self.table_stand_z)
         self.press_point = (float(table["press"]["x"]), self.table_stand_z)
         self.spawn_point = (0.9, -1.9)
         self.table_center_point = (0.9, self.table_stand_z)
@@ -209,19 +218,11 @@ class Config:
     def hand_limit(self, owned: set[str]) -> int:
         return self.hand_capacity_stack if STACK_NODE in owned else self.hand_capacity
 
-    def take_size(self, owned: set[str]) -> int:
-        if "t1-peeler" in owned:
-            return 6
-        if "t1-tongs" in owned:
-            return 2
-        return 1
+    def tongs_owned(self, owned: set[str]) -> bool:
+        return TONGS_NODE in owned
 
-    def take_anim_ms(self, owned: set[str]) -> float:
-        if "t1-peeler" in owned:
-            return self.timings["takeLayer"]
-        if "t1-tongs" in owned:
-            return self.timings["takeTwo"]
-        return self.timings["takeChocolate"]
+    def peeler_owned(self, owned: set[str]) -> bool:
+        return PEELER_NODE in owned
 
     def gloves_factor(self, owned: set[str]) -> float:
         return self.gloves_mult if GLOVES_NODE in owned else 1.0
@@ -240,17 +241,19 @@ class Config:
             "takeBox",
             "placeBox",
             "openBox",
-            "takeChocolate",
-            "takeTwo",
-            "takeLayer",
+            "takeWrapped",
+            "unwrap",
+            "takeAndUnwrap",
+            "unwrapLayer",
             "press",
             "eat",
         )
         pieces = ", ".join(f"{key} {self.timings[key]:.0f}" for key in keys if key in self.timings)
         walk = "walking on" if self.walk else "walking off"
         return (
-            f"action ms ({self.timing_scale:.2f}x): {pieces}; tray {self.tray_capacity}; "
-            f"hand {self.hand_capacity}/{self.hand_capacity_stack}; policy {self.policy}; {walk}"
+            f"action ms ({self.timing_scale:.2f}x): {pieces}; pad {self.pad_capacity}; "
+            f"tray {self.tray_capacity}; hand {self.hand_capacity}/{self.hand_capacity_stack}; "
+            f"policy {self.policy}; {walk}"
         )
 
     def effective_tuning_summary(self) -> dict:
@@ -259,6 +262,7 @@ class Config:
             "timings_ms": {key: round(value, 3) for key, value in self.timings.items()},
             "gloves_mult": self.gloves_mult,
             "drag_ms": self.drag_ms,
+            "pad_capacity": self.pad_capacity,
             "tray_capacity": self.tray_capacity,
             "hand_capacity": self.hand_capacity,
             "hand_capacity_stack": self.hand_capacity_stack,
@@ -284,6 +288,7 @@ class Config:
                 "table_stand_z": round(self.table_stand_z, 3),
                 "slot_points": [[round(x, 3), round(z, 3)] for x, z in self.slot_points],
                 "tray_point": [round(self.tray_point[0], 3), round(self.tray_point[1], 3)],
+                "pad_point": [round(self.pad_point[0], 3), round(self.pad_point[1], 3)],
                 "press_point": [round(self.press_point[0], 3), round(self.press_point[1], 3)],
                 "player_speed": self.player_speed,
             },
@@ -353,7 +358,7 @@ def fmt_ms(ms: float | None) -> str:
 # Simulation: manual phase (challenge 1 + 2)
 # --------------------------------------------------------------------------- #
 class ManualRun:
-    """One normal clear: walk, carry boxes, take chocolates, recycle, buy nodes."""
+    """One normal clear: walk, carry boxes, take wrapped, unwrap, recycle, buy."""
 
     def __init__(self, cfg: Config, profile: dict, rng: random.Random, eat_policy: str) -> None:
         self.cfg = cfg
@@ -372,6 +377,7 @@ class ManualRun:
         self.owned: set[str] = set()
         self.sugar_until = -1.0
         self.ate = False
+        self.pad = 0
         self.tray = 0
         self.hand: list[dict] = []
         self.table: list[dict | None] = [None] * cfg.table_slots
@@ -485,6 +491,7 @@ class ManualRun:
 
     # -- manual actions --------------------------------------------------- #
     def recycle(self) -> None:
+        """Walks the BARE tray to the press: +FOIL/chocolatesRecycled, C1."""
         if self.tray <= 0:
             return
         count = self.tray
@@ -499,14 +506,46 @@ class ManualRun:
         self.check_challenges()
         self.buy_available()
 
-    def eat_one(self) -> None:
-        if self.tray <= 0 or self.sugar_active():
+    def maybe_eat(self) -> None:
+        if self.eat_policy != "early" or self.ate or self.sugar_active() or self.tray <= 0:
             return
         self.action(self.cfg.timings["eat"])
         self.tray -= 1
         self.sugar_until = self.elapsed + self.cfg.sugar_ms
         self.ate = True
         self.eat_count += 1
+
+    def flush_pad(self) -> None:
+        """Unwrap the tear pad into the bare tray (clamped by tray free space)."""
+        while self.pad > 0 and self.challenge < 3:
+            if self.tray >= self.cfg.tray_capacity:
+                self.recycle()
+                continue
+            room = self.cfg.tray_capacity - self.tray
+            n = min(self.pad, room)
+            self.action(self.cfg.timings["unwrap"])
+            self.pad -= n
+            self.tray += n
+            self.maybe_eat()
+
+    def take_wrapped(self) -> None:
+        self.action(self.cfg.timings["takeWrapped"])
+        self.pad += 1
+
+    def merge_tongs(self) -> None:
+        """Tongs: take 1 + unwrap 1 in one action, straight to the bare tray."""
+        self.action(self.cfg.timings["takeAndUnwrap"])
+        self.tray += 1
+        self.maybe_eat()
+
+    def merge_peeler(self, remaining: int) -> int:
+        """Peeler: take + unwrap a whole layer (6, clamped by tray room/stock)."""
+        room = self.cfg.tray_capacity - self.tray
+        n = min(6, remaining, room)
+        self.action(self.cfg.timings["unwrapLayer"])
+        self.tray += n
+        self.maybe_eat()
+        return n
 
     # -- crate / box handling --------------------------------------------- #
     def open_new_crate(self) -> None:
@@ -523,7 +562,6 @@ class ManualRun:
         self.pile_crates_left -= 1
 
     def take_boxes_from_crate(self) -> None:
-        """Take up to the hand capacity of boxes from the open crate."""
         capacity = self.cfg.hand_limit(self.owned)
         want = min(capacity - len(self.hand), self.crate_boxes_left)
         for _ in range(want):
@@ -558,25 +596,34 @@ class ManualRun:
         self.walk_to(self.cfg.slot_points[slot])
         self.action(self.cfg.timings["openBox"])
         remaining = box["chocolates"]
-        while remaining > 0:
-            if self.tray >= self.cfg.tray_capacity:
-                self.recycle()
-                continue
-            size = self.cfg.take_size(self.owned)
-            n = min(size, remaining, self.cfg.tray_capacity - self.tray)
-            self.action(self.cfg.take_anim_ms(self.owned))
-            self.tray += n
-            remaining -= n
-            if self.eat_policy == "early" and not self.ate and self.tray >= 1:
-                self.eat_one()
-            if self.tray >= self.cfg.tray_capacity:
-                self.recycle()
-            if self.challenge >= 3:
-                box["chocolates"] = remaining
-                return
-        self.table[slot] = None
-        self.boxes_processed += 1
-        self.buy_available()
+        while remaining > 0 and self.challenge < 3:
+            if self.cfg.peeler_owned(self.owned):
+                if self.tray >= self.cfg.tray_capacity:
+                    self.recycle()
+                    continue
+                remaining -= self.merge_peeler(remaining)
+            elif self.cfg.tongs_owned(self.owned):
+                if self.tray >= self.cfg.tray_capacity:
+                    self.recycle()
+                    continue
+                self.merge_tongs()
+                remaining -= 1
+            else:
+                # base flow: take WRAPPED to the pad, then unwrap to the bare tray
+                if self.pad >= self.cfg.pad_capacity:
+                    self.flush_pad()
+                    continue
+                self.take_wrapped()
+                remaining -= 1
+                if remaining == 0 or self.pad >= self.cfg.pad_capacity:
+                    self.flush_pad()
+        if self.challenge < 3:
+            self.flush_pad()
+            box["chocolates"] = remaining
+            if remaining <= 0:
+                self.table[slot] = None
+                self.boxes_processed += 1
+            self.buy_available()
 
     def current_box_slots(self) -> list[int]:
         return [slot for slot in range(self.cfg.table_slots) if self.table[slot] is not None]
@@ -587,16 +634,14 @@ class ManualRun:
         while self.challenge < 3 and self.elapsed < self.max_ms:
             if not self.hand:
                 if not self.open_crate:
-                    self.open_new_crate()  # player is at the pile here
+                    self.open_new_crate()
                 else:
-                    # back to the crate pile for the next load of boxes
                     self.walk_to((self.cfg.pile_stand_x, self.cfg.pile_stand_z))
                 if not self.hand:
                     self.take_boxes_from_crate()
                 if self.hand:
                     self.place_hand_on_table()
                 if not self.hand:
-                    # crate exhausted without handing a box: go to the next crate
                     continue
             slots = self.current_box_slots()
             if not slots:
@@ -736,7 +781,7 @@ def estimate_full_clear(cfg: Config, profile: dict) -> dict:
     """Rough optional estimate: every chocolate processed with all T1 tools.
 
     The normal 3-5 minute goal explicitly does not require clearing the stock
-    (docs/06 decisions); this figure is informational only.
+    (docs/06 + docs/10 section 6); this figure is informational only.
     """
     interval = float(profile["actionIntervalMs"])
     aim = float(profile["aimMs"])
@@ -746,11 +791,10 @@ def estimate_full_clear(cfg: Config, profile: dict) -> dict:
     boxes = cfg.crates * cfg.boxes_per_crate
     chocolates = cfg.total_chocolates
     recycles = math.ceil(chocolates / cfg.tray_capacity)
-    takes = math.ceil(chocolates / 6)  # Peeler takes a layer (6) at a time
+    takes = math.ceil(chocolates / 6)  # Peeler merges take+unwrap for a layer
     hand = cfg.hand_capacity_stack
     crate_trips = math.ceil(cfg.boxes_per_crate / hand)
 
-    # walk to the far table slot (nearest the press) between the pile and table
     slot_x = max(float(slot["x"]) for slot in cfg.tuning["layout"]["table"]["boxSlots"])
     to_table = math.hypot(slot_x - cfg.pile_stand_x, cfg.table_stand_z - cfg.pile_stand_z)
     to_press = math.hypot(cfg.press_point[0] - slot_x, 0.0)
@@ -763,14 +807,14 @@ def estimate_full_clear(cfg: Config, profile: dict) -> dict:
         return (interval + anim_ms * gloves) / sugar_mult
 
     total = walk_ms
-    total += cfg.crates * aim  # find each crate
-    total += cfg.crates * action_ms(cfg.timings["pryAndTake"])  # pry + first box
+    total += cfg.crates * aim
+    total += cfg.crates * action_ms(cfg.timings["pryAndTake"])
     total += (boxes - cfg.crates) * action_ms(cfg.timings["takeBox"])
     total += boxes * action_ms(cfg.timings["placeBox"])
     total += boxes * action_ms(cfg.timings["openBox"])
-    total += takes * action_ms(cfg.timings["takeLayer"])
+    total += takes * action_ms(cfg.timings["unwrapLayer"])
     total += recycles * (action_ms(cfg.drag_ms) + action_ms(cfg.timings["press"]))
-    total += recycles * action_ms(cfg.timings["eat"])  # Sugar Rush upkeep (~1 per 120 s)
+    total += recycles * action_ms(cfg.timings["eat"])  # Sugar Rush upkeep
     return {
         "profile": profile.get("name", "?"),
         "total_chocolates": chocolates,
@@ -906,49 +950,62 @@ def gap_analysis(report: dict) -> dict:
 # Markdown output
 # --------------------------------------------------------------------------- #
 ASSUMPTIONS = """\
-### Model assumptions (v0.7 - calibrated against the frozen contract values)
+### Model assumptions (v0.7.1 - calibrated against the frozen contract values)
 
 1. **Time base.** Every manual action costs `profile.actionIntervalMs` (human
    aim/reach/click cadence) **plus** the animation milliseconds in
-   `src/tuning.json` (`timings.pryMs`, `pryAndTakeMs`, `takeBoxMs`, `placeBoxMs`,
-   `openBoxMs`, `takeChocolateMs`/`takeTwoMs`/`takeLayerMs`, `pressMs`,
-   `eatMs`; the tray-to-press drag uses `sim.dragMs`). Every action and every
-   walk gets seeded human-pace noise (Gaussian sigma 0.06, clamped 0.72-1.35).
-   Work Gloves shorten the animation part by `glovesMult` (0.6) when bought.
-2. **Walking (3D flow).** The pile is on the west wall, the table in the middle
-   and the press at its far end. The model walks between them at
-   `layout.player.speed` (3.0 m/s) using the frozen contract coordinates: one
-   round trip per hand-load of boxes (crate pile <-> table) and one walk to the
-   press and back per tray recycle. One `aimMs` cost is paid per crate to find
-   and face it at the pile. Tech-board purchases are one `purchaseTripMs` walk
-   per batch of affordable nodes.
-3. **New manual flow.** Pry an exposed crate open (with Crowbar one action
-   pries the panel and takes the first box; without it pry and take are two
-   actions), take chocolate boxes up to the hand capacity (1 base, 3 with Box
-   Stack - this reduces the number of pile walks), walk back, place each box on
-   a free table slot, open it, take 1/2/6 chocolates per action
-   (base/Tongs/Peeler) into the 24-slot tray, then walk the full tray to the
-   press: **1 chocolate = 1 FOIL** and every recycled chocolate counts for
-   challenge 1 (15). The tray persists across boxes and is recycled whenever it
-   reaches 24. Table slots free up as boxes empty; the model never has more
-   than 5 boxes on the table.
-4. **Sugar Rush.** One chocolate is eaten from the tray right after the first
-   take (losing 1 FOIL) to start a 120 s rush: manual action durations are
-   divided by 1.6, automatic output is multiplied by 1.25 (still capped in
-   inspection mode). `--eat-policy none` models a player who hoards every
-   chocolate.
-5. **Technology policy.** The default `tools-stack` policy buys the tools first
-   - crowbar, tongs, peeler, then the new Box Stack (hand capacity 3, fewer
-   trips between the crate pile and the table), then conveyor, winder and
-   chute: 174 FOIL total. `--policy necessary` models the strict 156-FOIL
-   minimum path (no Box Stack); `--policy full-tools` also buys the optional
-   Work Gloves (234 FOIL, faster manual animations); `--policy passive` buys
-   the cheap Conveyor before the later tools. After every recycle and every
-   emptied box the player spends one board trip installing every node that is
-   currently affordable in that order. Auto production accrues continuously
-   (also while walking), as `GW.core.tick` does.
+   `src/tuning.json`: `timings.takeWrappedMs` (take 1 wrapped chocolate),
+   `timings.unwrapMs` (unwrap the tear pad into the bare tray),
+   `timings.takeAndUnwrapMs` (Tongs merge: take 1 + unwrap 1),
+   `timings.unwrapLayerMs` (Peeler merge: take + unwrap a 3x2 layer of 6), and
+   the box/crate/board timings (`pryMs`, `pryAndTakeMs`, `takeBoxMs`,
+   `placeBoxMs`, `openBoxMs`, `pressMs`, `eatMs`; the tray-to-press drag uses
+   `sim.dragMs`). Every action/walk has seeded human-pace noise (Gaussian
+   sigma 0.06, clamped 0.72-1.35). Work Gloves shorten the animation part by
+   `glovesMult` (0.6) when bought.
+2. **Walking (3D flow).** The pile is on the west wall, the table in the middle,
+   the tear pad near x=2.45, the tray near x=2.8 and the press near x=3.8. The
+   model walks between them at `layout.player.speed` (3.0 m/s) using the frozen
+   contract coordinates: one round trip per hand-load of boxes (crate pile <->
+   table) and one walk to the press and back per tray recycle. One `aimMs` cost
+   is paid per crate. Tech-board purchases are one `purchaseTripMs` walk per
+   batch of affordable nodes.
+3. **v0.7.1 manual flow.** Pry an exposed crate open (Crowbar also takes the
+   first box; no Crowbar = pry + take are two actions). Take chocolate boxes up
+   to the hand capacity (1 base, 3 with Box Stack, batching the pile walks) and
+   place them on free table slots. Each box holds **60 WRAPPED** chocolates.
+   Base flow: each left-click takes 1 **wrapped** chocolate from the open box
+   onto the TEAR PAD (capacity 12), then each unwrap action moves up to the pad
+   contents onto the BARE tray (capacity 24) - i.e. **2 actions per chocolate**
+   with the base tools. Tongs merge take+unwrap into **1 action per
+   chocolate**; the Peeler merges a whole layer into **1 action per 6
+   chocolates** (partial layer when the tray has less room). The tray is
+   recycled at the press for **1 bare chocolate = 1 FOIL** and challenge 1 (15);
+   wrapped chocolates on the pad cannot be pressed or eaten. The modelling
+   player fills the pad before unwrapping (pad capacity is a pipeline
+   constraint here and is honoured by the model; it does not change the base
+   action count, but it is a tunable value).
+4. **Sugar Rush.** One BARE chocolate is eaten from the tray right after the
+   first unwrap (losing 1 FOIL) to start a 120 s rush: manual action durations
+   are divided by 1.6, automatic output is multiplied by 1.25 (still capped in
+   inspection mode). Tongs/Peeler merged actions still need bare chocolates, so
+   the eat can only happen after the first unwrap. `--eat-policy none` models a
+   player who hoards every chocolate.
+5. **Technology policy.** The default `passive` policy buys the Crowbar (12),
+   then the cheap Conveyor (14, the first passive 2 FOIL/s), then the Tongs (26,
+   half the base actions), the Peeler (45, one action per layer), then the
+   Winder (24) and Auto Chute (35): 156 FOIL total - the minimum automation
+   path, and the passive income starts early. `--policy tools-stack` models a
+   tool-first player who also buys the optional Box Stack (174 FOIL, hand
+   capacity 3 and fewer pile walks); `--policy full-tools` also buys the
+   optional Work Gloves (234 FOIL, faster animations); `--policy necessary` is
+   the strict tool-first 156-FOIL path without the early Conveyor;
+   `--policy passive-stack` is the default plus the Box Stack. After every
+   recycle and every emptied box the player spends one board trip installing
+   every node that is currently affordable in that order. Auto production
+   accrues continuously (also while walking), as `GW.core.tick` does.
 6. **Automation (deferred limitation).** Machines keep their old autoRates and
-   passive behaviour; in v0.7 they do **not** remove the new manual actions and
+   passive behaviour; in v0.7.1 they do **not** remove the new manual actions and
    do **not** consume the crate pile or increment cratesOpened. The model
    reflects exactly that: only passive FOIL/chocolates.
 7. **Inspection mode.** After challenge 2 the pile line is replaced by the
@@ -959,12 +1016,15 @@ ASSUMPTIONS = """\
    detectors greedily with the FOIL produced by the same line, then notices,
    aims and claims the wrapper (fixed 600 ms + 1.5 x aimMs overhead). The
    modelled player does **not** keep doing manual box work during inspection.
-8. **Stock.** 50 crates x 8 boxes x 60 chocolates = 24,000; a normal clear only
-   processes the first few boxes of the first crate(s) - the redundant stock
-   never blocks progress. A **full clear** of all 24,000 is optional; it is
-   estimated separately and is **not** an acceptance gate (docs/06 decisions).
-9. **Not modelled.** Mis-clicks, dropping boxes, walking detours, title/loading
-   time, pausing, the visual search for the golden wrapper, and skill
+8. **Stock.** 50 crates x 8 boxes x 60 wrapped chocolates = 24,000; a normal
+   clear only processes the first few boxes of the first crate(s) - the
+   redundant stock never blocks progress. A **full clear** of all 24,000 is
+   optional; it is estimated separately and is **not** an acceptance gate
+   (docs/06 + docs/10 section 6).
+9. **Not modelled.** Mis-clicks, dropping boxes, walking detours, finding the
+   tear pad visually, title/loading time, pausing, the visual search for the
+   golden wrapper, multi-open-crate visuals/panel toss and the held-box visual
+   (docs/10 section 6 says these are not part of the time model), and skill
    differences beyond the three profiles. Numbers are a lower bound on real
    play time.
 """
@@ -1047,7 +1107,7 @@ def print_profile_tables(report: dict) -> None:
 
 def print_full_clear(report: dict) -> None:
     print("## OPTIONAL FULL CLEAR (all 24,000 chocolates - reported separately, NOT a gate)\n")
-    print("| profile | total | walk | boxes | takes (peeler) | tray recycles |")
+    print("| profile | total | walk | boxes | layer actions (peeler) | tray recycles |")
     print("|---|---|---|---|---|---|")
     for name in PROFILE_ORDER:
         if name not in report["profiles"]:
@@ -1073,7 +1133,7 @@ def print_full_clear(report: dict) -> None:
 
 
 def print_gap_analysis(report: dict) -> None:
-    print("## ACCEPTANCE GAP ANALYSIS (contract docs/09 section 1.3)\n")
+    print("## ACCEPTANCE GAP ANALYSIS (contract docs/09 section 1.3 + docs/10 section 6)\n")
     print("| criterion | target | actual | verdict |")
     print("|---|---|---|---|")
     for check in report["gap_analysis"]["checks"]:
@@ -1091,16 +1151,12 @@ def print_gap_analysis(report: dict) -> None:
     print()
     if not report["gap_analysis"]["all_passed"]:
         print(
-            "Calibration levers (fixed by contract: node costs, pre-requisites, C1, C2,\n"
-            "autoRates and the hunt constants; only action timings, tray handling,\n"
-            "walking assumptions, hunt pacing and the new Box Stack cost may change):\n"
-            "1. action timings in `src/tuning.json` (`timings.*Ms`, `sim.dragMs`),\n"
-            "2. the simulated player policy (`--policy necessary|full-tools|passive`),\n"
-            "3. action-cadence/sugar assumptions,\n"
-            "4. new node cost (`t1-stack`), only used by `--policy full-tools`.\n"
+            "Calibration levers allowed by docs/09+docs/10: action timings, tear-pad\n"
+            "capacity, hunt pacing, new-node cost. Node costs, pre-requisites, C1/C2 and\n"
+            "autoRates are frozen.\n"
             "\nUseful calibration commands (all read src/tuning.json, none write it):\n"
-            "  python tools/balance_sim.py --timing-scale 0.95\n"
-            "  python tools/balance_sim.py --timing-scale 1.05 --runs 300\n"
+            "  python tools/balance_sim.py --timing-scale 0.9\n"
+            "  python tools/balance_sim.py --pad-capacity 12 --runs 300\n"
             "  python tools/balance_sim.py --policy full-tools --runs 300\n"
         )
 
@@ -1130,12 +1186,13 @@ def build_report(cfg: Config, profile_names: list[str], runs: int, seed_base: in
     report = {
         "generated_at": _dt.datetime.now().isoformat(timespec="seconds"),
         "tool": "tools/balance_sim.py",
-        "model": "v0.7 pile/box/chocolate manual flow with walking + capped inspection hunt",
+        "model": "v0.7.1 wrapped->tear pad->bare tray manual flow + capped inspection hunt",
         "tuning_path": "src/tuning.json",
         "tuning_version": cfg.version,
         "timing_scale": cfg.timing_scale,
         "policy": cfg.policy,
         "walk": cfg.walk,
+        "pad_capacity": cfg.pad_capacity,
         "tray_capacity": cfg.tray_capacity,
         "hand_capacity": cfg.hand_capacity,
         "purchase_order": list(cfg.purchase_order),
@@ -1154,7 +1211,7 @@ def build_report(cfg: Config, profile_names: list[str], runs: int, seed_base: in
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Balance simulator for The Golden Wrapper v0.7 (stdlib only).",
+        description="Balance simulator for The Golden Wrapper v0.7.1 (stdlib only).",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("--runs", type=int, default=None, help="runs per profile (default from tuning.sim.runsPerProfile)")
@@ -1164,7 +1221,7 @@ def main(argv: list[str] | None = None) -> int:
         "--eat-policy",
         choices=("early", "none"),
         default="early",
-        help="eat one chocolate early for Sugar Rush, or hoard every chocolate",
+        help="eat one bare chocolate early for Sugar Rush, or hoard every chocolate",
     )
     parser.add_argument("--timing-scale", type=float, default=1.0, help="multiply every action animation duration (calibration lever)")
     parser.add_argument(
@@ -1173,6 +1230,7 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_POLICY,
         help="modelled player purchase policy",
     )
+    parser.add_argument("--pad-capacity", type=int, default=None, help="override the tear-pad capacity (calibration lever)")
     parser.add_argument("--no-walk", action="store_true", help="disable walking between pile/table/press (sensitivity only)")
     parser.add_argument("--json-out", type=Path, default=None, help="also write the JSON report to this path")
     args = parser.parse_args(argv)
@@ -1184,7 +1242,13 @@ def main(argv: list[str] | None = None) -> int:
         print("[balance_sim] ERROR: --timing-scale must be > 0", file=sys.stderr)
         return 1
     tuning = json.loads(TUNING_PATH.read_text(encoding="utf-8"))
-    cfg = Config(tuning, timing_scale=args.timing_scale, policy=args.policy, walk=not args.no_walk)
+    cfg = Config(
+        tuning,
+        timing_scale=args.timing_scale,
+        policy=args.policy,
+        walk=not args.no_walk,
+        pad_capacity=args.pad_capacity,
+    )
     runs = args.runs if args.runs is not None else int(cfg.sim.get("runsPerProfile", 1000))
     if runs < 1:
         print("[balance_sim] ERROR: --runs must be >= 1", file=sys.stderr)
@@ -1192,7 +1256,7 @@ def main(argv: list[str] | None = None) -> int:
     profile_names = parse_profiles(args.profiles)
     report = build_report(cfg, profile_names, runs, args.seed, args.eat_policy)
 
-    print("# The Golden Wrapper - v0.7 balance simulation\n")
+    print("# The Golden Wrapper - v0.7.1 balance simulation\n")
     print(
         "Source: `src/tuning.json` (version {version}), profiles: {profiles}, "
         "{runs} runs each, eat-policy `{eat}`, policy `{policy}`.\n".format(

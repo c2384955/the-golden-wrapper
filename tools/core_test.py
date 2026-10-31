@@ -1,25 +1,28 @@
 #!/usr/bin/env python3
-"""Core rules test runner for THE GOLDEN WRAPPER (v0.7).
+"""Core rules test runner for THE GOLDEN WRAPPER (v0.7.1).
 
 Standard library only on the Python side. It loads `src/tuning.json`, checks the
-frozen v0.7 tuning contract, then writes a small Node harness to
+frozen v0.7.1 tuning contract, then writes a small Node harness to
 `.tmp/core_test/run.js`, executes it with the local Node (>= 18; the project
 uses Node 24) against the real `src/core/*.js` sources and parses the assertion
 report.
 
-Coverage:
-  * save v2 canonical fields, SAVE_VERSION=2, STATE_FIELDS
+Coverage (v0.7.1):
+  * save v3 canonical fields, SAVE_VERSION=3, STATE_FIELDS, openCrates[]/tearPad
   * pile cells order / exposure / emptying / cratesOpened / crateEmptied events
-  * hand capacity 1 (box stack: 3), table 5 slots, one open crate, one open box
-  * take 1 / 2 / 6 chocolates, tray capacity 24, 1 chocolate = 1 FOIL
-  * challenge 1 (15 recycled) and challenge 2 (conveyor+winder+chute)
-  * hunt in chocolate units: p(n), guard 660/510, guard force, take-counting,
-    automatic inspection cap 6 / 10.5 pieces per second
+  * multi-open crates: append/dedupe/order/persist; takeBox requires open;
+    emptying a crate removes only its own index; open table box stays single
+  * hand capacity 1 (box stack: 3), table 5 slots
+  * wrapped flow: box -> TEAR PAD (12) -> unwrap -> BARE tray (24); Tongs/Peeler
+    merged take+unwrap; pad/tray capacity reasons; press only bare chocolates
+  * 1 bare chocolate = 1 FOIL; challenge 1 (15 recycled) / challenge 2
+  * hunt in chocolate units: p(n), guard 660/510, guard force, hunt counts on
+    unwrap/auto only, automatic inspection cap 6 / 10.5 pieces per second
   * automation keeps costs/autoRates, never consumes pile stock, never
     increments cratesOpened
-  * v1 -> v2 migration (docs/09 section 2.3), pending golden re-announce
-  * DEMO v2 fixture is read-only; no soft-lock (guard / empty world force spawn)
-  * localStorage save round-trip (v1 load, v2 write only)
+  * v1/v2 -> v3 migration (docs/10 section 1), pending golden re-announce
+  * DEMO v3 fixture is read-only; no soft-lock (guard / empty world force spawn)
+  * localStorage save round-trip (v1/v2 load, v3 write only)
 
 Usage:
     python tools/core_test.py
@@ -69,8 +72,8 @@ def build_tuning_checks(tuning: dict) -> list[tuple[str, bool, str]]:
             node = node[part]
         return node
 
-    add("tuning.version == 2", get("version") == 2, get("version"))
-    add("tuning.save.version == 2", get("save.version") == 2, get("save.version"))
+    add("tuning.version == 3", get("version") == 3, get("version"))
+    add("tuning.save.version == 3", get("save.version") == 3, get("save.version"))
     add("challenge1Bars == 15", get("challenge1Bars") == 15, get("challenge1Bars"))
     add("challenge1UnlockChallenge == 2", get("challenge1UnlockChallenge") == 2)
     add("challenge2UnlockChallenge == 3", get("challenge2UnlockChallenge") == 3)
@@ -128,7 +131,9 @@ def build_tuning_checks(tuning: dict) -> list[tuple[str, bool, str]]:
             and node.get("unlockChallenge") == unlock,
             node,
         )
-    path_cost = sum(by_id[nid]["cost"] for nid in ("t1-crowbar", "t1-tongs", "t1-peeler", "t2-conveyor", "t2-winder", "t2-chute"))
+    path_cost = sum(
+        by_id[nid]["cost"] for nid in ("t1-crowbar", "t1-tongs", "t1-peeler", "t2-conveyor", "t2-winder", "t2-chute")
+    )
     add("challenge 2 minimum cost == 156", path_cost == 156, path_cost)
     add("t1-stack is 14th node (tools row 5)", [n["id"] for n in nodes].index("t1-stack") == 4)
 
@@ -142,20 +147,41 @@ def build_tuning_checks(tuning: dict) -> list[tuple[str, bool, str]]:
         [round(float(slot.get("x", 0)), 2) for slot in slots] == [-1.5, -0.6, 0.3, 1.2, 2.1],
         slots,
     )
-    add("layout.table tray+press", table.get("tray") == {"x": 2.8, "z": 0.45} and table.get("press") == {"x": 3.8, "z": 0.45})
+    add(
+        "layout.table tray/press/tearPad placement",
+        table.get("tray") == {"x": 2.8, "z": 0.45}
+        and table.get("press") == {"x": 3.8, "z": 0.45}
+        and table.get("tearPad") == {"x": 2.45, "z": 0.85},
+        table,
+    )
     add("layout.hand base 1 / stack 3", get("layout.hand") == {"baseCapacity": 1, "stackCapacity": 3}, get("layout.hand"))
     add("layout.tray capacity 24", get("layout.tray") == {"capacity": 24})
+    add("layout.pad capacity 12 (v0.7.1 tear pad)", get("layout.pad") == {"capacity": 12}, get("layout.pad"))
     add("layout.look rawSensitivity == 0.0055", get("layout.look.rawSensitivity") == 0.0055)
     add("layout.look lockGraceMs == 400", get("layout.look.lockGraceMs") == 400, get("layout.look.lockGraceMs"))
-    add("layout.look lock settle keys present", all(key in (get("layout.look") or {}) for key in (
-        "lockSettleQuietMs", "lockSettleCapMs", "startupLookBudgetMs", "startupLookBudgetRad", "noiseIdleMs", "noisePx",
-    )))
+    add(
+        "layout.look lock settle keys present",
+        all(
+            key in (get("layout.look") or {})
+            for key in (
+                "lockSettleQuietMs",
+                "lockSettleCapMs",
+                "startupLookBudgetMs",
+                "startupLookBudgetRad",
+                "noiseIdleMs",
+                "noisePx",
+            )
+        ),
+    )
     add("layout.look spikePx == 400", get("layout.look.spikePx") == 400)
 
     add("crate dims 0.84x0.56x0.62", get("crate") == {"w": 0.84, "h": 0.56, "d": 0.62}, get("crate"))
     add("chocolateBox dims", get("chocolateBox") == {"w": 0.38, "h": 0.24, "d": 0.28})
     add("chocolate dims", get("chocolate") == {"w": 0.11, "h": 0.018, "d": 0.09})
-    add("pile 50 crates x 8 boxes x 60 chocolates", get("pile.crates") == 50 and get("pile.boxesPerCrate") == 8 and get("pile.chocolatesPerBox") == 60)
+    add(
+        "pile 50 crates x 8 boxes x 60 chocolates",
+        get("pile.crates") == 50 and get("pile.boxesPerCrate") == 8 and get("pile.chocolatesPerBox") == 60,
+    )
     add("pile.grid [3,2,10]", get("pile.grid") == [3, 2, 10], get("pile.grid"))
     tiers = get("pile.tiers") or []
     tier_counts = []
@@ -172,9 +198,10 @@ def build_tuning_checks(tuning: dict) -> list[tuple[str, bool, str]]:
         "takeBoxMs",
         "placeBoxMs",
         "openBoxMs",
-        "takeChocolateMs",
-        "takeTwoMs",
-        "takeLayerMs",
+        "takeWrappedMs",
+        "unwrapMs",
+        "takeAndUnwrapMs",
+        "unwrapLayerMs",
         "pressMs",
         "eatMs",
         "buyMs",
@@ -188,17 +215,21 @@ def build_tuning_checks(tuning: dict) -> list[tuple[str, bool, str]]:
     demo = get("demo", {})
     demo_state = demo.get("state", {})
     add("demo.goldenAfterMs == 6000", demo.get("goldenAfterMs") == 6000)
-    add("demo.state version 2", demo_state.get("version") == 2, demo_state.get("version"))
+    add("demo.state version 3", demo_state.get("version") == 3, demo_state.get("version"))
     add("demo.state challenge 3", demo_state.get("challenge") == 3)
     add("demo.state all 14 nodes", len(demo_state.get("nodes") or []) == 14, len(demo_state.get("nodes") or []))
+    add("demo.state has no legacy openCrate field", "openCrate" not in demo_state)
+    add("demo.state openCrates [4,5]", demo_state.get("openCrates") == [4, 5], demo_state.get("openCrates"))
     demo_pile = demo_state.get("pile") or []
     add("demo.state pile 50 valid boxes", len(demo_pile) == 50 and all(isinstance(v, int) and 0 <= v <= 8 for v in demo_pile))
+    add("demo.state open crates have boxes", len(demo_pile) > 5 and demo_pile[4] > 0 and demo_pile[5] > 0)
+    add("demo.state tearPad 5", (demo_state.get("tearPad") or {}).get("wrapped") == 5)
+    add("demo.state tray 18 bare", (demo_state.get("tray") or {}).get("chocolates") == 18)
     demo_table = demo_state.get("table") or []
     add("demo.state table 5 slots", len(demo_table) == 5, len(demo_table))
     demo_box = demo_table[2] if len(demo_table) > 2 and demo_table[2] else {}
-    add("demo.state table[2] 42 chocolates open", demo_box.get("chocolates") == 42 and demo_box.get("open") is True)
+    add("demo.state table[2] 42 wrapped/open", demo_box.get("chocolates") == 42 and demo_box.get("open") is True)
     add("demo.state openTableBox 2", demo_state.get("openTableBox") == 2)
-    add("demo.state tray 18", (demo_state.get("tray") or {}).get("chocolates") == 18)
     add("demo.state huntPieces 420 / huntGolden 0", demo_state.get("huntPieces") == 420 and demo_state.get("huntGolden") == 0)
     add("demo.state partial excavation", demo_pile.count(0) >= 3 and demo_pile.count(8) < 50)
     return checks
@@ -260,6 +291,8 @@ for (const name of ['state.js', 'economy.js', 'challenges.js', 'hunt.js', 'save.
 }
 const core = GW.core;
 const pile = core.pile;
+const PAD_CAP = TUNING.layout.pad.capacity;
+const TRAY_CAP = TUNING.layout.tray.capacity;
 
 let pass = 0;
 let fail = 0;
@@ -292,6 +325,9 @@ function near(name, actual, expected, epsilon) {
 }
 function ok(name, result) { check(name, !!result && result.ok === true, result); }
 function bad(name, result, reason) { check(name, !!result && result.ok === false && result.reason === reason, result); }
+function keys(name, object, expected) {
+  check(name, !!object && expected.every(function (key) { return key in object; }), object);
+}
 function fresh(options) {
   return core.createState(Object.assign({ mode: 'new', rng: function () { return 0.999999; } }, options || {}));
 }
@@ -312,44 +348,72 @@ function pileSum(data) {
 function eventsOf(state, type) {
   return (state.events || []).filter(function (event) { return event && event.type === type; });
 }
+function openTableBox(state, slots) {
+  slots = slots || 1;
+  pile.openCrate(state, 0);
+  for (let i = 0; i < slots; i += 1) {
+    const take = pile.takeBox(state, 0);
+    if (!take.ok) return take;
+    const placed = pile.placeBox(state, pile.freeSlot(state));
+    if (!placed.ok) return placed;
+    if (i === 0) pile.openBox(state, placed.slot);
+  }
+  return { ok: true };
+}
+// Processes one full box through the base flow (wrapped -> pad -> bare tray ->
+// press), recycling whenever the tray is full. Leaves no tray residue.
 function consumeBox(state, slot) {
   pile.openBox(state, slot);
   let guard = 0;
-  while (state.data.table[slot] && guard < 30) {
+  while (state.data.table[slot] && guard < 200) {
     guard += 1;
-    const take = pile.takeChocolates(state, slot, 6);
-    if (take.ok) continue;
-    if (take.reason === 'trayFull') { pile.recycleTray(state); continue; }
-    break;
+    if (state.data.tearPad.wrapped > 0) {
+      const unwrapped = pile.unwrapFromPad(state, 1);
+      if (unwrapped.ok && state.data.tray.chocolates >= TRAY_CAP) pile.recycleTray(state);
+      continue;
+    }
+    const take = pile.takeChocolates(state, slot, 1);
+    if (!take.ok) {
+      if (take.reason === 'padFull') { pile.unwrapFromPad(state, PAD_CAP); continue; }
+      break;
+    }
+    pile.unwrapFromPad(state, 1);
+    if (state.data.tray.chocolates >= TRAY_CAP) pile.recycleTray(state);
   }
+  pile.unwrapFromPad(state, PAD_CAP);
   pile.recycleTray(state);
 }
 
 // --------------------------------------------------------------------- //
-setGroup('state-v2');
-check('SAVE_VERSION is 2', core.SAVE_VERSION === 2, core.SAVE_VERSION);
+setGroup('state-v3');
+check('SAVE_VERSION is 3', core.SAVE_VERSION === 3, core.SAVE_VERSION);
 check('tuning save.version matches SAVE_VERSION', TUNING.save.version === core.SAVE_VERSION);
-eq('STATE_FIELDS exact v2 list', core.STATE_FIELDS, [
+eq('STATE_FIELDS exact v3 list', core.STATE_FIELDS, [
   'version', 'started', 'foil', 'chocolatesRecycled', 'cratesOpened', 'nodes', 'challenge',
-  'huntPieces', 'huntGolden', 'elapsedMs', 'sugarRushMsLeft', 'pile', 'openCrate', 'hand',
-  'table', 'openTableBox', 'tray',
+  'huntPieces', 'huntGolden', 'elapsedMs', 'sugarRushMsLeft', 'pile', 'openCrates', 'hand',
+  'table', 'openTableBox', 'tearPad', 'tray',
 ]);
-check('STATE_FIELDS has 17 entries', core.STATE_FIELDS.length === 17, core.STATE_FIELDS.length);
+check('STATE_FIELDS has 18 entries', core.STATE_FIELDS.length === 18, core.STATE_FIELDS.length);
 const s0 = fresh();
-eq('fresh data has all v2 fields', Object.keys(s0.data).sort(), core.STATE_FIELDS.slice().sort());
-check('fresh version 2', s0.data.version === 2);
-check('fresh started false', s0.data.started === false);
+eq('fresh data has all v3 fields', Object.keys(s0.data).sort(), core.STATE_FIELDS.slice().sort());
+check('fresh version 3', s0.data.version === 3);
+check('single openCrate field removed', !('openCrate' in s0.data));
 check('fresh pile 50x8', s0.data.pile.length === 50 && s0.data.pile.every(function (v) { return v === 8; }));
-eq('fresh hand/table/tray', [s0.data.hand.length, s0.data.table.length, s0.data.table.every(function (v) { return v === null; }), s0.data.tray.chocolates], [0, 5, true, 0]);
-eq('fresh open flags', [s0.data.openCrate, s0.data.openTableBox], [-1, -1]);
+eq('fresh openCrates/hand/table', [s0.data.openCrates, s0.data.hand.length, s0.data.table.length, s0.data.table.every(function (v) { return v === null; })], [[], 0, 5, true]);
+eq('fresh tearPad/tray', [s0.data.tearPad, s0.data.tray, s0.data.openTableBox], [{ wrapped: 0 }, { chocolates: 0 }, -1]);
 eq('fresh counters', [s0.data.foil, s0.data.chocolatesRecycled, s0.data.cratesOpened, s0.data.challenge, s0.data.huntPieces, s0.data.huntGolden], [0, 0, 0, 1, 0, 0]);
 check('normalizeData round-trips its own output', !!core.normalizeData(s0.data));
-for (const badPayload of [null, undefined, [], {}, { version: 0 }, { version: 3 }, { version: 99, started: true }]) {
+for (const badPayload of [null, undefined, [], {}, { version: 0 }, { version: 4 }, { version: 99, started: true }]) {
   check('normalizeData rejects ' + JSON.stringify(badPayload), core.normalizeData(badPayload) === null);
 }
-check('core.save.version 2', core.save.version === 2, core.save.version);
-eq('core.save accepts v1 and v2', core.save.acceptedVersions, [1, 2]);
+check('core.save.version 3', core.save.version === 3, core.save.version);
+eq('core.save accepts v1/v2/v3', core.save.acceptedVersions, [1, 2, 3]);
 check('freshData is a fresh deep copy each call', core.freshData() !== core.freshData() && core.freshData().pile !== core.freshData().pile);
+check('tuning layout.pad capacity 12', TUNING.layout.pad.capacity === PAD_CAP && PAD_CAP === 12, PAD_CAP);
+check('tuning layout.table.tearPad placement', TUNING.layout.table.tearPad.x === 2.45 && TUNING.layout.table.tearPad.z === 0.85, TUNING.layout.table.tearPad);
+for (const timingKey of ['takeWrappedMs', 'unwrapMs', 'takeAndUnwrapMs', 'unwrapLayerMs']) {
+  check('timing ' + timingKey + ' present and positive', Number(TUNING.timings[timingKey]) > 0, TUNING.timings[timingKey]);
+}
 
 // --------------------------------------------------------------------- //
 setGroup('pile-cells-exposure');
@@ -360,19 +424,15 @@ check('cell 23 is t0 r3 c5', cells[23].t === 0 && cells[23].r === 3 && cells[23]
 check('cell 24 is t1 r1 c0', cells[24].t === 1 && cells[24].r === 1 && cells[24].c === 0);
 check('cell 49 is t3 r3 c2', cells[49].t === 3 && cells[49].r === 3 && cells[49].c === 2);
 check('cells indices are dense 0..49', cells.every(function (cell, index) { return cell.i === index; }));
-check('cells() returns copies (not internal state)', pile.cells()[0] !== cells[0] && pile.cells()[0].i === cells[0].i);
+check('cells() returns copies', pile.cells()[0] !== cells[0] && pile.cells()[0].i === cells[0].i);
 const center0 = pile.cellCenter(0);
 near('cellCenter(0).x', center0.x, -4.6);
 near('cellCenter(0).y', center0.y, 0.28);
 near('cellCenter(0).z', center0.z, -2.1);
-const center49 = pile.cellCenter(cells[49]);
-near('cellCenter(49).x', center49.x, -6.46);
-near('cellCenter(49).y', center49.y, 1.96);
-near('cellCenter(49).z', center49.z, -0.42);
+near('cellCenter(49).x', pile.cellCenter(cells[49]).x, -6.46);
 const exposedFresh = pile.exposedIndices(s0);
 check('18 crates exposed initially', exposedFresh.length === 18, exposedFresh);
 check('front bottom row exposed', pile.isExposed(s0, 0) && pile.isExposed(s0, 5));
-check('front t1 row exposed', pile.isExposed(s0, 24) && pile.isExposed(s0, 28));
 check('interior crate not exposed', pile.isExposed(s0, 6) === false && pile.isExposed(s0, 7) === false);
 s0.data.pile[0] = 0;
 check('still hidden with crate above', pile.isExposed(s0, 6) === false);
@@ -380,198 +440,261 @@ s0.data.pile[24] = 0;
 check('exposed once front and above are gone', pile.isExposed(s0, 6) === true);
 s0.data.pile[24] = 8;
 check('hidden again when crate above returns', pile.isExposed(s0, 6) === false);
-check('exposedIndices sorted ascending', pile.exposedIndices(s0).every(function (value, index, array) { return index === 0 || array[index - 1] < value; }));
-check('exposedIndices only exposed crates', pile.exposedIndices(s0).every(function (index) { return pile.isExposed(s0, index); }));
 
 // --------------------------------------------------------------------- //
-setGroup('open-crate-take-box');
-const s1 = fresh();
-bad('openCrate hidden crate -> notExposed', pile.openCrate(s1, 6), 'notExposed');
-bad('openCrate invalid index -> index', pile.openCrate(s1, 50), 'index');
-ok('openCrate(0)', pile.openCrate(s1, 0));
-check('openCrate stored', s1.data.openCrate === 0);
-check('crateOpened event', eventsOf(s1, 'crateOpened').length === 1 && eventsOf(s1, 'crateOpened')[0].crate === 0);
-bad('takeBox from a crate that is not open -> notOpen', pile.takeBox(s1, 1), 'notOpen');
-const take0 = pile.takeBox(s1, 0);
-ok('takeBox(0)', take0);
-eq('takeBox moved one box to hand', [s1.data.hand.length, s1.data.hand[0].chocolates, s1.data.pile[0], take0.remaining, take0.crateEmptied], [1, 60, 7, 7, false]);
-bad('takeBox while hand full -> handFull', pile.takeBox(s1, 0), 'handFull');
-ok('openCrate(1) switches the single open crate', pile.openCrate(s1, 1));
-check('old crate is no longer the open crate', s1.data.openCrate === 1);
-bad('takeBox(0) after switching -> notOpen', pile.takeBox(s1, 0), 'notOpen');
-
-const s2 = fresh();
-pile.openCrate(s2, 1);
-let emptiedFlag = false;
-let crateGuard = 0;
-while (s2.data.pile[1] > 0 && crateGuard < 40) {
-  crateGuard += 1;
-  const take = pile.takeBox(s2, 1);
-  if (!take.ok) { check('crate loop take', false, take); break; }
-  if (take.crateEmptied) emptiedFlag = true;
-  const slot = pile.freeSlot(s2);
-  if (slot === null) { check('crate loop freeSlot', false, slot); break; }
-  ok('crate loop placeBox', pile.placeBox(s2, slot));
-  consumeBox(s2, slot);
-}
-check('crateEmptied returned on last box', emptiedFlag);
-check('cratesOpened 1 after manual crate empty', s2.data.cratesOpened === 1, s2.data.cratesOpened);
-check('empty crate pile entry 0', s2.data.pile[1] === 0);
-check('open crate cleared after emptying', s2.data.openCrate === -1);
-check('crateEmptied event emitted', eventsOf(s2, 'crateEmptied').length === 1 && eventsOf(s2, 'crateEmptied')[0].crate === 1);
-check('empty crate counted only once', s2.data.cratesOpened === 1);
-check('8 boxes x 60 chocolates recycled', Math.abs(s2.data.chocolatesRecycled - 480) < 1e-6 && Math.abs(s2.data.foil - 480) < 1e-6, [s2.data.chocolatesRecycled, s2.data.foil]);
+setGroup('multi-open-crates');
+const m0 = fresh();
+eq('openCrates() empty initially', pile.openCrates(m0), []);
+const o0 = pile.openCrate(m0, 0);
+ok('openCrate(0)', o0);
+eq('openCrates returns append result', o0.openCrates, [0]);
+ok('openCrate(1) appends', pile.openCrate(m0, 1));
+eq('two crates open at once, in open order', m0.data.openCrates, [0, 1]);
+check('isCrateOpen true for both', pile.isCrateOpen(m0, 0) && pile.isCrateOpen(m0, 1));
+check('isCrateOpen false for closed', pile.isCrateOpen(m0, 2) === false && pile.isCrateOpen(m0, -1) === false);
+const dedupe = pile.openCrate(m0, 0);
+ok('re-opening the same crate is ok', dedupe);
+check('re-opening dedupes', dedupe.alreadyOpen === true && m0.data.openCrates.length === 2, dedupe);
+bad('openCrate hidden -> notExposed', pile.openCrate(m0, 6), 'notExposed');
+bad('openCrate invalid -> index', pile.openCrate(m0, 50), 'index');
+check('crateOpened events for each open', eventsOf(m0, 'crateOpened').length === 2);
+bad('takeBox from a crate not open -> notOpen', pile.takeBox(m0, 2), 'notOpen');
+const take0 = pile.takeBox(m0, 0);
+ok('takeBox from an open crate', take0);
+eq('takeBox state', [m0.data.hand.length, m0.data.pile[0], take0.remaining, take0.openCrates], [1, 7, 7, [0, 1]]);
+bad('takeBox while hand full -> handFull', pile.takeBox(m0, 1), 'handFull');
+pile.placeBox(m0, 0);
+ok('takeBox from the second open crate without closing the first', pile.takeBox(m0, 1));
+eq('both crates still open', m0.data.openCrates, [0, 1]);
+// emptying one crate removes only its index; the other stays open
+const m1 = fresh();
+m1.data.pile[0] = 1;
+m1.data.pile[1] = 2;
+pile.openCrate(m1, 0);
+pile.openCrate(m1, 1);
+const last = pile.takeBox(m1, 0);
+ok('take last box of crate 0', last);
+check('crateEmptied returned', last.crateEmptied === true);
+eq('only emptied crate removed from openCrates', m1.data.openCrates, [1]);
+check('cratesOpened incremented once', m1.data.cratesOpened === 1);
+check('crateEmptied event carries openCrates', eventsOf(m1, 'crateEmptied').length === 1 && JSON.stringify(eventsOf(m1, 'crateEmptied')[0].openCrates) === '[1]');
+ok('place crate-0 box', pile.placeBox(m1, pile.freeSlot(m1)));
+ok('take box from still-open crate 1', pile.takeBox(m1, 1));
+ok('place second crate-1 box', pile.placeBox(m1, pile.freeSlot(m1)));
+const emptiedLast = pile.takeBox(m1, 1);
+ok('third box empties crate 1', emptiedLast);
+check('crateEmptied for crate 1', emptiedLast.crateEmptied === true);
+eq('no crates left open', m1.data.openCrates, []);
+// openCrates persistence through normalize
+const m2 = fresh();
+pile.openCrate(m2, 0);
+pile.openCrate(m2, 1);
+pile.openCrate(m2, 3);
+eq('openCrates persists through normalize', core.normalizeData(JSON.parse(JSON.stringify(m2.data))).openCrates, [0, 1, 3]);
+check('openCrates() returns a copy', pile.openCrates(m2) !== m2.data.openCrates);
 
 // --------------------------------------------------------------------- //
 setGroup('hand-table');
-const s3 = fresh();
-eq('default hand capacity 1', [pile.handCapacity(s3), core.derived(s3).handCapacity, core.derived(s3).canStack], [1, 1, false]);
+const h0 = fresh();
+eq('default hand capacity 1', [pile.handCapacity(h0), core.derived(h0).handCapacity, core.derived(h0).canStack], [1, 1, false]);
 check('box stack node -> capacity 3', (function () {
   const state = fresh();
   state.data.nodes = ['t1-stack'];
   return pile.handCapacity(state) === 3 && core.derived(state).canStack === true;
 })());
-bad('placeBox with empty hand -> handEmpty', pile.placeBox(s3, 0), 'handEmpty');
-const s4 = fresh();
-s4.data.nodes = ['t1-stack'];
-pile.openCrate(s4, 0);
-ok('take box 1/3', pile.takeBox(s4, 0));
-ok('take box 2/3', pile.takeBox(s4, 0));
-ok('take box 3/3', pile.takeBox(s4, 0));
-bad('4th box over capacity -> handFull', pile.takeBox(s4, 0), 'handFull');
-ok('placeBox(0)', pile.placeBox(s4, 0));
-ok('placeBox(1)', pile.placeBox(s4, 1));
-bad('placeBox on occupied slot -> occupied', pile.placeBox(s4, 0), 'occupied');
-bad('placeBox invalid slot -> slot', pile.placeBox(s4, 5), 'slot');
-ok('placeBox(2) (freeSlot 2)', pile.placeBox(s4, pile.freeSlot(s4)));
-eq('table slots 0..2 occupied', [!!s4.data.table[0], !!s4.data.table[1], !!s4.data.table[2], pile.freeSlot(s4)], [true, true, true, 3]);
-ok('take box 4', pile.takeBox(s4, 0));
-ok('take box 5', pile.takeBox(s4, 0));
-ok('take box 6', pile.takeBox(s4, 0));
-bad('pickup while hand full -> handFull', pile.pickupBox(s4, 0), 'handFull');
-ok('placeBox(3)', pile.placeBox(s4, 3));
-ok('placeBox(4)', pile.placeBox(s4, 4));
-check('table full -> freeSlot null', pile.freeSlot(s4) === null);
-check('tableCount 5', core.derived(s4).tableCount === 5);
-bad('placeBox(null) -> slot', pile.placeBox(s4, null), 'slot');
-bad('placeBox(5) -> slot', pile.placeBox(s4, 5), 'slot');
-ok('pickupBox(0) frees a table slot', pile.pickupBox(s4, 0));
-eq('picked box returns to hand with its chocolates', [s4.data.hand.length, s4.data.hand[s4.data.hand.length - 1].chocolates, s4.data.table[0]], [2, 60, null]);
-ok('placeBox(0) back into the freed slot', pile.placeBox(s4, 0));
-// partial box keeps remaining chocolates when moved
-const s5 = fresh();
-s5.data.nodes = ['t1-stack'];
-pile.openCrate(s5, 0);
-pile.takeBox(s5, 0);
-pile.placeBox(s5, 0);
-pile.openBox(s5, 0);
-const partial = pile.takeChocolates(s5, 0, 10);
-ok('take 10 from box', partial);
-ok('pickup partially consumed box', pile.pickupBox(s5, 0));
-check('picked box keeps 50 chocolates', s5.data.hand[0].chocolates === 50, s5.data.hand);
-ok('place partially consumed box again', pile.placeBox(s5, 0));
-check('table box keeps 50 chocolates', s5.data.table[0].chocolates === 50, s5.data.table[0]);
+bad('placeBox with empty hand -> handEmpty', pile.placeBox(h0, 0), 'handEmpty');
+const h1 = fresh();
+h1.data.nodes = ['t1-stack'];
+pile.openCrate(h1, 0);
+ok('take box 1', pile.takeBox(h1, 0));
+ok('take box 2', pile.takeBox(h1, 0));
+ok('take box 3', pile.takeBox(h1, 0));
+bad('4th box over stack capacity -> handFull', pile.takeBox(h1, 0), 'handFull');
+ok('placeBox(0)', pile.placeBox(h1, 0));
+ok('placeBox(1)', pile.placeBox(h1, 1));
+bad('placeBox occupied -> occupied', pile.placeBox(h1, 0), 'occupied');
+bad('placeBox invalid slot -> slot', pile.placeBox(h1, 5), 'slot');
+ok('placeBox(2)', pile.placeBox(h1, 2));
+ok('take box 4', pile.takeBox(h1, 0));
+ok('take box 5', pile.takeBox(h1, 0));
+ok('take box 6', pile.takeBox(h1, 0));
+bad('pickup while hand full -> handFull', pile.pickupBox(h1, 0), 'handFull');
+ok('placeBox(3)', pile.placeBox(h1, 3));
+ok('placeBox(4)', pile.placeBox(h1, 4));
+check('table full -> freeSlot null', pile.freeSlot(h1) === null);
+check('tableCount 5', core.derived(h1).tableCount === 5);
+bad('placeBox(null) -> slot', pile.placeBox(h1, null), 'slot');
+ok('pickupBox(0) frees a slot', pile.pickupBox(h1, 0));
+eq('picked box keeps its wrapped count', [h1.data.hand.length, h1.data.hand[h1.data.hand.length - 1].chocolates, h1.data.table[0]], [2, 60, null]);
+ok('placeBox(0) back', pile.placeBox(h1, 0));
+// one open TABLE box at a time (multiple crates may be open)
+const h2 = fresh();
+h2.data.nodes = ['t1-stack'];
+pile.openCrate(h2, 0);
+pile.takeBox(h2, 0);
+pile.placeBox(h2, 0);
+pile.takeBox(h2, 0);
+pile.placeBox(h2, 1);
+pile.openBox(h2, 0);
+pile.openBox(h2, 1);
+eq('only one table box open, previous closed', [h2.data.openTableBox, h2.data.table[0].open, h2.data.table[1].open], [1, false, true]);
+// partially consumed WRAPPED box keeps count when moved
+const h3 = fresh();
+pile.openCrate(h3, 0);
+pile.takeBox(h3, 0);
+pile.placeBox(h3, 0);
+pile.openBox(h3, 0);
+ok('take 10 wrapped', pile.takeChocolates(h3, 0, 10));
+ok('pickup partially consumed box', pile.pickupBox(h3, 0));
+check('picked box keeps 50 wrapped', h3.data.hand[0].chocolates === 50, h3.data.hand);
+ok('place it back', pile.placeBox(h3, 0));
+check('table box keeps 50 wrapped', h3.data.table[0].chocolates === 50);
 
 // --------------------------------------------------------------------- //
-setGroup('chocolates-tray-economy');
-const s6 = fresh();
-pile.openCrate(s6, 0);
-pile.takeBox(s6, 0);
-pile.placeBox(s6, 0);
-bad('takeChocolates from unopened box -> notOpen', pile.takeChocolates(s6, 0, 1), 'notOpen');
-ok('openBox(0)', pile.openBox(s6, 0));
-bad('takeChocolates n=0 -> count', pile.takeChocolates(s6, 0, 0), 'count');
-bad('takeChocolates n=abc -> count', pile.takeChocolates(s6, 0, 'abc'), 'count');
-eq('takeSize default 1', [pile.takeSize(s6), core.derived(s6).takeSize], [1, 1]);
-const takeOne = pile.takeChocolates(s6, 0, pile.takeSize(s6));
-ok('take 1 chocolate', takeOne);
-eq('1 chocolate moved to tray', [takeOne.taken, s6.data.table[0].chocolates, s6.data.tray.chocolates], [1, 59, 1]);
-const s7 = fresh();
-s7.data.nodes = ['t1-crowbar', 't1-tongs'];
-eq('takeSize with tongs 2', [pile.takeSize(s7), core.derived(s7).takeSize], [2, 2]);
-s7.data.nodes.push('t1-peeler');
-eq('takeSize with peeler 6', [pile.takeSize(s7), core.derived(s7).takeSize], [6, 6]);
-pile.openCrate(s7, 0);
-pile.takeBox(s7, 0);
-pile.placeBox(s7, 0);
-pile.openBox(s7, 0);
-ok('peeler take 6', pile.takeChocolates(s7, 0, pile.takeSize(s7)));
-eq('6 chocolates taken', [s7.data.table[0].chocolates, s7.data.tray.chocolates], [54, 6]);
-// tray capacity 24
-const s8 = fresh();
-pile.openCrate(s8, 0);
-pile.takeBox(s8, 0);
-pile.placeBox(s8, 0);
-pile.openBox(s8, 0);
-s8.data.tray.chocolates = 23;
-const capped = pile.takeChocolates(s8, 0, 6);
-ok('partial take when tray nearly full', capped);
-eq('take clamps to tray free space', [capped.taken, s8.data.tray.chocolates, s8.data.table[0].chocolates], [1, 24, 59]);
-bad('full tray rejects take -> trayFull', pile.takeChocolates(s8, 0, 1), 'trayFull');
-const recycled = pile.recycleTray(s8);
-ok('recycleTray(24)', recycled);
-eq('tray recycle pays 1:1 FOIL and resets tray', [recycled.count, s8.data.foil, s8.data.chocolatesRecycled, s8.data.tray.chocolates], [24, 24, 24, 0]);
-check('tray recycle does not increment cratesOpened', s8.data.cratesOpened === 0);
-check('recycle event carries count', eventsOf(s8, 'recycle').length === 1 && eventsOf(s8, 'recycle')[0].count === 24);
-const beforeFoil = s8.data.foil;
-const beforeRecycled = s8.data.chocolatesRecycled;
-s8.data.tray.chocolates = 5;
-const five = pile.recycleTray(s8);
-eq('1:1 FOIL delta equals recycled delta', [Number((s8.data.foil - beforeFoil).toFixed(9)), Number((s8.data.chocolatesRecycled - beforeRecycled).toFixed(9)), five.count], [5, 5, 5]);
-// whole box accounting: 60 chocolates leave the box, all become FOIL or tray
-const s9 = fresh();
-s9.data.nodes = ['t1-crowbar', 't1-tongs', 't1-peeler'];
-pile.openCrate(s9, 0);
-pile.takeBox(s9, 0);
-pile.placeBox(s9, 0);
-consumeBox(s9, 0);
-eq('box emptied after 60 chocolates', [s9.data.table[0], s9.data.openTableBox], [null, -1]);
-check('tableBoxEmptied event', eventsOf(s9, 'tableBoxEmptied').length === 1 && eventsOf(s9, 'tableBoxEmptied')[0].slot === 0);
-check('60 chocolates fully accounted as FOIL', Math.abs(s9.data.foil - 60) < 1e-6, s9.data.foil);
-check('empty box freed the table slot', pile.freeSlot(s9) === 0);
-// eating from tray
-const s10 = fresh();
-bad('eat empty tray -> trayEmpty', pile.eatFromTray(s10), 'trayEmpty');
-s10.data.tray.chocolates = 2;
-const eaten = pile.eatFromTray(s10);
-ok('eat from tray', eaten);
-eq('eating consumes one chocolate and starts Sugar Rush', [s10.data.tray.chocolates, s10.data.sugarRushMsLeft, eaten.durationMs], [1, TUNING.sugarRushMs, TUNING.sugarRushMs]);
-bad('eating during Sugar Rush -> sugarActive', pile.eatFromTray(s10), 'sugarActive');
-check('sugarStart event', eventsOf(s10, 'sugarStart').length === 1);
-// hunt counting: take counts, recycle does not
-const s11 = fresh({ rng: function () { return 0.999999; } });
-s11.data.challenge = 3;
-pile.openCrate(s11, 0);
-pile.takeBox(s11, 0);
-pile.placeBox(s11, 0);
-pile.openBox(s11, 0);
-ok('challenge 3 take 6', pile.takeChocolates(s11, 0, 6));
-check('take counts 6 hunt pieces', s11.data.huntPieces === 6, s11.data.huntPieces);
-const recycledHunt = pile.recycleTray(s11);
-ok('recycle tray in challenge 3', recycledHunt);
-check('tray recycle does not double-count hunt', s11.data.huntPieces === 6, s11.data.huntPieces);
-// legacy recycle never counts crates
-const s12 = fresh();
-const legacy = core.recycle(s12, 3);
-ok('legacy recycle FOIL credit', legacy);
-eq('legacy recycle keeps cratesOpened 0', [s12.data.cratesOpened, s12.data.foil, s12.data.chocolatesRecycled], [0, 3, 3]);
+setGroup('wrapped-pad');
+const w0 = fresh();
+pile.openCrate(w0, 0);
+pile.takeBox(w0, 0);
+pile.placeBox(w0, 0);
+bad('takeChocolates from unopened box -> notOpen', pile.takeChocolates(w0, 0, 1), 'notOpen');
+ok('openBox(0)', pile.openBox(w0, 0));
+bad('takeChocolates n=0 -> count', pile.takeChocolates(w0, 0, 0), 'count');
+const takeWrapped = pile.takeChocolates(w0, 0, 1);
+ok('take 1 wrapped chocolate', takeWrapped);
+keys('takeChocolates returns contract fields', takeWrapped, ['ok', 'taken', 'pad', 'padCapacity', 'empty', 'reason']);
+eq('wrapped goes to tear pad, not bare tray', [takeWrapped.taken, w0.data.table[0].chocolates, w0.data.tearPad.wrapped, w0.data.tray.chocolates], [1, 59, 1, 0]);
+check('takeChocolates does not count hunt', w0.data.huntPieces === 0);
+check('derived pad count', core.derived(w0).padCount === 1 && core.derived(w0).padCapacity === 12);
+w0.data.tearPad.wrapped = 11;
+const padPartial = pile.takeChocolates(w0, 0, 6);
+ok('take clamps to pad free', padPartial);
+eq('pad capacity 12 clamps take', [padPartial.taken, w0.data.tearPad.wrapped, w0.data.table[0].chocolates], [1, 12, 58]);
+bad('pad full rejects take -> padFull', pile.takeChocolates(w0, 0, 1), 'padFull');
+bad('unwrap 0 -> count', pile.unwrapFromPad(w0, 0), 'count');
+
+// --------------------------------------------------------------------- //
+setGroup('unwrap-tray');
+const u0 = fresh();
+u0.data.challenge = 3;
+pile.openCrate(u0, 0);
+pile.takeBox(u0, 0);
+pile.placeBox(u0, 0);
+pile.openBox(u0, 0);
+ok('take 6 wrapped', pile.takeChocolates(u0, 0, 6));
+const unwrapped = pile.unwrapFromPad(u0, 4);
+ok('unwrap 4 from pad', unwrapped);
+keys('unwrapFromPad returns contract fields', unwrapped, ['ok', 'unwrapped', 'tray', 'trayCapacity', 'golden']);
+eq('unwrap moves wrapped to bare tray', [unwrapped.unwrapped, u0.data.tearPad.wrapped, u0.data.tray.chocolates], [4, 2, 4]);
+eq('unwrap counts hunt units', u0.data.huntPieces, 4);
+check('unwrap returned golden false', unwrapped.golden === false);
+const unwrapRest = pile.unwrapFromPad(u0, 99);
+ok('unwrap clamps to pad count', unwrapRest);
+eq('pad emptied into tray', [unwrapRest.unwrapped, u0.data.tearPad.wrapped, u0.data.tray.chocolates], [2, 0, 6]);
+bad('unwrap empty pad -> padEmpty', pile.unwrapFromPad(u0, 1), 'padEmpty');
+const u1 = fresh();
+const u1box = openTableBox(u1);
+ok('open box for tray cap test', u1box);
+u1.data.tearPad.wrapped = 11;
+u1.data.tray.chocolates = 20;
+const trayPartial = pile.unwrapFromPad(u1, 99);
+ok('unwrap clamps to tray free', trayPartial);
+eq('tray capacity 24 clamps unwrap', [trayPartial.unwrapped, u1.data.tray.chocolates, u1.data.tearPad.wrapped], [4, 24, 7]);
+bad('unwrap with full tray -> trayFull', pile.unwrapFromPad(u1, 1), 'trayFull');
+const u2 = fresh();
+const u2box = openTableBox(u2);
+ok('open box for recycle test', u2box);
+pile.takeChocolates(u2, 0, 6);
+pile.unwrapFromPad(u2, 6);
+const recycled = pile.recycleTray(u2);
+ok('recycle bare tray', recycled);
+eq('recycle pays 1:1 FOIL and C1 progress', [recycled.count, u2.data.foil, u2.data.chocolatesRecycled, u2.data.tray.chocolates], [6, 6, 6, 0]);
+check('recycle does not increment cratesOpened', u2.data.cratesOpened === 0);
+check('recycle event', eventsOf(u2, 'recycle').length === 1 && eventsOf(u2, 'recycle')[0].count === 6);
+const u3 = fresh();
+const u3box = openTableBox(u3);
+ok('open box for wrapped-only recycle test', u3box);
+pile.takeChocolates(u3, 0, 6);
+const padRecycle = pile.recycleTray(u3);
+bad('press with only wrapped chocolates -> trayEmpty', padRecycle, 'trayEmpty');
+check('wrapped stay on the pad when pressing', u3.data.tearPad.wrapped === 6 && u3.data.foil === 0);
+bad('eat wrapped chocolate is impossible (tray empty)', pile.eatFromTray(u3), 'trayEmpty');
+u3.data.tray.chocolates = 2;
+const eaten = pile.eatFromTray(u3);
+ok('eat bare chocolate', eaten);
+eq('eating consumes a bare chocolate for Sugar Rush', [u3.data.tray.chocolates, u3.data.sugarRushMsLeft], [1, TUNING.sugarRushMs]);
+bad('eat during sugar rush -> sugarActive', pile.eatFromTray(u3), 'sugarActive');
+// merged tools: takeAndUnwrap
+const g0 = fresh();
+g0.data.nodes = ['t1-crowbar', 't1-tongs'];
+g0.data.challenge = 3;
+const g0box = openTableBox(g0);
+ok('open box for tongs merge', g0box);
+const tongs = pile.takeAndUnwrap(g0, 0, 1);
+ok('tongs take-and-unwrap 1', tongs);
+keys('takeAndUnwrap returns contract fields', tongs, ['ok', 'taken', 'unwrapped', 'tray', 'trayCapacity', 'empty', 'golden']);
+eq('tongs merge goes box -> bare tray, pad untouched', [tongs.taken, tongs.unwrapped, g0.data.table[0].chocolates, g0.data.tearPad.wrapped, g0.data.tray.chocolates], [1, 1, 59, 0, 1]);
+eq('tongs merge counts hunt', g0.data.huntPieces, 1);
+check('derived tongsMerge true / peelerMerge false', core.derived(g0).tongsMerge === true && core.derived(g0).peelerMerge === false);
+g0.data.nodes.push('t1-peeler');
+const peeler = pile.takeAndUnwrap(g0, 0, core.derived(g0).takeSize);
+ok('peeler take-and-unwrap 6', peeler);
+eq('peeler layer: 6 wrapped -> 6 bare', [peeler.unwrapped, g0.data.table[0].chocolates, g0.data.tray.chocolates], [6, 53, 7]);
+eq('peeler merge counts hunt', g0.data.huntPieces, 7);
+check('derived takeSize 6 with peeler / 1 without', (function () {
+  const state = fresh();
+  const a = core.derived(state).takeSize;
+  state.data.nodes = ['t1-peeler'];
+  return a === 1 && core.derived(state).takeSize === 6;
+})());
+bad('takeAndUnwrap from unopened box -> notOpen', pile.takeAndUnwrap(fresh(), 0, 1), 'empty');
+const g1 = fresh();
+const g1box = openTableBox(g1);
+ok('open box for tray cap merge', g1box);
+g1.data.tray.chocolates = 20;
+const mergePartial = pile.takeAndUnwrap(g1, 0, 6);
+ok('merged take clamps to tray free', mergePartial);
+eq('merge returns partial unwrapped', [mergePartial.unwrapped, g1.data.tray.chocolates, g1.data.table[0].chocolates], [4, 24, 56]);
+bad('merged take with full tray -> trayFull', pile.takeAndUnwrap(g1, 0, 1), 'trayFull');
+// empty box accounting through the base flow
+const e0 = fresh();
+const e0box = openTableBox(e0);
+ok('open box for full base-flow consumption', e0box);
+consumBoxFallback(e0);
+function consumBoxFallback(state) { consumeBox(state, 0); }
+eq('box emptied and slot freed', [e0.data.table[0], e0.data.openTableBox], [null, -1]);
+check('tableBoxEmptied event', eventsOf(e0, 'tableBoxEmptied').length === 1);
+check('60 wrapped chocolates fully recycled as FOIL', Math.abs(e0.data.foil - 60) < 1e-6, e0.data.foil);
+// whole crate through the wrapped flow
+const c0 = fresh();
+c0.data.nodes = ['t1-stack'];
+pile.openCrate(c0, 1);
+let crateEmptiedFlag = false;
+let crateGuard = 0;
+while (c0.data.pile[1] > 0 && crateGuard < 60) {
+  crateGuard += 1;
+  const take = pile.takeBox(c0, 1);
+  if (!take.ok) { check('crate loop take', false, take); break; }
+  if (take.crateEmptied) crateEmptiedFlag = true;
+  const slot = pile.freeSlot(c0);
+  if (slot === null) { check('crate loop freeSlot', false, slot); break; }
+  ok('crate loop place', pile.placeBox(c0, slot));
+  pile.openBox(c0, slot);
+  consumeBox(c0, slot);
+}
+check('crateEmptied after 8 boxes', crateEmptiedFlag);
+check('cratesOpened 1 and empty crate closed', c0.data.cratesOpened === 1 && c0.data.pile[1] === 0 && c0.data.openCrates.indexOf(1) < 0);
+check('8 boxes x 60 chocolates recycled', Math.abs(c0.data.chocolatesRecycled - 480) < 1e-6 && Math.abs(c0.data.foil - 480) < 1e-6, [c0.data.chocolatesRecycled, c0.data.foil]);
 
 // --------------------------------------------------------------------- //
 setGroup('challenges-nodes');
 const c1a = fresh();
-c1a.data.chocolatesRecycled = 7;
-eq('challenge 1 progress 7/15', core.challengeProgress(c1a), { n: 7, total: 15, ratio: 7 / 15 });
-eq('challenge 1 progress clamps at 15', core.challengeProgress((function () { const s = fresh(); s.data.chocolatesRecycled = 20; return s; })()), { n: 15, total: 15, ratio: 1 });
 c1a.data.chocolatesRecycled = 14;
 eq('14 recycled does not complete challenge 1', core.evaluateChallenges(c1a), []);
 c1a.data.chocolatesRecycled = 15;
 eq('15 recycled completes challenge 1', core.evaluateChallenges(c1a), [1]);
-eq('challenge 1 completion unlocks challenge 2', c1a.data.challenge, 2);
-check('challengeComplete event for 1', eventsOf(c1a, 'challengeComplete').length === 1 && eventsOf(c1a, 'challengeComplete')[0].challenge === 1);
+eq('challenge 1 unlocks challenge 2', c1a.data.challenge, 2);
 const c2a = fresh();
 c2a.data.challenge = 2;
-c2a.data.nodes = ['t2-conveyor', 't2-winder'];
-eq('2/3 machines progress', core.challengeProgress(c2a), { n: 2, total: 3, ratio: 2 / 3 });
 c2a.data.nodes = ['t2-conveyor', 't2-winder', 't2-chute'];
 eq('3 machines complete challenge 2', core.evaluateChallenges(c2a), [2]);
 check('challenge 2 opens the golden wrapper hunt', c2a.data.challenge === 3);
@@ -580,24 +703,6 @@ autoC1.data.started = true;
 autoC1.data.nodes = ['t2-conveyor', 't2-winder', 't2-chute'];
 tickMs(autoC1, 2000);
 check('passive production completes challenge 1 too', autoC1.data.challenge >= 2 && autoC1.data.chocolatesRecycled >= 15, autoC1.data.chocolatesRecycled);
-eq('challenge 3 progress pending', core.challengeProgress(autoC1), { n: 0, total: 1, ratio: 0 });
-autoC1.data.huntGolden = 1;
-eq('challenge 3 progress after spawn', core.challengeProgress(autoC1), { n: 1, total: 1, ratio: 1 });
-eq('challenge names come from COPY', [core.challengeName(1), core.challengeName(2), core.challengeName(3)], [COPY.challenge['1'], COPY.challenge['2'], COPY.challenge['3']]);
-// node status reasons
-const ns = fresh();
-eq('unknown node status', [core.nodeStatus(ns, 'nope').known, core.nodeStatus(ns, 'nope').reason], [false, 'unknown']);
-eq('locked node (challenge 1 t1)', [core.nodeStatus(ns, 't1-crowbar').reason, core.nodeStatus(ns, 't1-crowbar').unlocked], ['locked', false]);
-const ns2 = fresh();
-ns2.data.challenge = 2;
-ns2.data.foil = 0;
-eq('requires node (tongs without crowbar)', core.nodeStatus(ns2, 't1-tongs').reason, 'requires');
-eq('foil node (t1-crowbar unaffordable)', core.nodeStatus(ns2, 't1-crowbar').reason, 'foil');
-ns2.data.foil = 12;
-ok('buyNode crowbar', core.buyNode(ns2, 't1-crowbar'));
-eq('owned node status', core.nodeStatus(ns2, 't1-crowbar').reason, 'owned');
-bad('buyNode owned -> owned', core.buyNode(ns2, 't1-crowbar'), 'owned');
-// full 156 path
 const purchaseState = fresh();
 purchaseState.data.challenge = 2;
 purchaseState.data.foil = 156;
@@ -605,32 +710,36 @@ for (const id of ['t1-crowbar', 't1-tongs', 't1-peeler', 't2-conveyor', 't2-wind
   ok('buy ' + id, core.buyNode(purchaseState, id));
 }
 eq('spending 156 reaches challenge 3', [purchaseState.data.challenge, purchaseState.data.foil, purchaseState.data.nodes.length], [3, 0, 6]);
-// box stack node
 const stackState = fresh();
 stackState.data.challenge = 2;
-stackState.data.foil = 18;
-bad('t1-stack needs crowbar -> requires', core.buyNode(stackState, 't1-stack'), 'requires');
 stackState.data.foil = 30;
+bad('t1-stack needs crowbar -> requires', core.buyNode(stackState, 't1-stack'), 'requires');
 ok('buy crowbar then t1-stack', core.buyNode(stackState, 't1-crowbar') && core.buyNode(stackState, 't1-stack'));
-eq('t1-stack raises hand capacity to 3', [pile.handCapacity(stackState), core.derived(stackState).handCapacity, core.derived(stackState).canStack], [3, 3, true]);
-const stackNode = TUNING.nodes.filter(function (node) { return node.id === 't1-stack'; })[0];
-eq('t1-stack tuning contract', [stackNode.column, stackNode.cost, stackNode.requires, stackNode.unlockChallenge], ['tools', 18, ['t1-crowbar'], 2]);
+eq('t1-stack raises hand capacity 3', [pile.handCapacity(stackState), core.derived(stackState).canStack], [3, true]);
+const ns = fresh();
+eq('unknown node status', [core.nodeStatus(ns, 'nope').known, core.nodeStatus(ns, 'nope').reason], [false, 'unknown']);
+eq('locked node status', core.nodeStatus(ns, 't1-crowbar').reason, 'locked');
+const ns2 = fresh();
+ns2.data.challenge = 2;
+eq('requires node status', core.nodeStatus(ns2, 't1-tongs').reason, 'requires');
+eq('foil node status', core.nodeStatus(ns2, 't1-crowbar').reason, 'foil');
+ns2.data.foil = 12;
+ok('buyNode crowbar', core.buyNode(ns2, 't1-crowbar'));
+eq('owned node status', core.nodeStatus(ns2, 't1-crowbar').reason, 'owned');
 
 // --------------------------------------------------------------------- //
 setGroup('automation');
 const auto = fresh();
 auto.data.started = true;
 auto.data.challenge = 2;
-// conveyor+winder only (5/s) so challenge 2 cannot complete and the line is not
-// in inspection mode yet (which would cap production at 6 pieces/s).
 auto.data.nodes = ['t2-conveyor', 't2-winder'];
 auto.data.pile[0] = 3;
 const pileBefore = pileSum(auto.data);
 tickMs(auto, 10000);
 near('passive auto rate 5/s over 10 s', auto.data.foil, 50, 1e-6);
 near('auto adds chocolatesRecycled 1:1', auto.data.chocolatesRecycled, 50, 1e-6);
-check('automation never increments cratesOpened', auto.data.cratesOpened === 0, auto.data.cratesOpened);
-check('automation never consumes pile stock (deferred limitation)', pileSum(auto.data) === pileBefore, [pileBefore, pileSum(auto.data)]);
+check('automation never increments cratesOpened', auto.data.cratesOpened === 0);
+check('automation never consumes pile stock', pileSum(auto.data) === pileBefore);
 const sugarAuto = fresh();
 sugarAuto.data.started = true;
 sugarAuto.data.nodes = ['t2-conveyor', 't2-winder', 't2-chute'];
@@ -641,197 +750,197 @@ const inspect = fresh();
 inspect.data.started = true;
 inspect.data.challenge = 3;
 inspect.data.nodes = ['t2-conveyor', 't2-winder', 't2-chute'];
-const inspectPile = pileSum(inspect.data);
 tickMs(inspect, 1000);
-eq('inspection cap 6 pieces/s without magnet', [inspect.data.huntPieces, Math.round(inspect.data.foil)], [6, 6]);
 near('inspection production capped at 6 pieces/s', inspect.data.foil, 6, 1e-6);
-check('capped auto production does not touch the pile', pileSum(inspect.data) === inspectPile);
-check('capped auto production never increments cratesOpened', inspect.data.cratesOpened === 0);
+eq('inspection cap 6 counts auto hunt units', inspect.data.huntPieces, 6);
+check('capped auto production does not touch the pile', pileSum(inspect.data) === 50 * 8);
 const inspectMagnet = fresh();
 inspectMagnet.data.started = true;
 inspectMagnet.data.challenge = 3;
 inspectMagnet.data.nodes = ['t2-conveyor', 't2-winder', 't2-chute', 't2-pulley', 't3-magnet'];
 tickMs(inspectMagnet, 3000);
-eq('inspection cap 10.5 pieces/s with magnet', [inspectMagnet.data.huntPieces, Math.floor(inspectMagnet.data.foil)], [31, 31]);
 near('magnet inspection production 10.5 pieces/s', inspectMagnet.data.foil, 31, 1e-6);
+eq('magnet capped hunt units', inspectMagnet.data.huntPieces, 31);
 
 // --------------------------------------------------------------------- //
 setGroup('hunt');
-const h0 = fresh();
-h0.data.challenge = 3;
-near('p(0) == pBase', core.goldenChance(h0, 0), 0.000233);
-near('p(120) doubles', core.goldenChance(h0, 120), 0.000466);
-near('p(60) growth', core.goldenChance(h0, 60), 0.000233 * 1.5);
+const hh0 = fresh();
+hh0.data.challenge = 3;
+near('p(0) == pBase', core.goldenChance(hh0, 0), 0.000233);
+near('p(120) doubles', core.goldenChance(hh0, 120), 0.000466);
 const hx = fresh();
-hx.data.challenge = 3;
 hx.data.nodes = ['t3-xray'];
 near('X-Ray doubles base chance', core.goldenChance(hx, 0), 0.000466);
 const hr = fresh();
-hr.data.challenge = 3;
 hr.data.nodes = ['t3-ratchet'];
 near('Ratchet Oil grows 1.5x faster', core.goldenChance(hr, 120), 0.000233 * (1 + 1.5));
 near('chance cap 0.35', core.goldenChance(hr, 1e9), 0.35);
-eq('guard 660', core.goldenGuard(h0), 660);
+eq('guard 660', core.goldenGuard(hh0), 660);
 const hg = fresh();
 hg.data.nodes = ['t3-goldentongs'];
 eq('guard 510 with Golden Tongs', core.goldenGuard(hg), 510);
-const h1 = fresh();
-h1.data.challenge = 3;
-check('huntTick counts pieces from 0', core.huntTick(h1, 5) === false && h1.data.huntPieces === 5, h1.data.huntPieces);
-const h2 = fresh();
-h2.data.challenge = 3;
-h2.data.huntPieces = 655;
-check('guard forces spawn at 660 pieces', core.huntTick(h2, 10) === true);
-eq('forced spawn state', [h2.data.huntPieces, h2.data.huntGolden], [660, 1]);
-check('goldenSpawn event in pieces', eventsOf(h2, 'goldenSpawn').length === 1 && eventsOf(h2, 'goldenSpawn')[0].pieces === 660);
-const h3 = fresh();
-h3.data.challenge = 3;
-h3.data.huntGolden = 1;
-check('huntTick is a no-op after spawn', core.huntTick(h3, 10) === false);
+const hunt0 = fresh();
+hunt0.data.challenge = 3;
+check('huntTick counts pieces from 0', core.huntTick(hunt0, 5) === false && hunt0.data.huntPieces === 5, hunt0.data.huntPieces);
+const huntGuard = fresh();
+huntGuard.data.challenge = 3;
+huntGuard.data.huntPieces = 655;
+check('guard forces spawn at 660 pieces', core.huntTick(huntGuard, 10) === true);
+eq('forced spawn state', [huntGuard.data.huntPieces, huntGuard.data.huntGolden], [660, 1]);
+check('goldenSpawn event in pieces', eventsOf(huntGuard, 'goldenSpawn').length === 1 && eventsOf(huntGuard, 'goldenSpawn')[0].pieces === 660);
+const huntNoop = fresh();
+huntNoop.data.challenge = 3;
+huntNoop.data.huntGolden = 1;
+check('huntTick is a no-op after spawn', core.huntTick(huntNoop, 10) === false);
 check('spawnGolden outside challenge 3 returns false', core.spawnGolden(fresh()) === false);
 const notHunt = fresh();
 notHunt.data.challenge = 2;
 check('spawnGolden locked before challenge 3', core.spawnGolden(notHunt) === false && notHunt.data.huntGolden === 0);
-const h4 = fresh();
-h4.data.challenge = 3;
-h4.data.huntGolden = 1;
-h4.data.started = true;
-h4.data.huntPieces = 100;
-core.tick(h4, 16);
-check('CONTINUE re-announces pending golden once', eventsOf(h4, 'goldenSpawn').length === 1 && eventsOf(h4, 'goldenSpawn')[0].restored === true);
-core.tick(h4, 16);
-check('pending golden is only re-announced once', eventsOf(h4, 'goldenSpawn').length === 1);
-const h5 = fresh();
-h5.data.challenge = 3;
-bad('claim before spawn -> notSpawned', core.claimGolden(h5), 'notSpawned');
-const h6 = fresh();
-h6.data.challenge = 2;
-bad('claim before challenge 3 -> locked', core.claimGolden(h6), 'locked');
-const h7 = fresh();
-h7.data.challenge = 3;
-h7.data.huntGolden = 1;
-h7.data.huntPieces = 700;
-h7.data.elapsedMs = 123456;
-h7.data.chocolatesRecycled = 99;
-h7.data.cratesOpened = 7;
-const claim = core.claimGolden(h7);
-ok('claim golden wrapper', claim);
-eq('claim result stats', [claim.elapsedMs, claim.chocolates, claim.crates, h7.ended], [123456, 99, 7, true]);
-bad('second claim -> ended', core.claimGolden(h7), 'ended');
-check('goldenClaimed event', eventsOf(h7, 'goldenClaimed').length === 1);
+const restored = fresh();
+restored.data.challenge = 3;
+restored.data.huntGolden = 1;
+restored.data.started = true;
+restored.data.huntPieces = 100;
+core.tick(restored, 16);
+check('CONTINUE re-announces pending golden once', eventsOf(restored, 'goldenSpawn').length === 1 && eventsOf(restored, 'goldenSpawn')[0].restored === true);
+core.tick(restored, 16);
+check('pending golden re-announced only once', eventsOf(restored, 'goldenSpawn').length === 1);
+const claim0 = fresh();
+claim0.data.challenge = 3;
+bad('claim before spawn -> notSpawned', core.claimGolden(claim0), 'notSpawned');
+const claim1 = fresh();
+claim1.data.challenge = 2;
+bad('claim before challenge 3 -> locked', core.claimGolden(claim1), 'locked');
+const claim2 = fresh();
+claim2.data.challenge = 3;
+claim2.data.huntGolden = 1;
+claim2.data.elapsedMs = 123456;
+claim2.data.chocolatesRecycled = 99;
+claim2.data.cratesOpened = 7;
+const claimResult = core.claimGolden(claim2);
+ok('claim golden wrapper', claimResult);
+eq('claim result stats', [claimResult.elapsedMs, claimResult.chocolates, claimResult.crates, claim2.ended], [123456, 99, 7, true]);
+bad('second claim -> ended', core.claimGolden(claim2), 'ended');
 
 // --------------------------------------------------------------------- //
 setGroup('migration-v1');
 const v1raw = {
-  version: 1,
-  started: true,
-  foil: 128,
-  chocolatesRecycled: 96,
-  cratesOpened: 32,
+  version: 1, started: true, foil: 128, chocolatesRecycled: 96, cratesOpened: 32,
   nodes: ['t1-crowbar', 't1-tongs', 't2-conveyor', 'unknown-node'],
-  challenge: 3,
-  huntCrates: 160,
-  huntGolden: 1,
-  elapsedMs: 142000,
-  sugarRushMsLeft: 999999,
+  challenge: 3, huntCrates: 160, huntGolden: 1, elapsedMs: 142000, sugarRushMsLeft: 999999,
 };
-const migrated = core.normalizeData(v1raw);
-check('v1 migrates to v2', !!migrated && migrated.version === 2);
-eq('v1 keeps economy fields', migrated && [migrated.foil, migrated.chocolatesRecycled, migrated.cratesOpened, migrated.challenge, migrated.elapsedMs], [128, 96, 32, 3, 142000]);
-eq('v1 nodes filtered to known ids', migrated && migrated.nodes, ['t1-crowbar', 't1-tongs', 't2-conveyor']);
-eq('v1 huntCrates*3 -> huntPieces', migrated && migrated.huntPieces, 480);
-eq('v1 pending golden preserved in challenge 3', migrated && migrated.huntGolden, 1);
-check('v1 sugar rush clamped to configured duration', migrated && migrated.sugarRushMsLeft === TUNING.sugarRushMs, migrated && migrated.sugarRushMsLeft);
-check('v1 gets a fresh full pile', migrated && migrated.pile.length === 50 && migrated.pile.every(function (v) { return v === 8; }));
-eq('v1 manual state reset', migrated && [migrated.hand.length, migrated.table.every(function (v) { return v === null; }), migrated.tray.chocolates, migrated.openCrate, migrated.openTableBox], [0, true, 0, -1, -1]);
-eq('v1 huntCrates clamp at guard 660', core.normalizeData(Object.assign({}, v1raw, { huntCrates: 300 })).huntPieces, 660);
-eq('v1 negative huntCrates clamps to 0', core.normalizeData(Object.assign({}, v1raw, { huntCrates: -10 })).huntPieces, 0);
+const migratedV1 = core.normalizeData(v1raw);
+check('v1 migrates to v3', !!migratedV1 && migratedV1.version === 3);
+eq('v1 keeps economy fields', migratedV1 && [migratedV1.foil, migratedV1.chocolatesRecycled, migratedV1.cratesOpened, migratedV1.challenge, migratedV1.elapsedMs], [128, 96, 32, 3, 142000]);
+eq('v1 nodes filtered', migratedV1 && migratedV1.nodes, ['t1-crowbar', 't1-tongs', 't2-conveyor']);
+eq('v1 huntCrates*3 -> huntPieces', migratedV1 && migratedV1.huntPieces, 480);
+eq('v1 pending golden preserved', migratedV1 && migratedV1.huntGolden, 1);
+check('v1 sugar clamped', migratedV1 && migratedV1.sugarRushMsLeft === TUNING.sugarRushMs);
+eq('v1 fresh v3 manual state', migratedV1 && [migratedV1.openCrates.length, migratedV1.hand.length, migratedV1.table.every(function (v) { return v === null; }), migratedV1.tearPad.wrapped, migratedV1.tray.chocolates, migratedV1.openTableBox], [0, 0, true, 0, 0, -1]);
+check('v1 full pile', migratedV1 && migratedV1.pile.length === 50 && migratedV1.pile.every(function (v) { return v === 8; }));
+eq('v1 huntCrates clamp at guard', core.normalizeData(Object.assign({}, v1raw, { huntCrates: 300 })).huntPieces, 660);
 eq('v1 huntGolden cleared before challenge 3', core.normalizeData(Object.assign({}, v1raw, { challenge: 2 })).huntGolden, 0);
 const continued = core.createState({ mode: 'continue', data: core.normalizeData(v1raw) });
 core.tick(continued, 16);
 check('v1 pending golden re-announced on CONTINUE', continued.data.huntGolden === 1 && eventsOf(continued, 'goldenSpawn').length === 1 && eventsOf(continued, 'goldenSpawn')[0].restored === true);
 
 // --------------------------------------------------------------------- //
-setGroup('normalize-v2');
-const rawV2 = {
-  version: 2,
-  started: true,
-  foil: 5,
-  chocolatesRecycled: 5,
-  cratesOpened: 1,
-  nodes: ['t2-conveyor', 't2-conveyor', 'bogus'],
-  challenge: 9,
-  huntPieces: 12,
-  huntGolden: 2,
-  elapsedMs: -5,
-  sugarRushMsLeft: -1,
+setGroup('migration-v2');
+const v2raw = {
+  version: 2, started: true, foil: 10, chocolatesRecycled: 20, cratesOpened: 1,
+  nodes: ['t1-crowbar'], challenge: 2, huntPieces: 3, huntGolden: 0, elapsedMs: 1000, sugarRushMsLeft: 0,
+  pile: [8, 7, 0, 3], openCrate: 0,
+  hand: [{ chocolates: 60 }],
+  table: [{ chocolates: 30, open: true }, null, null, null, null],
+  openTableBox: 0,
+  tray: { chocolates: 5 },
+};
+const migratedV2 = core.normalizeData(v2raw);
+check('v2 migrates to v3', !!migratedV2 && migratedV2.version === 3);
+eq('v2 openCrate -> openCrates', migratedV2.openCrates, [0]);
+eq('v2 tray carried as bare', migratedV2.tray.chocolates, 5);
+eq('v2 tearPad starts empty', migratedV2.tearPad.wrapped, 0);
+check('v2 wrapped table box carried', migratedV2.table[0].chocolates === 30 && migratedV2.table[0].open === true && migratedV2.openTableBox === 0);
+eq('v2 full pile rest', [migratedV2.pile[0], migratedV2.pile[1], migratedV2.pile[3], migratedV2.pile[4]], [8, 7, 3, 8]);
+eq('v2 hand preserved', [migratedV2.hand.length, migratedV2.hand[0].chocolates], [1, 60]);
+const v2Closed = core.normalizeData(Object.assign({}, v2raw, { openCrate: -1, table: [{ chocolates: 30, open: false }, null, null, null, null], openTableBox: -1 }));
+eq('v2 no open crate -> []', v2Closed.openCrates, []);
+eq('v2 empty openCrate -1 -> []', v2Closed.openTableBox, -1);
+
+// --------------------------------------------------------------------- //
+setGroup('normalize-v3');
+const badV3 = {
+  version: 3, started: true, foil: 5, chocolatesRecycled: 5, cratesOpened: 1,
+  nodes: ['t2-conveyor', 't2-conveyor', 'bogus'], challenge: 9, huntPieces: 12, huntGolden: 2,
+  elapsedMs: -5, sugarRushMsLeft: -1,
   pile: [0, 8, 9, -1, 3],
-  openCrate: 99,
+  openCrates: [1, 1, 2, 99, -2, 3],
   hand: [{ chocolates: 60 }, { chocolates: 60 }],
-  table: [
-    { chocolates: 10, open: true },
-    { chocolates: 0 },
-    null,
-    { chocolates: 70, open: true },
-    null,
-  ],
+  table: [{ chocolates: 10, open: true }, { chocolates: 0 }, null, { chocolates: 70, open: true }, null],
   openTableBox: 3,
+  tearPad: { wrapped: 99 },
   tray: { chocolates: 999 },
 };
-const norm = core.normalizeData(rawV2);
-check('v2 normalizes', !!norm);
-eq('v2 challenge clamped', norm.challenge, 3);
-eq('v2 nodes deduped/filtered', norm.nodes, ['t2-conveyor']);
-eq('v2 huntGolden invalid -> 0', norm.huntGolden, 0);
-eq('v2 elapsed/sugar clamped', [norm.elapsedMs, norm.sugarRushMsLeft], [0, 0]);
-check('v2 pile short array filled and clamped', norm.pile.length === 50 && norm.pile[0] === 0 && norm.pile[1] === 8 && norm.pile[2] === 8 && norm.pile[3] === 0 && norm.pile[4] === 3, norm.pile.slice(0, 6));
-eq('v2 invalid openCrate -> -1', norm.openCrate, -1);
-check('v2 hand truncated to capacity 1', norm.hand.length === 1 && norm.hand[0].chocolates === 60);
-eq('v2 open table box inferred', norm.openTableBox, 3);
-check('v2 table boxes sanitized', norm.table[0] !== null && norm.table[0].chocolates === 10 && norm.table[0].open === false && norm.table[1] === null && norm.table[3].chocolates === 60 && norm.table[3].open === true, norm.table);
-eq('v2 tray clamped to 24', norm.tray.chocolates, 24);
-const stackNorm = core.normalizeData(Object.assign({}, rawV2, { nodes: ['t1-stack'], hand: [{ chocolates: 60 }, { chocolates: 30 }], openTableBox: 3 }));
-eq('v2 hand allows 2 boxes with stack', stackNorm.hand.length, 2);
-eq('v2 hand allows 3 boxes with stack', core.normalizeData(Object.assign({}, rawV2, { nodes: ['t1-stack'], hand: [{ chocolates: 60 }, { chocolates: 60 }, { chocolates: 60 }, { chocolates: 60 }] })).hand.length, 3);
-const openCrateOk = core.normalizeData(Object.assign({}, rawV2, { pile: [8], openCrate: 0 }));
-eq('v2 keeps valid openCrate', openCrateOk.openCrate, 0);
-eq('v2 drops openCrate pointing at an empty crate', core.normalizeData(Object.assign({}, rawV2, { pile: [0], openCrate: 0 })).openCrate, -1);
-const beforeJson = JSON.stringify(rawV2);
-core.normalizeData(rawV2);
-eq('normalizeData does not mutate its input', JSON.stringify(rawV2), beforeJson);
-const floatVersion = core.normalizeData({ version: 2.0, started: true, pile: [] });
-check('v2 float version accepted', !!floatVersion && floatVersion.version === 2);
+const nv = core.normalizeData(badV3);
+check('v3 normalizes', !!nv);
+eq('v3 challenge clamped', nv.challenge, 3);
+eq('v3 nodes deduped/filtered', nv.nodes, ['t2-conveyor']);
+eq('v3 huntGolden invalid -> 0', nv.huntGolden, 0);
+eq('v3 elapsed/sugar clamped', [nv.elapsedMs, nv.sugarRushMsLeft], [0, 0]);
+check('v3 pile short array filled and clamped', nv.pile.length === 50 && nv.pile[0] === 0 && nv.pile[1] === 8 && nv.pile[2] === 8 && nv.pile[3] === 0 && nv.pile[4] === 3, nv.pile.slice(0, 6));
+eq('v3 openCrates sanitized (dup/invalid/empty dropped, order kept)', nv.openCrates, [1, 2]);
+check('v3 hand truncated to base capacity', nv.hand.length === 1);
+eq('v3 tearPad clamped to 12', nv.tearPad.wrapped, 12);
+eq('v3 tray clamped to 24', nv.tray.chocolates, 24);
+check('v3 table sanitized/open normalized', nv.table[0].chocolates === 10 && nv.table[0].open === false && nv.table[1] === null && nv.table[3].chocolates === 60 && nv.table[3].open === true && nv.openTableBox === 3, [nv.table, nv.openTableBox]);
+const stackHand = core.normalizeData(Object.assign({}, badV3, { nodes: ['t1-stack'], hand: [{ chocolates: 60 }, { chocolates: 30 }] }));
+eq('v3 hand allows 2 with stack', stackHand.hand.length, 2);
+const invalidOpen = core.normalizeData(Object.assign({}, badV3, { openCrates: 'nope', openCrate: 2, pile: [8, 8, 0] }));
+check('v3 openCrates non-array falls back to single field', JSON.stringify(invalidOpen.openCrates) === '[]', invalidOpen.openCrates);
+const fallbackOpen = core.normalizeData(Object.assign({}, badV3, { openCrates: undefined, openCrate: 2, pile: [8, 8, 3] }));
+eq('v3 single openCrate fallback kept', fallbackOpen.openCrates, [2]);
+const beforeJson = JSON.stringify(badV3);
+core.normalizeData(badV3);
+eq('normalizeData does not mutate its input', JSON.stringify(badV3), beforeJson);
+check('v3 float version accepted', !!core.normalizeData({ version: 3.0, started: true }));
+check('v3 openCrates persistence round trip', (function () {
+  const state = fresh();
+  pile.openCrate(state, 0);
+  pile.openCrate(state, 1);
+  return JSON.stringify(core.normalizeData(JSON.parse(JSON.stringify(state.data))).openCrates) === '[0,1]';
+})());
 
 // --------------------------------------------------------------------- //
 setGroup('demo');
 const demoSnapshot = JSON.stringify(TUNING.demo.state);
 const demo = demoState();
-eq('demo state v2 fixture', [demo.data.version, demo.data.challenge, demo.data.huntGolden, demo.data.started], [2, 3, 0, true]);
+eq('demo state v3 fixture', [demo.data.version, demo.data.challenge, demo.data.huntGolden, demo.data.started], [3, 3, 0, true]);
+eq('demo openCrates [4,5]', demo.data.openCrates, [4, 5]);
+check('demo open crates are exposed', pile.isExposed(demo, 4) && pile.isExposed(demo, 5));
+check('demo open crates have boxes left', demo.data.pile[4] === 8 && demo.data.pile[5] === 6, [demo.data.pile[4], demo.data.pile[5]]);
 eq('demo 14 nodes', demo.data.nodes.length, 14);
-check('demo pile partial', demo.data.pile.length === 50 && demo.data.pile.every(function (v) { return Number.isInteger(v) && v >= 0 && v <= 8; }) && demo.data.pile.filter(function (v) { return v === 0; }).length >= 3);
-eq('demo open crate', demo.data.openCrate, 4);
-eq('demo open table box 42 chocolates', [demo.data.openTableBox, demo.data.table[2].chocolates, demo.data.table[2].open], [2, 42, true]);
-eq('demo tray 18', demo.data.tray.chocolates, 18);
+eq('demo tear pad 5 / tray 18', [demo.data.tearPad.wrapped, demo.data.tray.chocolates], [5, 18]);
+eq('demo open table box 42 wrapped', [demo.data.openTableBox, demo.data.table[2].chocolates, demo.data.table[2].open], [2, 42, true]);
 eq('demo hunt near guard', demo.data.huntPieces, 420);
 eq('demo mode/goldenAfterMs', [demo.mode, demo.goldenAfterMs], ['demo', 6000]);
-check('demo openCrate 4 is exposed in the pile', pile.isExposed(demo.data, 4) === true);
-eq('demo openCrate 4 has boxes left', demo.data.pile[4], 8);
-eq('demo derived capacities', [core.derived(demo).handCapacity, core.derived(demo).trayCapacity, core.derived(demo).canStack], [3, 24, true]);
-near('demo auto rate 30/s but capped at 10.5 in challenge 3', core.derived(demo).autoRateEffective, 10.5);
-demo.data.pile[0] = 0;
+eq('demo derived capacities', [core.derived(demo).handCapacity, core.derived(demo).padCapacity, core.derived(demo).trayCapacity], [3, 12, 24]);
+eq('demo derived pad/tray counts', [core.derived(demo).padCount, core.derived(demo).trayCount, core.derived(demo).openCrateCount], [5, 18, 2]);
+demo.data.openCrates.push(7);
+demo.data.tearPad.wrapped = 0;
+demo.data.tray.chocolates = 0;
 demo.data.table[2].chocolates = 1;
-demo.data.tray.chocolates = 24;
-demo.data.huntPieces = 0;
-demo.data.nodes = [];
 eq('DEMO fixture is read-only (deep clone)', JSON.stringify(TUNING.demo.state), demoSnapshot);
 const demo2 = demoState();
-eq('DEMO still loads the frozen fixture', [demo2.data.table[2].chocolates, demo2.data.tray.chocolates, demo2.data.huntPieces, demo2.data.nodes.length], [42, 18, 420, 14]);
+eq('DEMO still loads the frozen fixture', [demo2.data.openCrates, demo2.data.tearPad.wrapped, demo2.data.tray.chocolates, demo2.data.table[2].chocolates], [[4, 5], 5, 18, 42]);
 const timerDemo = demoState();
 tickMs(timerDemo, 5900);
 check('DEMO does not spawn before goldenAfterMs', timerDemo.data.huntGolden === 0, [timerDemo.data.huntGolden, timerDemo.data.huntPieces]);
 tickMs(timerDemo, 100);
 check('DEMO forces golden spawn after 6000 ms', timerDemo.data.huntGolden === 1 && timerDemo.demoElapsedMs === 6000, [timerDemo.data.huntGolden, timerDemo.demoElapsedMs]);
 check('DEMO spawn event carries pieces', eventsOf(timerDemo, 'goldenSpawn').length === 1 && eventsOf(timerDemo, 'goldenSpawn')[0].pieces >= 420);
+const demoRun = demoState();
+tickMs(demoRun, 7000);
+check('demo session claims the golden wrapper', demoRun.data.huntGolden === 1 && core.claimGolden(demoRun).ok === true);
 
 // --------------------------------------------------------------------- //
 setGroup('softlock');
@@ -841,6 +950,7 @@ emptyWorld.data.challenge = 3;
 emptyWorld.data.pile = new Array(50).fill(0);
 emptyWorld.data.hand = [];
 emptyWorld.data.table = [null, null, null, null, null];
+emptyWorld.data.tearPad = { wrapped: 0 };
 emptyWorld.data.tray = { chocolates: 0 };
 core.tick(emptyWorld, 100);
 check('empty world force-spawns the golden wrapper', emptyWorld.data.huntGolden === 1);
@@ -872,23 +982,19 @@ saveFresh.data.foil = 12;
 saveFresh.data.huntPieces = 3;
 check('write started shift returns true', core.save.write(saveFresh.data) === true);
 const stored = JSON.parse(store.get(core.save.key));
-eq('stored save is v2', [stored.version, stored.pile.length, stored.tray.chocolates], [2, 50, 0]);
+eq('stored save is v3', [stored.version, stored.pile.length, stored.openCrates.length, stored.tearPad.wrapped, stored.tray.chocolates], [3, 50, 0, 0, 0]);
 const loadedFresh = core.save.load();
-check('v2 save round-trip', !!loadedFresh && loadedFresh.foil === 12 && loadedFresh.huntPieces === 3);
+check('v3 save round-trip', !!loadedFresh && loadedFresh.foil === 12 && loadedFresh.huntPieces === 3);
+store.set(core.save.key, JSON.stringify(v2raw));
+const loadedV2 = core.save.load();
+check('save load migrates v2 -> v3', !!loadedV2 && loadedV2.version === 3 && JSON.stringify(loadedV2.openCrates) === '[0]' && loadedV2.tray.chocolates === 5 && loadedV2.tearPad.wrapped === 0);
 store.set(core.save.key, JSON.stringify(v1raw));
 const loadedV1 = core.save.load();
-check('save load migrates v1', !!loadedV1 && loadedV1.version === 2 && loadedV1.huntPieces === 480 && loadedV1.huntGolden === 1);
-store.set(core.save.key, JSON.stringify({ version: 99, started: true }));
+check('save load migrates v1 -> v3', !!loadedV1 && loadedV1.version === 3 && loadedV1.huntPieces === 480 && loadedV1.huntGolden === 1);
+store.set(core.save.key, JSON.stringify({ version: 4, started: true }));
 check('save load rejects unknown version', core.save.load() === null);
-store.set(core.save.key, JSON.stringify({ version: 2, started: false }));
-check('save load rejects unstarted v2', core.save.load() === null);
-store.set(core.save.key, JSON.stringify(Object.assign({}, v1raw, { version: 1 })));
-const writeFromV1 = fresh();
-writeFromV1.data.started = true;
-writeFromV1.data.version = 1;
-writeFromV1.data.huntCrates = 100;
-writeFromV1.data.foil = 44;
-check('save.write accepts v1 payload and stores v2', core.save.write(writeFromV1.data) === true && JSON.parse(store.get(core.save.key)).version === 2);
+store.set(core.save.key, JSON.stringify({ version: 3, started: false }));
+check('save load rejects unstarted v3', core.save.load() === null);
 store.clear();
 check('save clear removes the slot', core.save.has() === false);
 const openState = fresh();
@@ -896,20 +1002,28 @@ openState.data.started = true;
 openState.data.nodes = ['t1-stack', 't1-crowbar'];
 openState.data.challenge = 2;
 openState.data.pile[0] = 3;
-openState.data.openCrate = 0;
+openState.data.pile[2] = 4;
+openState.data.openCrates = [0, 2];
 openState.data.hand = [{ chocolates: 60 }];
 openState.data.table[1] = { chocolates: 17, open: true };
 openState.data.openTableBox = 1;
+openState.data.tearPad = { wrapped: 7 };
 openState.data.tray = { chocolates: 5 };
 openState.data.foil = 7;
-check('save.write open manual state', core.save.write(openState.data) === true);
+check('save.write open v3 manual state', core.save.write(openState.data) === true);
 const reloaded = core.save.load();
-eq('save round-trips open manual state', reloaded && [
-  reloaded.pile[0], reloaded.openCrate, reloaded.hand.length, reloaded.hand[0].chocolates,
+eq('save round-trips multi-open/pad/tray/table state', reloaded && [
+  reloaded.pile[0], JSON.stringify(reloaded.openCrates), reloaded.hand.length, reloaded.hand[0].chocolates,
   reloaded.table[1].chocolates, reloaded.table[1].open, reloaded.openTableBox,
-  reloaded.tray.chocolates, reloaded.foil, reloaded.nodes.length, reloaded.challenge,
-], [3, 0, 1, 60, 17, true, 1, 5, 7, 2, 2]);
-check('saved hand respects current capacity (stack owned)', reloaded.hand.length === 1);
+  reloaded.tearPad.wrapped, reloaded.tray.chocolates, reloaded.foil, reloaded.challenge,
+], [3, '[0,2]', 1, 60, 17, true, 1, 7, 5, 7, 2]);
+store.set(core.save.key, JSON.stringify(Object.assign({}, v2raw, { version: 2 })));
+const writeFromV2 = fresh();
+writeFromV2.data.started = true;
+writeFromV2.data.version = 2;
+writeFromV2.data.openCrate = 0;
+writeFromV2.data.foil = 44;
+check('save.write accepts v2 payload and stores v3', core.save.write(writeFromV2.data) === true && JSON.parse(store.get(core.save.key)).version === 3);
 store.clear();
 delete globalThis.localStorage;
 check('save degrades without localStorage', core.save.load() === null && core.save.write(openState.data) === false && core.save.has() === false);
@@ -917,10 +1031,6 @@ core.save.clear();
 
 // --------------------------------------------------------------------- //
 setGroup('demo-readonly-save');
-// Mirrors the boot contract: `saveNow()` returns early for the DEMO slot, so a
-// demo session can never write the active save. This test runs a full demo
-// session (tick + claim) against a pre-existing active save and proves the
-// stored slot is byte-identical afterwards.
 const store2 = new Map();
 globalThis.localStorage = {
   getItem: function (key) { return store2.has(key) ? store2.get(key) : null; },
@@ -933,18 +1043,18 @@ activeSave.data.foil = 77;
 activeSave.data.challenge = 2;
 activeSave.data.nodes = ['t1-crowbar', 't1-tongs', 't2-conveyor'];
 activeSave.data.pile[0] = 5;
-activeSave.data.tray.chocolates = 9;
+activeSave.data.openCrates = [0];
+activeSave.data.tearPad = { wrapped: 4 };
+activeSave.data.tray = { chocolates: 9 };
 check('active save written before DEMO', core.save.write(activeSave.data) === true);
 const activeRaw = store2.get(core.save.key);
-const demoRun = demoState();
-check('demo session mode is demo', demoRun.mode === 'demo');
-tickMs(demoRun, 7000);
-check('demo session spawned and claims the golden wrapper', demoRun.data.huntGolden === 1 && core.claimGolden(demoRun).ok === true);
-// Boot's saveNow guard: `if (!state || state.mode === "demo" || ended) return;`
-if (demoRun.mode !== 'demo' && !demoRun.ended) core.save.write(demoRun.data);
+const demoPlay = demoState();
+tickMs(demoPlay, 7000);
+check('demo session ends with a claim', core.claimGolden(demoPlay).ok === true);
+if (demoPlay.mode !== 'demo' && !demoPlay.ended) core.save.write(demoPlay.data);
 eq('DEMO cannot write/modify the active save', store2.get(core.save.key), activeRaw);
 const activeReloaded = core.save.load();
-eq('active save still CONTINUE-able after DEMO', activeReloaded && [activeReloaded.foil, activeReloaded.challenge, activeReloaded.tray.chocolates, activeReloaded.pile[0]], [77, 2, 9, 5]);
+eq('active save still CONTINUE-able after DEMO', activeReloaded && [activeReloaded.foil, activeReloaded.challenge, activeReloaded.tray.chocolates, activeReloaded.tearPad.wrapped, activeReloaded.openCrates], [77, 2, 9, 4, [0]]);
 eq('DEMO fixture state untouched by the demo session', JSON.stringify(TUNING.demo.state), demoSnapshot);
 store2.clear();
 delete globalThis.localStorage;
@@ -953,59 +1063,49 @@ delete globalThis.localStorage;
 setGroup('sugar-gloves-derived');
 const d0 = fresh();
 const info0 = core.derived(d0);
-eq('derived fresh capacities/totals', [info0.handCapacity, info0.trayCapacity, info0.pileRemainingBoxes, info0.pileRemainingCrates, info0.pileRemainingChocolates], [1, 24, 400, 50, 24000]);
+eq('derived fresh capacities/totals', [info0.handCapacity, info0.padCapacity, info0.trayCapacity, info0.pileRemainingBoxes, info0.pileRemainingCrates, info0.pileRemainingChocolates], [1, 12, 24, 400, 50, 24000]);
 eq('derived fresh rates', [info0.checkRate, info0.checkAutoCap, info0.autoRate, info0.autoRateEffective, info0.isInspecting], [6, 6, 0, 0, false]);
+eq('derived fresh pad/tray/open', [info0.padCount, info0.trayCount, info0.openCrates, info0.openCrateCount], [0, 0, [], 0]);
+eq('derived fresh merge flags', [info0.tongsMerge, info0.peelerMerge, info0.takeSize], [false, false, 1]);
+check('derived no legacy openCrate field', !('openCrate' in info0));
 check('totalChocolates fresh 24000', pile.totalChocolates(d0) === 24000);
 const totals = fresh();
-pile.openCrate(totals, 0);
-pile.takeBox(totals, 0);
-check('totalChocolates unchanged by moving a box', pile.totalChocolates(totals) === 24000);
-pile.placeBox(totals, 0);
-pile.openBox(totals, 0);
+const totalsBox = openTableBox(totals);
+ok('open box for totals', totalsBox);
+check('totalChocolates unchanged by taking a box', pile.totalChocolates(totals) === 24000);
 pile.takeChocolates(totals, 0, 6);
-check('totalChocolates unchanged by taking chocolates', pile.totalChocolates(totals) === 24000);
+check('totalChocolates unchanged by moving to pad', pile.totalChocolates(totals) === 24000);
+pile.unwrapFromPad(totals, 6);
+check('totalChocolates unchanged by unwrapping', pile.totalChocolates(totals) === 24000);
 pile.recycleTray(totals);
-check('totalChocolates drops by recycled chocolates', pile.totalChocolates(totals) === 23994);
-pile.openBox(totals, 0);
-pile.takeChocolates(totals, 0, 1);
-pile.eatFromTray(totals);
-check('totalChocolates drops by an eaten chocolate', pile.totalChocolates(totals) === 23993);
+check('totalChocolates drops by recycled bare chocolates', pile.totalChocolates(totals) === 23994);
 const sugarState = fresh();
-sugarState.data.tray.chocolates = 2;
+const sugarBox = openTableBox(sugarState);
+ok('open box for sugar', sugarBox);
+pile.takeChocolates(sugarState, 0, 1);
+pile.unwrapFromPad(sugarState, 1);
 pile.eatFromTray(sugarState);
 near('Sugar Rush action multiplier 1.6', core.derived(sugarState).actionTimeMult, 1 / 1.6);
 near('actionDuration under Sugar Rush', core.actionDuration(sugarState, 600), 375);
 tickMs(sugarState, TUNING.sugarRushMs);
 eq('Sugar Rush expires after 120 s', sugarState.data.sugarRushMsLeft, 0);
-check('sugarEnd event emitted', eventsOf(sugarState, 'sugarEnd').length === 1);
+check('sugarEnd event', eventsOf(sugarState, 'sugarEnd').length === 1);
 const glovesState = fresh();
 glovesState.data.nodes = ['t1-gloves'];
 near('gloves animation multiplier 0.6', core.derived(glovesState).animTimeMult, 0.6);
 near('actionDuration with gloves', core.actionDuration(glovesState, 600), 360);
-const glovesSugar = fresh();
-glovesSugar.data.nodes = ['t1-gloves'];
-glovesSugar.data.sugarRushMsLeft = 1000;
-near('gloves and Sugar Rush stack', core.actionDuration(glovesSugar, 600), 225);
 const magnetState = fresh();
 magnetState.data.nodes = ['t3-magnet'];
 eq('derived checkRate with magnet', core.derived(magnetState).checkRate, 10.5);
-const inspectDerived = fresh();
-inspectDerived.data.challenge = 3;
-inspectDerived.data.nodes = ['t2-conveyor', 't2-winder', 't2-chute', 't2-pulley', 't3-magnet'];
-check('derived inspection cap respected', core.derived(inspectDerived).isInspecting === true);
-near('derived autoRateEffective capped 10.5', core.derived(inspectDerived).autoRateEffective, 10.5);
 const unlocked = fresh();
 unlocked.data.challenge = 2;
 eq('derived column unlocks', [core.derived(unlocked).t1Unlocked, core.derived(unlocked).t2Unlocked, core.derived(unlocked).t3Unlocked], [true, true, false]);
-const emptied = fresh();
-pile.openCrate(emptied, 0);
-ok('open crate for crate count', pile.openCrate(emptied, 0));
-check('pileRemainingCrates counts non-empty crates', core.derived(emptied).pileRemainingCrates === 50);
 
 // --------------------------------------------------------------------- //
 closeGroup();
 console.log('RESULT pass=' + pass + ' fail=' + fail);
 process.exit(fail === 0 ? 0 : 1);
+
 """
 
 

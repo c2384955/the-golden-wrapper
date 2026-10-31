@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "challenge1Bars": 15,
   "challenge1UnlockChallenge": 2,
   "challenge2UnlockChallenge": 3,
@@ -58,6 +58,7 @@
         {"x": 2.1, "z": 0.45}
       ],
       "tray": {"x": 2.8, "z": 0.45},
+      "tearPad": {"x": 2.45, "z": 0.85},
       "press": {"x": 3.8, "z": 0.45}
     },
     "player": {"eyeY": 1.6, "speed": 3.0, "radius": 0.3, "boundsInset": 0.35},
@@ -79,7 +80,8 @@
     },
     "interact": {"range": 2.4, "raycastEveryNFrames": 2, "dragInset": 0.06},
     "hand": {"baseCapacity": 1, "stackCapacity": 3},
-    "tray": {"capacity": 24}
+    "tray": {"capacity": 24},
+    "pad": {"capacity": 12}
   },
   "crate": {"w": 0.84, "h": 0.56, "d": 0.62},
   "chocolateBox": {"w": 0.38, "h": 0.24, "d": 0.28},
@@ -102,6 +104,10 @@
     "takeBoxMs": 630,
     "placeBoxMs": 660,
     "openBoxMs": 810,
+    "takeWrappedMs": 200,
+    "unwrapMs": 260,
+    "takeAndUnwrapMs": 620,
+    "unwrapLayerMs": 760,
     "takeChocolateMs": 360,
     "takeTwoMs": 540,
     "takeLayerMs": 810,
@@ -113,7 +119,7 @@
   },
   "save": {
     "intervalMs": 3000,
-    "version": 2
+    "version": 3
   },
   "render": {
     "pixelRatioCap": 1.5,
@@ -124,7 +130,7 @@
   "demo": {
     "goldenAfterMs": 6000,
     "state": {
-      "version": 2,
+      "version": 3,
       "started": true,
       "foil": 80,
       "chocolatesRecycled": 96,
@@ -151,7 +157,7 @@
         8, 8, 8, 8,
         8, 8, 8
       ],
-      "openCrate": 4,
+      "openCrates": [4, 5],
       "hand": [],
       "table": [
         null,
@@ -161,6 +167,7 @@
         null
       ],
       "openTableBox": 2,
+      "tearPad": {"wrapped": 5},
       "tray": {"chocolates": 18}
     }
   },

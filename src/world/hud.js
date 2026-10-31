@@ -1,7 +1,8 @@
 /* OWNER: interaction-dev — text-only HUD. No clickable elements.
  *
- * v0.7 additions (docs/09 §4): "IN HAND n/max" and "TRAY n/24" text lines under
- * the FOIL counter, and a single-dot crosshair (the shell owns the dot CSS; this
+ * v0.7.1 additions (docs/10 §2.3): "PAD n/12" (wrapped chocolates on the tear
+ * pad), "IN HAND n/max" and "TRAY n/24" (bare chocolates) text lines under the
+ * FOIL counter, and a single-dot crosshair (the shell owns the dot CSS; this
  * module only toggles .hit and the subtle focus pulse).
  */
 (() => {
@@ -10,6 +11,7 @@
   const COPY = GW.COPY;
   const T = GW.TUNING;
   const TRAY_CAPACITY = (T.layout && T.layout.tray && T.layout.tray.capacity) || 24;
+  const PAD_CAPACITY = (T.layout && T.layout.pad && T.layout.pad.capacity) || 12;
 
   let elements = null;
   let last = {};
@@ -87,6 +89,7 @@
       foil: el("hud-foil-value"),
       rate: el("hud-rate"),
       hand: el("hud-hand"),
+      pad: el("hud-pad"),
       tray: el("hud-tray"),
       challengeTitle: el("hud-challenge-title"),
       challengeProgress: el("hud-challenge-progress"),
@@ -156,6 +159,7 @@
 
   function updateHandAndTray(state, derived) {
     const hand = elements.hand;
+    const pad = elements.pad;
     const tray = elements.tray;
     const data = state.data;
     const handCount =
@@ -166,13 +170,25 @@
           : 0;
     const handMax = typeof derived.handCapacity === "number" ? derived.handCapacity : 1;
     const trayCount = typeof derived.trayCount === "number" ? derived.trayCount : 0;
+    const trayMax = typeof derived.trayCapacity === "number" ? derived.trayCapacity : TRAY_CAPACITY;
+    const padCount =
+      typeof derived.padCount === "number"
+        ? derived.padCount
+        : data.tearPad && typeof data.tearPad.wrapped === "number"
+          ? data.tearPad.wrapped
+          : 0;
+    const padMax = typeof derived.padCapacity === "number" ? derived.padCapacity : PAD_CAPACITY;
     if (hand) {
       hand.hidden = false;
       setText(hand, COPY.hud.hand.replace("{n}", String(handCount)).replace("{max}", String(handMax)));
     }
+    if (pad) {
+      pad.hidden = false;
+      setText(pad, COPY.hud.pad.replace("{n}", String(padCount)).replace("{max}", String(padMax)));
+    }
     if (tray) {
       tray.hidden = false;
-      setText(tray, COPY.hud.tray.replace("{n}", String(trayCount)).replace("{max}", String(TRAY_CAPACITY)));
+      setText(tray, COPY.hud.tray.replace("{n}", String(trayCount)).replace("{max}", String(trayMax)));
     }
   }
 

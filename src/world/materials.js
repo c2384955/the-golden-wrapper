@@ -545,6 +545,78 @@
       ctx.strokeRect(0, 0, w, h);
     },
 
+    /* v0.7.1 wrapped single chocolate: silver foil body, burgundy/gold band,
+     * crimped ends. Visually distinct from the bare "chocolate" material. */
+    wrappedChocolate(ctx, w, h, rng) {
+      const foil = ctx.createLinearGradient(0, 0, w, h);
+      foil.addColorStop(0, "#98a1ae");
+      foil.addColorStop(0.28, "#e9eef5");
+      foil.addColorStop(0.52, "#c3cad4");
+      foil.addColorStop(0.76, "#f0f4f8");
+      foil.addColorStop(1, "#939ca9");
+      ctx.fillStyle = foil;
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 70; i += 1) {
+        const x = rng() * w;
+        const y = rng() * h;
+        const size = 3 + rng() * 14;
+        ctx.fillStyle = rng() > 0.5 ? "rgba(255,255,255,0.2)" : "rgba(56,66,80,0.16)";
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + size * (0.4 + rng()), y + size * rng() * 0.6);
+        ctx.lineTo(x + size * rng() * 0.5, y + size * (0.4 + rng() * 0.6));
+        ctx.closePath();
+        ctx.fill();
+      }
+      /* burgundy band with gold pinstripes */
+      const band = ctx.createLinearGradient(0, h * 0.26, 0, h * 0.74);
+      band.addColorStop(0, "#7b2f2a");
+      band.addColorStop(0.5, "#5e201d");
+      band.addColorStop(1, "#451614");
+      ctx.fillStyle = band;
+      ctx.fillRect(0, h * 0.26, w, h * 0.48);
+      ctx.fillStyle = "rgba(214,170,86,0.9)";
+      ctx.fillRect(0, h * 0.26, w, 2);
+      ctx.fillRect(0, h * 0.74 - 2, w, 2);
+      /* crimped foil ends */
+      for (const edge of [0, 1]) {
+        const x0 = edge === 0 ? 0 : w - 18;
+        for (let i = 0; i < 9; i += 1) {
+          ctx.strokeStyle = "rgba(60,70,84,0.5)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x0 + i * 2, 0);
+          ctx.lineTo(x0 + i * 2 + (edge === 0 ? 3 : -3), h);
+          ctx.stroke();
+          ctx.strokeStyle = "rgba(255,255,255,0.45)";
+          ctx.beginPath();
+          ctx.moveTo(x0 + i * 2 + 1, 0);
+          ctx.lineTo(x0 + i * 2 + 1 + (edge === 0 ? 2 : -2), h);
+          ctx.stroke();
+        }
+      }
+      ctx.fillStyle = "#f4e9cf";
+      ctx.textAlign = "center";
+      ctx.font = "700 13px Georgia, 'Times New Roman', serif";
+      ctx.fillText("WINTER", w / 2, h * 0.5);
+      ctx.font = "600 8px Georgia, 'Times New Roman', serif";
+      ctx.fillStyle = "rgba(244,233,207,0.75)";
+      ctx.fillText("CHOCOLATE", w / 2, h * 0.64);
+      /* diagonal foil sheen */
+      ctx.strokeStyle = "rgba(255,255,255,0.32)";
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 10; i += 1) {
+        const x = rng() * w;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x + h * 0.4, h);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = "rgba(0,0,0,0.22)";
+      ctx.strokeRect(0, 0, w, h);
+      grain(ctx, w, h, rng, 600, 0.06);
+    },
+
     /* Crinkled silver foil (wrapper halves and foil leftovers). */
     foil(ctx, w, h, rng) {
       const grad = ctx.createLinearGradient(0, 0, w, h);
@@ -1103,6 +1175,7 @@
     brick: [512, 512],
     concrete: [512, 512],
     wrapper: [256, 128],
+    wrappedChocolate: [128, 64],
     chocolate: [256, 128],
     foil: [256, 128],
     crateLabel: [256, 128],
@@ -1172,6 +1245,15 @@
     foil: () => lambert({ map: repeated("foil", 1, 1), color: 0xc8cfd9, emissive: 0x0b0e13 }),
     foilBright: () => lambert({ map: repeated("foil", 1, 1), color: 0xe8edf3, emissive: 0x1a1f26, side: THREE.DoubleSide }),
     chocolate: () => lambert({ map: repeated("chocolate", 1, 1), color: 0xffffff, emissive: 0x0a0301 }),
+    wrappedChocolate: () =>
+      lambert({
+        map: repeated("wrappedChocolate", 1, 1),
+        color: 0xffffff,
+        emissive: 0x17110b,
+        emissiveIntensity: 0.65,
+      }),
+    boxLiner: () => lambert({ map: repeated("paper", 1, 1), color: 0x8d7a5e, emissive: 0x0a0806 }),
+    padding: () => lambert({ color: 0x3a2c20 }),
     felt: () => lambert({ map: repeated("felt", 1, 1), color: 0xffffff }),
     lampShade: () => lambert({ color: 0x2c3a3c, emissive: 0x1a1206, side: THREE.DoubleSide }),
     bulb: () => basic({ color: 0xffe3ac }),

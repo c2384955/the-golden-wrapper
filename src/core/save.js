@@ -1,11 +1,11 @@
-/* OWNER: rules-dev - localStorage save slot. Versioned (v2, reads v1), sanitised,
- * file:// safe. */
+/* OWNER: rules-dev - localStorage save slot. Versioned (v3, reads v1/v2),
+ * sanitised, file:// safe. */
 /* Pure rules: no THREE / DOM / browser globals. Attaches to globalThis.GW. */
 (() => {
   const GW = globalThis.GW;
   GW.core = GW.core || {};
   const KEY = "golden-wrapper-save";
-  const ACCEPTED_VERSIONS = [1, 2];
+  const ACCEPTED_VERSIONS = [1, 2, 3];
 
   // Accessing localStorage itself can throw (sandboxed file://, private modes,
   // storage disabled). Every operation degrades to "no save" instead of failing.

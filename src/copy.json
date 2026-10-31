@@ -30,7 +30,8 @@
     "demoBadge": "DEMO",
     "autoBadge": "AUTO",
     "hand": "IN HAND {n}/{max}",
-    "tray": "TRAY {n}/{max}"
+    "tray": "TRAY {n}/{max}",
+    "pad": "PAD {n}/{max}"
   },
   "prompt": {
     "drag": "HOLD RIGHT MOUSE TO DRAG",
@@ -68,6 +69,12 @@
     "takeOne": "TAKE CHOCOLATE",
     "takeTwo": "TAKE 2 CHOCOLATES",
     "takeLayer": "TAKE THE LAYER",
+    "takeWrapped": "TAKE WRAPPED CHOCOLATE",
+    "takeAndUnwrap": "TAKE AND UNWRAP",
+    "unwrap": "UNWRAP CHOCOLATE",
+    "unwrapLayer": "UNWRAP THE LAYER",
+    "padFull": "TEAR PAD FULL",
+    "pressWrapped": "UNWRAP FIRST",
     "trayFull": "TRAY FULL · RECYCLE",
     "dragTray": "DRAG THE TRAY TO THE PRESS",
     "blocked": "NOT REACHABLE",

@@ -169,8 +169,24 @@ def main() -> int:
         fail("tuning.json pile must be 50 x 8 x 60")
     if pile.get("grid") != [3, 2, 10]:
         fail("tuning.json pile.grid must be [3,2,10]")
-    if tuning.get("save", {}).get("version") != 2:
-        fail("tuning.json save.version must be 2")
+    save_cfg = tuning.get("save", {})
+    if save_cfg.get("version") != 3:
+        fail(f"tuning.json save.version must be 3 (v0.7.1), found {save_cfg.get('version')!r}")
+    tear_pad = tuning.get("layout", {}).get("pad", {})
+    if tear_pad.get("capacity") != 12:
+        fail(f"tuning.json layout.pad.capacity must be 12, found {tear_pad.get('capacity')!r}")
+    pad_pos = tuning.get("layout", {}).get("table", {}).get("tearPad", {})
+    if not isinstance(pad_pos, dict) or "x" not in pad_pos or "z" not in pad_pos:
+        fail("tuning.json layout.table.tearPad must have x/z")
+    tray_cfg = tuning.get("layout", {}).get("tray", {})
+    if tray_cfg.get("capacity") != 24:
+        fail(f"tuning.json layout.tray.capacity must be 24, found {tray_cfg.get('capacity')!r}")
+    prompt = copy.get("prompt", {})
+    for key in ("takeWrapped", "takeAndUnwrap", "unwrap", "unwrapLayer", "padFull", "pressWrapped"):
+        if key not in prompt:
+            fail(f"copy.json prompt.{key} missing (v0.7.1 wrapped flow)")
+    if "pad" not in copy.get("hud", {}):
+        fail("copy.json hud.pad missing (v0.7.1 tear pad HUD)")
     look = tuning.get("layout", {}).get("look", {})
     if look.get("lockGraceMs") != 400:
         fail(f"tuning.json lockGraceMs must be 400, found {look.get('lockGraceMs')!r}")
@@ -180,7 +196,7 @@ def main() -> int:
 
     print(f"[copy] OK: {target.relative_to(ROOT) if target.is_relative_to(ROOT) else target}")
     print(f"[copy] {size:,} bytes; 1 inline <script>; facts=5; credits tokens={len(CREDIT_TOKENS)}; cursor-control guards={len(FORBIDDEN_CURSOR_CONTROL)}")
-    print(f"[copy] nodes={len(nodes)}; pile=50x8x60; save v2; copy keys={len(copy)}")
+    print(f"[copy] nodes={len(nodes)}; pile=50x8x60; save v3; tear pad 12/tray 24; copy keys={len(copy)}")
     return 0
 
 

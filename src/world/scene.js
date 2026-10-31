@@ -79,6 +79,15 @@
     TUNING_HAS_V07 && TUNING_LAYOUT.table && TUNING_LAYOUT.table.press
       ? { x: TUNING_LAYOUT.table.press.x, z: TUNING_LAYOUT.table.press.z }
       : { x: 3.8, z: 0.45 };
+  /* v0.7.1 independent tear pad station (docs/10 §2). */
+  const TEAR_PAD_POS =
+    TUNING_LAYOUT.table && TUNING_LAYOUT.table.tearPad
+      ? { x: TUNING_LAYOUT.table.tearPad.x, z: TUNING_LAYOUT.table.tearPad.z }
+      : { x: 2.45, z: 0.45 };
+  const TEAR_PAD_CAPACITY =
+    TUNING_LAYOUT.pad && typeof TUNING_LAYOUT.pad.capacity === "number"
+      ? TUNING_LAYOUT.pad.capacity
+      : 12;
 
   const TABLE_RECT = {
     minX: TABLE_CENTER.x - TABLE.length / 2,
@@ -116,6 +125,7 @@
     table: { x: TABLE_CENTER.x, z: TABLE_CENTER.z },
     tray: { x: TRAY_POS.x, z: TRAY_POS.z },
     press: { x: PRESS_POS.x, z: PRESS_POS.z },
+    tearPad: { x: TEAR_PAD_POS.x, z: TEAR_PAD_POS.z, capacity: TEAR_PAD_CAPACITY },
     pile: { x: -5.5, z: 0 },
   };
 
@@ -851,6 +861,7 @@
         slots: TABLE_SLOTS.map((slot) => ({ x: slot.x, z: slot.z })),
         tray: { x: TRAY_POS.x, z: TRAY_POS.z },
         press: { x: PRESS_POS.x, z: PRESS_POS.z },
+        tearPad: { x: TEAR_PAD_POS.x, z: TEAR_PAD_POS.z, capacity: TEAR_PAD_CAPACITY },
       },
       spawn: { x: spawn.x, z: spawn.z, yaw: spawn.yaw, pitch: spawn.pitch },
       windows: [
@@ -877,6 +888,17 @@
           rigState && typeof rigState.instancedCrateMeshes === "number" ? rigState.instancedCrateMeshes : 0,
         cells: rigState && typeof rigState.cells === "number" ? rigState.cells : 50,
         exposed,
+        /* v0.7.1 (docs/10 §5): multi-open crate rendering facts */
+        openCrates:
+          rigState && Array.isArray(rigState.openCrates) ? rigState.openCrates.slice() : [],
+        openCrateCount:
+          rigState && Array.isArray(rigState.openCrates) ? rigState.openCrates.length : 0,
+        openShellInstances:
+          rigState && typeof rigState.openShellInstances === "number" ? rigState.openShellInstances : 0,
+        openBoxInstances:
+          rigState && typeof rigState.openBoxInstances === "number" ? rigState.openBoxInstances : 0,
+        openShellCap: rigState && typeof rigState.openShellCap === "number" ? rigState.openShellCap : 50,
+        openBoxCap: rigState && typeof rigState.openBoxCap === "number" ? rigState.openBoxCap : 400,
       },
     };
   }

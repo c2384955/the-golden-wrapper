@@ -140,8 +140,8 @@ EAP AI Foundations 课程的 Winter Concert AI Project，个人作业。学生�
 - **自动验收**：M3 冻结 build 959,069 B / sha256 `623dd026…`，Chrome/Edge 各 280 PASS；0 console error/warning；零网络。
 - **检查点 build**：959,063 B / sha256 `c38fd3df…`（仅 credits 设计者名改为 `Chace`；尚未重新跑完整 M3 套件）。
 - **M4 暂停**：1920/DPR、长时/离线部分证据通过；QA 五连跑仍有 WIP 失败（已独立验证不是可复现的玩法 bug）；M4 未完成。
-- **v0.7 实施中**：计划已批准；设计 docs/03 v0.5.0、接口 docs/09；M5.0–M5.4 代码/静态阶段已基本完成，**Chrome/Edge 运行验收因用户账号安全事件暂停（HELD）**，最终 build hash 待浏览器验收后回填。
-- **v0.7 当前集成 build**：`game/the-golden-wrapper.html` 1,041,141 B / sha256 `08af8e56…`；core_test 397/0、balance PASS（normal p50 3:35）、静态 gate 24/0、cursor-control guards 12/12、world Node 158/158、interaction Node 73+22+57=152 PASS；**浏览器运行验收 HELD，不是完成**。
+- **v0.7.1 实施中**：计划/验收修改已批准；设计 docs/03 v0.5.1、接口 docs/09、v0.7.1 增补 docs/10；代码/静态完成，**Chrome/Edge 运行验收因用户账号安全事件暂停（HELD）**，最终 build hash 待浏览器验收后回填。
+- **v0.7.1 当前集成 build**：`game/the-golden-wrapper.html` 1,087,135 B / sha256 `96277dde…`；core_test 435/0、balance PASS（normal p50 3:37、p95 3:45；slow p95 4:52；fast p50 2:51）、静态 gate 27/0、cursor-control guards 12/12、world Node 238/238、interaction Node 186/186；**浏览器运行验收 HELD，不是完成**。
 - **未完成的硬验收**：普通玩家真人 5 局计时、教室机器 fps（用户明确暂时不能测）；Prompt log 的 M1/M2 手工修改（用户稍后做）。**不得代填或声称已验证。**
 - **v0.7 需求/决策**：见 [docs/06-v0.7-revision-backlog.md](06-v0.7-revision-backlog.md)；实施合同 [docs/09](09-v0.7-interface-contract.md)；鼠标诊断 [docs/08](08-mouse-diagnosis.md)。
 

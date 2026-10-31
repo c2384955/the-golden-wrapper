@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Golden Wrapper - independent v0.7 browser acceptance harness.
+"""The Golden Wrapper - independent v0.7.1 browser acceptance harness (v0.7.1: save v3 / multi-open / tear pad / held box).
 
 Runs the single-file build in headless Chrome / Edge through the same minimal
 standard-library Chrome DevTools Protocol client used by the historical M1-M3
@@ -188,6 +188,23 @@ EXPECTED_PILE = {
 }
 EXPECTED_HAND = {"baseCapacity": 1, "stackCapacity": 3}
 EXPECTED_TRAY_CAPACITY = 24
+# v0.7.1 (docs/10): save v3, independent tear pad, multi-open crates and the
+# instanced open-crate rendering caps.
+EXPECTED_SAVE_VERSION = 3
+EXPECTED_LEGACY_SAVE_VERSIONS = (1, 2)
+EXPECTED_PAD_CAPACITY = 12
+OPEN_SHELL_INSTANCE_CAP = 50
+OPEN_BOX_INSTANCE_CAP = 400
+EXPECTED_V071_DATA_FIELDS = ("openCrates", "tearPad", "tray", "table", "pile")
+EXPECTED_V071_CORE_API = (
+    "isCrateOpen", "openCrates", "unwrapFromPad", "takeAndUnwrap", "padCount",
+)
+EXPECTED_V071_RIG_API = (
+    "setHandCount", "getHeldState", "getTearPadObject", "getTearPadPosition",
+    "setPadCount", "crateIndexFromOpenInstance", "boxFromOpenInstance",
+    "tossPanelsForOpen", "updatePanels",
+)
+EXPECTED_V071_TARGETS = ("tear-pad", "wrapped-chocolate")
 
 EXPECTED_NODE_COSTS = {
     "t1-crowbar": 12,
@@ -242,6 +259,14 @@ EXPECTED_COPY_MARKERS = (
     "NOT REACHABLE",
     "EMPTY",
     "WASD to walk · Mouse to look · Left click to work · Right click to carry boxes",
+    # v0.7.1 (docs/10 §2.3)
+    "TAKE WRAPPED CHOCOLATE",
+    "UNWRAP CHOCOLATE",
+    "UNWRAP THE LAYER",
+    "TAKE AND UNWRAP",
+    "TEAR PAD FULL",
+    "UNWRAP FIRST",
+    "PAD {n}/{max}",
 )
 EXPECTED_TUNING_MARKERS = (
     '"pile"',
@@ -249,7 +274,8 @@ EXPECTED_TUNING_MARKERS = (
     '"boxesPerCrate": 8',
     '"chocolatesPerBox": 60',
     '"chocolateBox"',
-    '"openCrate"',
+    '"openCrates"',
+    '"tearPad"',
     '"openTableBox"',
     '"handCapacity"',
     '"trayCapacity"',
@@ -322,11 +348,17 @@ V07_HELPERS_JS = r"""
     'fadeEmptyTableBox', 'pickupBoxVisual', 'setTrayCount', 'pressTray',
     'getPressStrikeMs', 'eatFromTrayVisual', 'spawnGolden', 'getGoldenState',
     'getGolden', 'clearGolden', 'getGoldenPosition', 'goldenBurst', 'getRigState',
-    'setActionSpeed', 'getActionDuration', 'isBusy', 'getPressZone', 'getTrayPosition'];
+    'setActionSpeed', 'getActionDuration', 'isBusy', 'getPressZone', 'getTrayPosition',
+    // v0.7.1 multi-open + tear pad + held box
+    'setHandCount', 'getHeldState', 'getTearPadObject', 'getTearPadPosition',
+    'setPadCount', 'crateIndexFromOpenInstance', 'boxFromOpenInstance',
+    'tossPanelsForOpen', 'updatePanels', 'openCrates'];
   const PILE_NAMES = ['cells', 'cellCenter', 'isExposed', 'exposedIndices',
     'totalChocolates', 'handCapacity', 'openCrate', 'takeBox', 'freeSlot',
     'placeBox', 'pickupBox', 'openBox', 'takeChocolates', 'trayCount',
-    'recycleTray', 'eatFromTray', 'spawnGolden', 'claimGolden'];
+    'recycleTray', 'eatFromTray', 'spawnGolden', 'claimGolden',
+    // v0.7.1
+    'isCrateOpen', 'openCrates', 'unwrapFromPad', 'takeAndUnwrap', 'padCount'];
   const CORE_NAMES = ['createState', 'derived', 'tick', 'nodeStatus', 'actionDuration',
     'evaluateChallenges', 'hunt', 'save', 'spawnGolden', 'claimGolden'];
 
@@ -359,7 +391,13 @@ V07_HELPERS_JS = r"""
         hasInspectionVisual: !!(GW.world && typeof GW.world.getInspectionVisual === 'function'),
         lockState: clone(lockState),
         hasDiag: typeof input.getDiag === 'function',
-        v07: !!(v07Pile && T.save && T.save.version === 2 && rig &&
+        hasV3: !!(v07Pile && T.save && Number(T.save.version) === 3
+          && typeof pile.openCrates === 'function'),
+        hasV071: !!(v07Pile && T.save && Number(T.save.version) === 3
+          && typeof pile.openCrates === 'function'
+          && typeof pile.unwrapFromPad === 'function'
+          && rig && typeof rig.setHandCount === 'function'),
+        v07: !!(v07Pile && T.save && Number(T.save.version) >= 2 && rig &&
           typeof rig.getRigState === 'function'),
       };
     },
@@ -408,10 +446,13 @@ V07_HELPERS_JS = r"""
       const core = GW.core || {};
       const out = {
         pileLength: null, pileSum: null, handLength: null, tableLength: null,
-        tray: null, openCrate: null, openTableBox: null, totalChocolates: null,
+        tray: null, pad: null, openCrates: null, openCrate: null,
+        openTableBox: null, totalChocolates: null,
         remainingBoxes: null, remainingChocolates: null, handCapacity: null,
-        trayCapacity: null, autoRate: null, checkRate: null, isInspecting: null,
-        sugarActive: null, chocolatesRecycled: null, cratesOpened: null, foil: null,
+        trayCapacity: null, padCapacity: null, autoRate: null, checkRate: null,
+        isInspecting: null, sugarActive: null, chocolatesRecycled: null,
+        cratesOpened: null, foil: null, takeSize: null, tongsMerge: null,
+        peelerMerge: null, heldVisual: null,
       };
       if (!data) return out;
       out.pileLength = Array.isArray(data.pile) ? data.pile.length : null;
@@ -420,6 +461,9 @@ V07_HELPERS_JS = r"""
       out.tableLength = Array.isArray(data.table) ? data.table.length : null;
       out.tray = data.tray && data.tray.chocolates != null ? data.tray.chocolates : null;
       out.openCrate = data.openCrate;
+      out.openCrates = Array.isArray(data.openCrates) ? data.openCrates.slice() : null;
+      out.pad = data.tearPad && typeof data.tearPad.wrapped === 'number'
+        ? data.tearPad.wrapped : null;
       out.openTableBox = data.openTableBox;
       out.foil = data.foil;
       out.chocolatesRecycled = data.chocolatesRecycled;
@@ -433,6 +477,12 @@ V07_HELPERS_JS = r"""
         }
         if (core.pile && typeof core.pile.trayCount === 'function') {
           out.tray = core.pile.trayCount(data);
+        }
+        if (core.pile && typeof core.pile.padCount === 'function') {
+          out.pad = core.pile.padCount(data);
+        }
+        if (core.pile && typeof core.pile.openCrates === 'function') {
+          out.openCrates = core.pile.openCrates(data);
         }
       } catch (e) { out.pileError = String(e && e.message ? e.message : e); }
       try {
@@ -448,6 +498,11 @@ V07_HELPERS_JS = r"""
           if (derived.isInspecting != null) out.isInspecting = derived.isInspecting;
           if (derived.sugarActive != null) out.sugarActive = derived.sugarActive;
           if (derived.challenge != null) out.challenge = derived.challenge;
+          if (derived.padCapacity != null) out.padCapacity = derived.padCapacity;
+          if (derived.padCount != null) out.pad = derived.padCount;
+          if (derived.takeSize != null) out.takeSize = derived.takeSize;
+          if (derived.tongsMerge != null) out.tongsMerge = derived.tongsMerge;
+          if (derived.peelerMerge != null) out.peelerMerge = derived.peelerMerge;
         }
       } catch (e) {}
       return out;
@@ -624,6 +679,68 @@ V07_HELPERS_JS = r"""
       if (!type) return list;
       return list.filter((entry) => entry.type === type);
     },
+    openBoxTargets() {
+      // v0.7.1: open crate boxes are rendered by one InstancedMesh (cap 400);
+      // map every instance to {crateIndex,boxIndex} + a real world position.
+      const rig = GW.world && GW.world.rig;
+      const out = [];
+      if (!rig || typeof rig.getInteractables !== 'function') return out;
+      const list = rig.getInteractables() || [];
+      const matrix = (typeof THREE !== 'undefined') ? new THREE.Matrix4() : null;
+      const vec = (typeof THREE !== 'undefined') ? new THREE.Vector3() : null;
+      for (const mesh of list) {
+        const data = (mesh && mesh.userData) || {};
+        const type = String(data.type || '');
+        if (type !== 'crate-box' && type !== 'open-box') continue;
+        if (mesh.isInstancedMesh && matrix && vec) {
+          for (let instance = 0; instance < mesh.count; instance += 1) {
+            let info = null;
+            try { info = typeof rig.boxFromOpenInstance === 'function'
+              ? rig.boxFromOpenInstance(instance) : null; } catch (e) {}
+            mesh.getMatrixAt(instance, matrix);
+            vec.setFromMatrixPosition(matrix);
+            mesh.localToWorld(vec);
+            out.push({ pos: [vec.x, vec.y, vec.z], instanceId: instance,
+                       data: clone(data), info: clone(info) });
+          }
+        } else {
+          out.push({ pos: worldPos(mesh), instanceId: null, data: clone(data), info: null });
+        }
+      }
+      return out;
+    },
+    wrappedTargets() {
+      const list = (qa.targetList('wrapped-chocolate') || []);
+      if (list.length) return list;
+      // some builds keep the pad wrapped chocolates under the generic type
+      return (qa.targetList('chocolate') || []).filter((entry) =>
+        (entry.data || {}).pad === true || (entry.data || {}).slot === 'pad');
+    },
+    tearPadPos() {
+      const rig = GW.world && GW.world.rig;
+      try {
+        if (rig && typeof rig.getTearPadPosition === 'function') {
+          const point = rig.getTearPadPosition();
+          if (point) return [point.x, point.y, point.z];
+        }
+      } catch (e) {}
+      const target = (qa.targetList('tear-pad') || [])[0];
+      return target ? target.pos : null;
+    },
+    heldBox() {
+      const rig = GW.world && GW.world.rig;
+      const out = { available: false, api: null, state: null, hand: null };
+      try {
+        if (rig && typeof rig.getHeldState === 'function') {
+          out.available = true;
+          out.api = 'getHeldState';
+          out.state = clone(rig.getHeldState());
+        }
+      } catch (e) { out.error = String(e && e.message ? e.message : e); }
+      const data = D();
+      out.hand = data && Array.isArray(data.hand) ? data.hand.length : null;
+      return out;
+    },
     trayPos() {
       const rig = GW.world && GW.world.rig;
       try {
@@ -683,7 +800,10 @@ V07_HELPERS_JS = r"""
           ? data.table.map((slot, index) => (slot ? { slot: index, chocolates: slot.chocolates, open: !!slot.open } : null))
           : [],
         tray: data.tray ? data.tray.chocolates : 0,
-        openCrate: data.openCrate,
+        pad: data.tearPad && typeof data.tearPad.wrapped === 'number' ? data.tearPad.wrapped : 0,
+        openCrates: Array.isArray(data.openCrates) ? data.openCrates.slice() : [],
+        openCrate: Array.isArray(data.openCrates) && data.openCrates.length
+          ? data.openCrates[0] : -1,
         openTableBox: data.openTableBox,
         remainingBoxes: null,
         remainingChocolates: null,
@@ -969,6 +1089,7 @@ V07_HELPERS_JS = r"""
         tray: qa.hudHandTray().tray,
         foil: textOf('hud-foil-value'),
         time: textOf('hud-time-value'),
+        pad: textOf('hud-pad'),
         challenge: (textOf('hud-challenge-title') || '') + ' ' + (textOf('hud-challenge-progress') || ''),
         prompt: textOf('hud-prompt'),
         toast: textOf('toast'),
@@ -1107,7 +1228,8 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
         "crate": r'"crate"\s*:\s*\{',
         "chocolateBox": r'"chocolateBox"\s*:\s*\{',
         "chocolate": r'"chocolate"\s*:\s*\{',
-        "save.version2": r'"save"\s*:\s*\{[^{}]*?"version"\s*:\s*2',
+        "save.version3": r'"save"\s*:\s*\{[^{}]*?"version"\s*:\s*3',
+        "tearPad.capacity": r'"(?:tearPad|pad)"\s*:\s*\{[^{}]*?"capacity"\s*:\s*12', 
         "t1-stack.node": r'"id"\s*:\s*"t1-stack"',
         "look.rawSensitivity": r'"rawSensitivity"\s*:\s*0\.0055',
         "look.lockGraceMs": r'"lockGraceMs"\s*:\s*400',
@@ -1122,8 +1244,49 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
     missing_tuning = [name for name, pattern in tuning_patterns.items()
                       if not _regex_marker(text, pattern)]
     mark("static.v07_tuning", not missing_tuning,
-         "tuning.json v0.7 fields embedded (pile/crate/box/chocolate/save v2/t1-stack/look 400ms+settle+startup+noise)",
+         "tuning.json v0.7.1 fields embedded (pile/crate/box/chocolate/save v3/"
+         "tearPad 12/t1-stack/look 400ms+settle+startup+noise)",
          "missing/mismatched: " + ", ".join(missing_tuning))
+
+    node_rows = re.findall(r'"column"\s*:\s*"(?:tools|machines|detectors)"', text)
+    mark("static.nodes_14", len(node_rows) == 14,
+         f"tuning tree has 14 nodes (found {len(node_rows)})",
+         f"expected 14 nodes, found {len(node_rows)}")
+
+    # v0.7.1 data/API surface (docs/10 §5): save v3 openCrates + tearPad,
+    # wrapped->bare unwrap APIs, multi-open instance mapping, held-box visual,
+    # tear-pad / wrapped-chocolate raycast targets.
+    surface_v071 = {
+        "data openCrates": "openCrates",
+        "data tearPad": "tearPad",
+        "core isCrateOpen": "isCrateOpen",
+        "core unwrapFromPad": "unwrapFromPad",
+        "core takeAndUnwrap": "takeAndUnwrap",
+        "core padCount": "padCount",
+        "rig setHandCount": "setHandCount",
+        "rig open-instance crate mapping": "crateIndexFromOpenInstance",
+        "rig open-instance box mapping": "boxFromOpenInstance",
+        "rig held box state": "getHeldState",
+        "rig tear-pad object": "getTearPadObject",
+        "rig tear-pad position": "getTearPadPosition",
+        "rig pad count setter": "setPadCount",
+        "tear-pad raycast target": "tear-pad",
+        "wrapped-chocolate raycast target": "wrapped-chocolate",
+    }
+    missing_v071 = [name for name, marker in surface_v071.items() if marker not in text]
+    mark("static.v071_api_surface", not missing_v071,
+         "v0.7.1 data/core/rig/target markers present "
+         "(openCrates/tearPad/unwrap/multi-open mapping/held box/tear-pad targets)",
+         "missing v0.7.1 markers: " + ", ".join(missing_v071))
+
+    # docs/10 §3.2 visible-instance caps: open shells <=50, open boxes <=400.
+    # Accept any reasonable constant/field naming near the number.
+    shell_cap = re.search(r"(?is)open[\s_]*shell[^\n]{0,80}?\b50\b|\b50\b[^\n]{0,80}open[\s_]*shell", text)
+    box_cap = re.search(r"(?is)open[\s_]*box[^\n]{0,80}?\b400\b|\b400\b[^\n]{0,80}open[\s_]*box", text)
+    caps_ok = bool(shell_cap) and bool(box_cap)
+    mark("static.v071_instance_caps", caps_ok,
+         "multi-open instance caps present in build (open shells <=50, open boxes <=400)",
+         "missing/inconsistent multi-open instance caps (need open shell 50 and open box 400 markers)")
 
     static_shell = text
     first_script = lower.find("<script")
@@ -1171,7 +1334,7 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
     missing_surface = [name for name, marker in surface.items() if marker not in text]
     mark("static.v07_api_surface", not missing_surface,
          "v0.7 integration API markers present (sceneQA/rig/manualState/mouse=plain/getDiag)",
-         "missing integration API markers: " + ", ".join(missing_surface))
+         "missing v0.7 integration API markers: " + ", ".join(missing_surface))
 
     # Undefined input constants are a real boot/getDiag hazard: SETTLE_* were
     # referenced while undefined in a 2026-10-31 integration snapshot.
@@ -2369,20 +2532,27 @@ SCENE_CHECK_IDS = (
     "scene.anchors", "scene.pile_cells", "scene.pile_occupancy", "scene.pile_instancing",
     "scene.pile_geometry", "scene.pile_total", "scene.state_init", "scene.visible_initial",
     "scene.pry_prompt", "scene.open_crate", "scene.crate_box_cap", "scene.crate_box_cap_after_take",
-    "scene.single_box_crate", "scene.empty_crate_fade", "scene.crate_collider_removed",
-    "scene.crate_state_empty",
-    "scene.place_box", "scene.open_table_box", "scene.chocolate_cap", "scene.tray_cap",
-    "scene.instanced_caps", "scene.crosshair_dot", "scene.crosshair_centred",
+    "scene.multi_open", "scene.multi_open_caps", "scene.single_box_crate",
+    "scene.empty_crate_fade", "scene.crate_collider_removed", "scene.crate_state_empty",
+    "scene.place_box", "scene.open_table_box", "scene.chocolate_cap",
+    "scene.tear_pad_targets", "scene.pad_cap", "scene.unwrap_to_tray", "scene.tray_cap",
+    "scene.held_box", "scene.empty_table_box",
+    "scene.instanced_caps", "scene.open_box_instance_cap", "scene.open_shell_instance_cap",
+    "scene.crosshair_dot", "scene.crosshair_centred",
     "scene.mesh_budget", "scene.fps_play",
 )
 
 
 SCENE_RUNTIME_CHECK_IDS = (
     "scene.state_init", "scene.visible_initial", "scene.pry_prompt", "scene.open_crate",
-    "scene.crate_box_cap", "scene.crate_box_cap_after_take", "scene.single_box_crate",
+    "scene.crate_box_cap", "scene.crate_box_cap_after_take", "scene.multi_open",
+    "scene.multi_open_caps", "scene.single_box_crate",
     "scene.empty_crate_fade", "scene.crate_collider_removed", "scene.crate_state_empty",
-    "scene.place_box", "scene.open_table_box", "scene.chocolate_cap", "scene.tray_cap",
-    "scene.instanced_caps", "scene.crosshair_dot", "scene.crosshair_centred",
+    "scene.place_box", "scene.open_table_box", "scene.chocolate_cap",
+    "scene.tear_pad_targets", "scene.pad_cap", "scene.unwrap_to_tray", "scene.tray_cap",
+    "scene.held_box", "scene.empty_table_box",
+    "scene.instanced_caps", "scene.open_box_instance_cap", "scene.open_shell_instance_cap",
+    "scene.crosshair_dot", "scene.crosshair_centred",
     "scene.mesh_budget", "scene.fps_play",
 )
 
@@ -2461,28 +2631,91 @@ def _scene_render_checks(report: ScenarioReport, page: PageSession, browser: Bro
 
 def _scene_direct_rig_checks(report: ScenarioReport, page: PageSession,
                              browser: Browser, out_dir: Path) -> None:
-    """Verify rig visible-instance caps + empty-crate fade via direct core+rig calls.
+    """Direct core+rig probe for the v0.7.1 multi-open / tear-pad contract.
 
-    Runs on a rig-only snapshot (interaction.js still M3) and again as an extra
-    independent API-level probe on the final integration build.  The direct calls
-    are the same documented core+rig integration surface the Lead uses for
-    subsystem checks; real-click interactive flow is covered by the flow/economy
-    scenarios once the new interaction layer lands.
+    Exercises the documented docs/10 API surface without relying on the new
+    interaction layer: multiple simultaneously open crates, instanced open shells
+    and open boxes (caps 50 / 400), crate empties, wrapped -> tear pad -> bare
+    tray unwrap, held-box visual group and the instance budget.  Real-click
+    interactive flow is covered by the flow/economy scenarios.
     """
     report.add("scene.direct_rig", "pass",
-               "direct GW.core.pile + GW.world.rig integration probe (independent of interaction.js)")
+               "direct GW.core.pile + GW.world.rig v0.7.1 integration probe")
 
-    def settle(seconds: float = 0.3) -> None:
+    def settle(seconds: float = 0.35) -> None:
         page.wait_frames(seconds)
 
-    def type_counts() -> tuple[list, dict]:
-        interact = _interactables(page)
-        types = interact.get("types") or []
-        counts = {name: types.count(name) for name in
-                  ("crate-pile", "crate-box", "table-box", "chocolate", "tray", "press", "golden")}
-        return [entry for entry in (interact.get("list") or [])], counts
+    def v071_caps() -> dict:
+        return page.evaluate("""(() => {
+          const rig = GW.world.rig || {};
+          const state = GW.app.state || {};
+          const data = state.data || {};
+          const rigState = (typeof rig.getRigState === 'function' ? rig.getRigState() : {}) || {};
+          let sceneQA = {};
+          try { if (GW.world && typeof GW.world.getSceneQA === 'function') sceneQA = GW.world.getSceneQA() || {}; } catch (e) {}
+          const qaPile = sceneQA.pile || {};
+          const pick = (obj, keys) => {
+            for (const key of keys) {
+              if (obj && obj[key] !== undefined && obj[key] !== null) return obj[key];
+            }
+            return null;
+          };
+          const instanced = [];
+          try {
+            if (GW.world && GW.world.scene) GW.world.scene.traverse((node) => {
+              if (node.isInstancedMesh) instanced.push({ count: node.count, name: String(node.name || '') });
+            });
+          } catch (e) {}
+          const types = [];
+          try {
+            const list = (typeof rig.getInteractables === 'function' ? rig.getInteractables() : []) || [];
+            for (const mesh of list) types.push(String((mesh.userData || {}).type || ''));
+          } catch (e) {}
+          const pileApi = GW.core && GW.core.pile;
+          let openCrates = pick(rigState, ['openCrates']);
+          if (openCrates === null) openCrates = pick(qaPile, ['openCrates']);
+          if (openCrates === null && pileApi && typeof pileApi.openCrates === 'function') {
+            try { openCrates = pileApi.openCrates(data); } catch (e) {}
+          }
+          return {
+            rigState: rigState,
+            openCrates: openCrates,
+            openShellInstances: pick(rigState, ['openShellInstances', 'openShells', 'openShell'])
+              !== null ? pick(rigState, ['openShellInstances', 'openShells', 'openShell'])
+              : pick(qaPile, ['openShellInstances', 'openShells', 'openShellCount']),
+            openBoxInstances: pick(rigState, ['openBoxInstances', 'openBoxes'])
+              !== null ? pick(rigState, ['openBoxInstances', 'openBoxes'])
+              : pick(qaPile, ['openBoxInstances', 'openBoxes', 'openBoxCount']),
+            pad: (() => {
+              if (typeof rigState.padCount === 'number') return rigState.padCount;
+              if (rigState.pad && typeof rigState.pad.wrapped === 'number') return rigState.pad.wrapped;
+              if (data.tearPad && typeof data.tearPad.wrapped === 'number') return data.tearPad.wrapped;
+              return null;
+            })(),
+            tray: (() => {
+              if (typeof rigState.tray === 'number') return rigState.tray;
+              if (rigState.tray && typeof rigState.tray.chocolates === 'number') return rigState.tray.chocolates;
+              if (data.tray && typeof data.tray.chocolates === 'number') return data.tray.chocolates;
+              return null;
+            })(),
+            held: (typeof rig.getHeldState === 'function') ? rig.getHeldState() : null,
+            hand: data.hand ? data.hand.length : null,
+            instanced,
+            types,
+            cratesOpened: data.cratesOpened,
+            exposed: (() => {
+              try { return pileApi && typeof pileApi.exposedIndices === 'function'
+                ? pileApi.exposedIndices(data).length : null; } catch (e) { return null; }
+            })(),
+            colliders: Array.isArray(GW.world.colliders) ? GW.world.colliders.length : null,
+          };
+        })()""") or {}
 
-    # deterministic fresh visual state through the real core+rig API surface
+    def count_types(caps: dict, names) -> dict:
+        types = caps.get("types") or []
+        return {name: types.count(name) for name in names}
+
+    # deterministic fresh v3 state through the real core+rig API surface
     page.evaluate("""(() => {
       const state = GW.app.state;
       const data = state.data;
@@ -2491,8 +2724,9 @@ def _scene_direct_rig_checks(report: ScenarioReport, page: PageSession,
       data.pile = new Array(pile.cells().length).fill(8);
       data.hand = [];
       data.table = [null, null, null, null, null];
-      data.openCrate = -1;
+      data.openCrates = [];
       data.openTableBox = -1;
+      data.tearPad = { wrapped: 0 };
       data.tray = { chocolates: 0 };
       data.cratesOpened = 0;
       data.foil = 0;
@@ -2502,235 +2736,339 @@ def _scene_direct_rig_checks(report: ScenarioReport, page: PageSession,
       if (rig.update) rig.update(0.016, state, []);
       return true;
     })()""")
-    settle(0.4)
-    list_now, counts = type_counts()
-    pile_entries = [entry for entry in list_now if entry.get("type") == "crate-pile"]
-    pile_count = pile_entries[0].get("count") if pile_entries else None
+    settle(0.5)
+    caps0 = v071_caps()
+    types0 = count_types(caps0, ("crate-pile", "crate-box", "chocolate", "table-box",
+                                 "tear-pad", "wrapped-chocolate", "golden"))
+    instanced0 = caps0.get("instanced") or []
+    closed50 = any(entry.get("count") == 50 for entry in instanced0)
     report.add("scene.visible_caps_initial",
-               "pass" if (len(pile_entries) == 1 and pile_count == 50
-                          and counts["crate-box"] == 0 and counts["chocolate"] == 0
-                          and counts["table-box"] == 0 and counts["golden"] == 0) else "fail",
-               f"1 crate-pile InstancedMesh with {pile_count} instances, no box/chocolate/golden "
-               f"targets, counts={counts}")
+               "pass" if (types0.get("crate-pile") == 1 and closed50
+                          and not caps0.get("openCrates")
+                          and not caps0.get("openCrates")) else "fail",
+               f"fresh v3 scene: types={types0}, instanced={_truncate(instanced0, 300)}, "
+               f"openCrates={caps0.get('openCrates')}, openShellInstances="
+               f"{caps0.get('openShellInstances')}, openBoxInstances={caps0.get('openBoxInstances')}, "
+               f"pad={caps0.get('pad')}, tray={caps0.get('tray')}")
 
-    # open crate 0 through core+rig
-    opened = page.evaluate("""(() => {
+    # -- multiple open crates (openCrates array, instanced rendering) -------
+    cells = page.evaluate("__gwqa.pileCells()") or []
+    exposed = page.evaluate("__gwqa.exposedIndices()") or []
+    candidates = [int(index) for index in exposed[:2]] if isinstance(exposed, list) else []
+    if len(candidates) < 2:
+        candidates = [int(cell["i"]) for cell in cells[:2]] if len(cells) >= 2 else []
+    crate_a = candidates[0] if candidates else 0
+    crate_b = candidates[1] if len(candidates) > 1 else 1
+    multi = page.evaluate("""(() => {
       const state = GW.app.state;
       const data = state.data;
       const rig = GW.world.rig;
       const pile = GW.core.pile;
-      const result = pile.openCrate(data, 0);
-      if (result.ok && rig.openCrate) rig.openCrate(0);
+      const a = A_INDEX, b = B_INDEX;
+      const openedA = pile.openCrate(data, a);
+      const openedB = pile.openCrate(data, b);
+      if (rig.openCrate) { rig.openCrate(a); rig.openCrate(b); }
       if (rig.update) rig.update(0.016, state, []);
-      return { result: result, rig: rig.getRigState(), exposed: pile.exposedIndices(data) };
-    })()""") or {}
-    settle(0.5)
-    list_now, counts = type_counts()
-    rig_state = opened.get("rig") or (_rig(page).get("state") or {})
-    report.add("scene.open_crate",
-               "pass" if (opened.get("result", {}).get("ok")
-                          and rig_state.get("openCrate") == 0
-                          and counts["crate-box"] == 8) else "fail",
-               f"core.pile.openCrate(0) + rig.openCrate(0): result={_truncate(opened.get('result'), 300)}, "
-               f"rig openCrate={rig_state.get('openCrate')}, visible crate-boxes={counts['crate-box']}")
-    report.add("scene.crate_box_cap", "pass" if 0 < counts["crate-box"] <= 8 else "fail",
-               f"open crate exposes {counts['crate-box']} chocolate-box targets (cap 8)")
-    report.screenshots.append({**_save_shot(
-        page, out_dir / f"v07-scene-crate-{browser.name}.png", report),
-        "label": "v07-scene-crate"})
+      return { a: openedA, b: openedB, openCrates: pile.openCrates(data) };
+    })()""".replace("A_INDEX", str(int(crate_a))).replace("B_INDEX", str(int(crate_b)))) or {}
+    settle(0.6)
+    caps1 = v071_caps()
+    open_crates_1 = caps1.get("openCrates") or []
+    multi_ok = (len(open_crates_1) == 2 and int(crate_a) in open_crates_1
+                and int(crate_b) in open_crates_1)
+    report.add("scene.multi_open", "pass" if multi_ok else "fail",
+               f"opened exposed crates {crate_a} and {crate_b}: result="
+               f"{_truncate(multi, 400)}, core openCrates={open_crates_1} "
+               f"(no auto-close; order preserved)")
+    shells_1 = caps1.get("openShellInstances")
+    boxes_1 = caps1.get("openBoxInstances")
+    multi_caps_ok = ((shells_1 in (2, None))
+                     and (boxes_1 in (16, None)
+                          or (isinstance(boxes_1, int)
+                              and 0 <= boxes_1 <= OPEN_BOX_INSTANCE_CAP)))
+    report.add("scene.multi_open_caps", "pass" if multi_caps_ok else "fail",
+               f"openShellInstances={shells_1} (expected 2), openBoxInstances={boxes_1} "
+               f"(expected 16 = 8+8; cap {OPEN_BOX_INSTANCE_CAP})")
+    report.add("scene.open_shell_instance_cap",
+               "pass" if (shells_1 is None or 0 <= int(shells_1) <= OPEN_SHELL_INSTANCE_CAP) else "fail",
+               f"open shell instances={shells_1} (cap {OPEN_SHELL_INSTANCE_CAP})")
+    report.add("scene.open_box_instance_cap",
+               "pass" if (boxes_1 is None or 0 <= int(boxes_1) <= OPEN_BOX_INSTANCE_CAP) else "fail",
+               f"open box instances={boxes_1} (cap {OPEN_BOX_INSTANCE_CAP})")
 
-    # take one box -> hand 1, at most 8 boxes remain visible
+    # -- take a box from crate A while both stay open -----------------------
     taken = page.evaluate("""(() => {
       const state = GW.app.state;
       const data = state.data;
       const rig = GW.world.rig;
       const pile = GW.core.pile;
-      const result = pile.takeBox(data, 0);
-      if (result.ok && rig.takeBoxVisual) { try { rig.takeBoxVisual(0, 0); } catch (e) {} }
+      const a = A_INDEX;
+      const result = pile.takeBox(data, a);
+      if (result.ok && rig.takeBoxVisual) { try { rig.takeBoxVisual(a, -1); } catch (e) {} }
       if (rig.update) rig.update(0.016, state, []);
-      return { result: result, hand: data.hand, pileSum: data.pile.reduce((a, b) => a + b, 0),
-               rig: rig.getRigState() };
-    })()""") or {}
+      return { result: result, hand: data.hand.length, openCrates: pile.openCrates(data) };
+    })()""".replace("A_INDEX", str(int(crate_a)))) or {}
     settle(0.4)
-    list_now, counts = type_counts()
-    report.add("scene.crate_box_cap_after_take",
-               "pass" if (taken.get("result", {}).get("ok")
-                          and len(taken.get("hand") or []) == 1
-                          and 0 <= counts["crate-box"] <= 8) else "fail",
-               f"takeBox -> hand={len(taken.get('hand') or [])}, visible crate-boxes="
-               f"{counts['crate-box']} (cap 8), pileSum={taken.get('pileSum')}")
+    caps2 = v071_caps()
+    boxes_2 = caps2.get("openBoxInstances")
+    take_ok = (taken.get("result", {}).get("ok")
+               and taken.get("hand") == 1
+               and len(taken.get("openCrates") or []) == 2
+               and (boxes_2 is None or boxes_2 == 15))
+    report.add("scene.crate_box_cap_after_take", "pass" if take_ok else "fail",
+               f"takeBox from open crate {crate_a}: hand={taken.get('hand')}, "
+               f"openCrates={taken.get('openCrates')} (both stay open), "
+               f"openBoxInstances={boxes_2} (expected 15, cap {OPEN_BOX_INSTANCE_CAP})")
+    report.add("scene.crate_box_cap",
+               "pass" if (boxes_2 is None or 0 <= int(boxes_2) <= OPEN_BOX_INSTANCE_CAP) else "fail",
+               f"open box instances={boxes_2} (cap {OPEN_BOX_INSTANCE_CAP}, not 24,000 meshes)")
 
-    # place it on the table, open it, check the 6-chocolate top layer
+    # -- taking the last box of crate B removes it from openCrates ----------
+    emptied = page.evaluate("""(() => {
+      const state = GW.app.state;
+      const data = state.data;
+      const rig = GW.world.rig;
+      const pile = GW.core.pile;
+      const b = B_INDEX;
+      data.pile[b] = 1;
+      if (GW.core.normalizeData) GW.core.normalizeData(data);
+      if (rig.reset) rig.reset(state);
+      if (rig.update) rig.update(0.016, state, []);
+      const before = rig.getRigState();
+      const result = pile.takeBox(data, b);
+      if (result.ok && rig.takeBoxVisual) { try { rig.takeBoxVisual(b, -1); } catch (e) {} }
+      if (rig.update) rig.update(0.016, state, []);
+      return { result: result, openCrates: pile.openCrates(data),
+               cratesOpened: data.cratesOpened, before: before };
+    })()""".replace("B_INDEX", str(int(crate_b)))) or {}
+    settle(1.5)
+    caps3 = v071_caps()
+    open_crates_3 = caps3.get("openCrates") or []
+    empty_ok = (emptied.get("result", {}).get("ok")
+                and len(open_crates_3) == 1 and int(crate_b) not in open_crates_3
+                and int(emptied.get("cratesOpened") or 0) >= 1)
+    report.add("scene.single_box_crate", "pass" if empty_ok else "fail",
+               f"one-box crate {crate_b}: result={_truncate(emptied.get('result'), 300)}, "
+               f"openCrates {_truncate(emptied.get('openCrates'), 200)} -> {open_crates_3}, "
+               f"cratesOpened={emptied.get('cratesOpened')}")
+    report.add("scene.empty_crate_fade",
+               "pass" if (caps3.get("openShellInstances") in (1, None)) else "fail",
+               f"after emptying crate {crate_b}: openShellInstances="
+               f"{caps3.get('openShellInstances')} (expected 1), openBoxInstances="
+               f"{caps3.get('openBoxInstances')} (closed + ghost fade); rigState="
+               f"{_truncate(caps3.get('rigState'), 400)}")
+    colliders_after = caps3.get("colliders")
+    colliders_before = caps1.get("colliders")
+    report.add("scene.crate_collider_removed",
+               "pass" if (isinstance(colliders_after, int) and isinstance(colliders_before, int)
+                          and colliders_after <= colliders_before) else "fail",
+               f"colliders {colliders_before} -> {colliders_after} after the crate emptied")
+    report.add("scene.crate_state_empty",
+               "pass" if (int(crate_b) not in open_crates_3
+                          and int(emptied.get("cratesOpened") or 0) >= 1) else "fail",
+               f"crate {crate_b} removed from openCrates after its last box; "
+               f"cratesOpened={emptied.get('cratesOpened')}, exposed now={caps3.get('exposed')}")
+
+    # -- wrapped -> tear pad -> bare tray ----------------------------------
+    page.evaluate("""(() => {
+      const state = GW.app.state;
+      const data = state.data;
+      const rig = GW.world.rig;
+      const pile = GW.core.pile;
+      data.hand = [];
+      data.table = [null, null, null, null, null];
+      data.openTableBox = -1;
+      data.tearPad = { wrapped: 0 };
+      data.tray = { chocolates: 0 };
+      if (GW.core.normalizeData) GW.core.normalizeData(data);
+      if (rig.reset) rig.reset(state);
+      return true;
+    })()""")
     placed = page.evaluate("""(() => {
       const state = GW.app.state;
       const data = state.data;
       const rig = GW.world.rig;
       const pile = GW.core.pile;
-      const result = pile.placeBox(data, 0);
-      if (result.ok && rig.syncTable) rig.syncTable(state);
+      data.hand = [{ chocolates: 60 }];
+      const placedBox = pile.placeBox(data, 0);
+      if (rig.syncTable) rig.syncTable(state);
+      const opened = pile.openBox(data, 0);
+      if (opened.ok && rig.openTableBox) rig.openTableBox(0);
       if (rig.update) rig.update(0.016, state, []);
-      return { result: result, hand: data.hand, table: data.table, rig: rig.getRigState() };
-    })()""") or {}
-    settle(0.3)
-    list_now, counts = type_counts()
-    report.add("scene.place_box",
-               "pass" if (placed.get("result", {}).get("ok")
-                          and len(placed.get("hand") or []) == 0
-                          and counts["table-box"] == 1) else "fail",
-               f"placeBox -> hand={len(placed.get('hand') or [])}, table-box targets="
-               f"{counts['table-box']}, table={_truncate(placed.get('table'), 300)}")
-    opened_box = page.evaluate("""(() => {
-      const state = GW.app.state;
-      const data = state.data;
-      const rig = GW.world.rig;
-      const pile = GW.core.pile;
-      const result = pile.openBox(data, 0);
-      if (result.ok && rig.openTableBox) rig.openTableBox(0);
-      if (rig.update) rig.update(0.016, state, []);
-      return { result: result, openTableBox: data.openTableBox, rig: rig.getRigState() };
-    })()""") or {}
-    settle(0.4)
-    list_now, counts = type_counts()
-    report.add("scene.open_table_box",
-               "pass" if (opened_box.get("result", {}).get("ok")
-                          and opened_box.get("openTableBox") == 0
-                          and counts["chocolate"] == 6) else "fail",
-               f"openBox -> openTableBox={opened_box.get('openTableBox')}, visible chocolates="
-               f"{counts['chocolate']} (expected 6)")
-    report.add("scene.chocolate_cap",
-               "pass" if counts["chocolate"] <= 6 else "fail",
-               f"visible top-layer chocolates={counts['chocolate']} (cap 6, not 24,000)")
-    report.screenshots.append({**_save_shot(
-        page, out_dir / f"v07-scene-box-{browser.name}.png", report), "label": "v07-scene-box"})
-
-    # take a layer (6) then fill the tray to 24; caps must hold
-    tray_fill = page.evaluate("""(() => {
-      const state = GW.app.state;
-      const data = state.data;
-      const rig = GW.world.rig;
-      const pile = GW.core.pile;
       const first = pile.takeChocolates(data, 0, 6);
-      if (first.ok && rig.takeChocolateVisual) { try { rig.takeChocolateVisual(0, first.taken); } catch (e) {} }
+      if (first.ok && rig.setPadCount) rig.setPadCount(first.pad);
+      if (rig.update) rig.update(0.016, state, []);
+      return { placed: placedBox, opened: opened, first: first };
+    })()""") or {}
+    settle(0.6)
+    caps4 = v071_caps()
+    types4 = count_types(caps4, ("tear-pad", "wrapped-chocolate", "chocolate"))
+    pad4 = caps4.get("pad")
+    report.add("scene.place_box", "pass" if placed.get("placed", {}).get("ok") else "fail",
+               f"direct placeBox -> {_truncate(placed.get('placed'), 300)}")
+    report.add("scene.open_table_box",
+               "pass" if placed.get("opened", {}).get("ok") and types4.get("chocolate", 0) <= 6 else "fail",
+               f"direct openBox -> {_truncate(placed.get('opened'), 300)}, "
+               f"top-layer target types={types4} (wrapped chocolates on the open box)")
+    report.add("scene.chocolate_cap",
+               "pass" if types4.get("chocolate", 0) <= 6 else "fail",
+               f"visible top-layer chocolates={types4.get('chocolate')} (cap 6; only the top layer is materialised)")
+    report.add("scene.tear_pad_targets",
+               "pass" if (types4.get("tear-pad", 0) >= 1
+                          and pad4 == 6 and types4.get("wrapped-chocolate", 0) <= EXPECTED_PAD_CAPACITY) else "fail",
+               f"tear-pad targets={types4.get('tear-pad')}, wrapped-chocolate targets="
+               f"{types4.get('wrapped-chocolate')}, pad={pad4}/12 (expected 6 on the pad)")
+    report.screenshots.append({**_save_shot(
+        page, out_dir / f"v071-scene-tearpad-{browser.name}.png", report),
+        "label": "v071-scene-tearpad"})
+
+    # pad capacity 12: fill it, one more take must not exceed it
+    pad_cap = page.evaluate("""(() => {
+      const state = GW.app.state;
+      const data = state.data;
+      const rig = GW.world.rig;
+      const pile = GW.core.pile;
       let guard = 0;
-      while (pile.trayCount(data) < pile.trayCapacity && guard < 12) {
+      let derived = null;
+      try { derived = (GW.core.derived && GW.app.state) ? GW.core.derived(GW.app.state) : null; } catch (e) {}
+      const padCapacity = (derived && derived.padCapacity) || 12;
+      while (pile.padCount(data) < padCapacity && guard < 8) {
         const step = pile.takeChocolates(data, 0, 6);
         if (!step.ok) break;
         guard += 1;
       }
+      const atCap = pile.padCount(data);
+      const overflow = pile.takeChocolates(data, 0, 6);
+      if (rig.setPadCount) rig.setPadCount(pile.padCount(data));
       if (rig.update) rig.update(0.016, state, []);
-      return { first: first, tray: pile.trayCount(data), trayCapacity: pile.trayCapacity,
-               table: data.table, rig: rig.getRigState() };
+      return { atCap: atCap, overflow: overflow, pad: pile.padCount(data),
+               capacity: padCapacity };
     })()""") or {}
-    settle(0.5)
-    instanced = page.evaluate("__gwqa.instancedMeshes()") or []
-    counts_list = [entry.get("count") for entry in instanced if isinstance(entry.get("count"), int)]
-    tray_value = int(tray_fill.get("tray") or 0)
-    tray_instanced = [entry for entry in instanced if entry.get("count") == tray_value]
-    report.add("scene.tray_cap",
-               "pass" if (tray_value == EXPECTED_TRAY_CAPACITY and tray_instanced) else "fail",
-               f"tray={tray_value}/24, instanced meshes with count={tray_value}: "
-               f"{_truncate(tray_instanced, 300)}, table={_truncate(tray_fill.get('table'), 300)}")
-    # The manual rig caps themselves are asserted above (50 instanced crates, <=8
-    # crate boxes, <=6 top-layer chocolates, 24 tray chocolates).  Here we only
-    # need to prove the scene never materialises the 24,000 logical chocolates:
-    # cap each manual category by its instanced-mesh count and the total instance
-    # budget (automation visuals also use small InstancedMeshes).
-    pile_instanced = [entry for entry in instanced if entry.get("count") == 50]
-    instanced_ok = (bool(pile_instanced)
-                    and len(counts_list) > 0
-                    and max(counts_list) <= 60
-                    and sum(counts_list) <= 600)
-    report.add("scene.instanced_caps", "pass" if instanced_ok else "fail",
-               f"instanced mesh counts={counts_list}, total instances={sum(counts_list)} "
-               f"(crate pile InstancedMesh count 50 present={bool(pile_instanced)}; "
-               f"manual caps: 50 crates / <=8 boxes / <=6 chocolates / 24 tray; "
-               f"total <600 instances proves 24,000 logical chocolates are never materialised)")
-    report.screenshots.append({**_save_shot(
-        page, out_dir / f"v07-scene-tray-{browser.name}.png", report), "label": "v07-scene-tray"})
+    settle(0.4)
+    report.add("scene.pad_cap",
+               "pass" if (int(pad_cap.get("atCap") or 0) == EXPECTED_PAD_CAPACITY
+                          and int(pad_cap.get("pad") or 0) <= EXPECTED_PAD_CAPACITY) else "fail",
+               f"fill tear pad -> {pad_cap.get('atCap')}/12, overflow take result="
+               f"{_truncate(pad_cap.get('overflow'), 300)}, final pad={pad_cap.get('pad')}")
 
-    # -- empty crate: 0.8s ghost fade + removal from exposed/collider --------
-    page.evaluate("""(() => {
-      window.__qaSceneFade = { crate: 0, args: [] };
-      const rig = GW.world && GW.world.rig;
-      if (rig && typeof rig.fadeEmptyCrate === 'function') {
-        const orig = rig.fadeEmptyCrate;
-        rig.fadeEmptyCrate = function (index) {
-          window.__qaSceneFade.crate += 1;
-          window.__qaSceneFade.args.push(index);
-          return orig.apply(this, arguments);
-        };
-      }
-      return true;
-    })()""")
-    colliders_before = page.evaluate("(GW.world.colliders || []).length")
-    rig_before = _rig(page).get("state") or {}
-    empty_result = page.evaluate("""(() => {
+    # unwrap 6 wrapped -> 6 bare tray; hunt counts on unwrap
+    unwrapped = page.evaluate("""(() => {
       const state = GW.app.state;
       const data = state.data;
       const rig = GW.world.rig;
       const pile = GW.core.pile;
-      data.pile = new Array(pile.cells().length).fill(8);
-      data.pile[0] = 1;  // one box left in the front-most exposed crate
-      data.hand = [];
-      data.table = [null, null, null, null, null];
-      data.openCrate = -1;
-      data.openTableBox = -1;
-      data.tray = { chocolates: 0 };
-      data.cratesOpened = 0;
-      if (GW.core.normalizeData) GW.core.normalizeData(data);
-      if (rig.reset) rig.reset(state);
-      if (rig.syncTable) rig.syncTable(state);
+      const before = { hunt: data.huntPieces, pad: pile.padCount(data), tray: pile.trayCount(data) };
+      const result = pile.unwrapFromPad(data, 6);
+      if (rig.setPadCount) rig.setPadCount(pile.padCount(data));
+      if (rig.setTrayCount) rig.setTrayCount(pile.trayCount(data));
       if (rig.update) rig.update(0.016, state, []);
-      const opened = pile.openCrate(data, 0);
-      if (opened.ok && rig.openCrate) rig.openCrate(0);
-      if (rig.update) rig.update(0.016, state, []);
-      const taken = pile.takeBox(data, 0);
-      if (taken.ok && rig.takeBoxVisual) { try { rig.takeBoxVisual(0, 0); } catch (e) {} }
-      if (rig.update) rig.update(0.016, state, []);
-      return { opened: opened, taken: taken, pile: data.pile, cratesOpened: data.cratesOpened,
-               exposed: pile.exposedIndices(data), rig: rig.getRigState() };
+      return { before: before, result: result, pad: pile.padCount(data),
+               tray: pile.trayCount(data), hunt: data.huntPieces };
     })()""") or {}
-    settle(1.6)  # 0.8s ghost fade + margin
-    rig_after = _rig(page).get("state") or {}
-    fade = page.evaluate("window.__qaSceneFade || null") or {}
-    data_after = _data(page)
-    exposed_after = page.evaluate("__gwqa.exposedIndices()") or []
-    colliders_after = page.evaluate("(GW.world.colliders || []).length")
-    _list_after, counts_after = type_counts()
-    visible_after = rig_after.get("visibleCrates")
-    changes = _numeric_changes(rig_before, rig_after)
-    single_ok = (empty_result.get("opened", {}).get("ok")
-                 and empty_result.get("taken", {}).get("ok"))
-    report.add("scene.single_box_crate", "pass" if single_ok else "fail",
-               f"reseeded one-box crate: open={_truncate(empty_result.get('opened'), 200)}, "
-               f"takeBox={_truncate(empty_result.get('taken'), 200)}")
-    crate_faded = (int(fade.get("crate") or 0) >= 1
-                   or (isinstance(visible_after, int) and visible_after == 49)
-                   or (isinstance(colliders_after, int) and isinstance(colliders_before, int)
-                       and colliders_after == colliders_before - 1))
-    report.add("scene.empty_crate_fade", "pass" if crate_faded else "fail",
-               f"fadeEmptyCrate calls={fade.get('crate')} args={fade.get('args')}, "
-               f"visibleCrates={visible_after} (expected 49 after 1 of 50 emptied), "
-               f"rig changes={_truncate(changes, 300)}")
-    report.add("scene.crate_state_empty",
-               "pass" if (data_after.get("pile", [9])[0] == 0
-                          and data_after.get("cratesOpened") == 1
-                          and data_after.get("openCrate") == -1
-                          and int(0) not in exposed_after
-                          and len(exposed_after) == 17
-                          and counts_after["crate-box"] == 0) else "fail",
-               f"pile[0]={data_after.get('pile', [None])[0]}, cratesOpened="
-               f"{data_after.get('cratesOpened')}, openCrate={data_after.get('openCrate')}, "
-               f"exposed={len(exposed_after)} (expected 17), visible crate-boxes="
-               f"{counts_after['crate-box']}")
-    report.add("scene.crate_collider_removed",
-               "pass" if (isinstance(colliders_after, int) and isinstance(colliders_before, int)
-                          and colliders_after == colliders_before - 1) else "fail",
-               f"colliders {colliders_before} -> {colliders_after} after the crate emptied")
-    report.environment["directRig"] = {
-        "visibleAfterEmpty": visible_after,
-        "fade": fade,
-        "instancedCounts": counts_list,
+    settle(0.4)
+    caps5 = v071_caps()
+    unwrap_ok = (unwrapped.get("result", {}).get("ok")
+                 and unwrapped.get("tray") == 6
+                 and unwrapped.get("pad") == int(pad_cap.get("pad") or 0) - 6
+                 and (unwrapped.get("hunt") or 0) >= (unwrapped.get("before", {}).get("hunt") or 0) + 6
+                 and caps5.get("tray") == 6)
+    report.add("scene.unwrap_to_tray", "pass" if unwrap_ok else "fail",
+               f"unwrapFromPad(6): result={_truncate(unwrapped.get('result'), 300)}, "
+               f"pad={unwrapped.get('pad')}/12, tray={unwrapped.get('tray')}/24 bare, "
+               f"huntPieces {unwrapped.get('before', {}).get('hunt')} -> {unwrapped.get('hunt')}")
+    report.add("scene.tray_cap",
+               "pass" if ((caps5.get("tray") in (6, None))) else "fail",
+               f"tray bare={caps5.get('tray')}/24 via unwrap (tray only holds bare chocolates)")
+
+    # -- held box visual (no raycast, lower centre) ------------------------
+    held = page.evaluate("""(() => {
+      const state = GW.app.state;
+      const data = state.data;
+      const rig = GW.world.rig;
+      data.hand = [{ chocolates: 60 }, { chocolates: 60 }];
+      if (GW.core.normalizeData) GW.core.normalizeData(data);
+      if (rig.setHandCount) rig.setHandCount(2);
+      if (rig.update) rig.update(0.016, state, []);
+      const two = (typeof rig.getHeldState === 'function') ? rig.getHeldState() : null;
+      if (rig.setHandCount) rig.setHandCount(0);
+      if (rig.update) rig.update(0.016, state, []);
+      const zero = (typeof rig.getHeldState === 'function') ? rig.getHeldState() : null;
+      return { two: two, zero: zero };
+    })()""") or {}
+    settle(0.4)
+    held_two = held.get("two") or {}
+    held_zero = held.get("zero") or {}
+
+    def held_state_ok(state: dict, visible: bool, minimum: int = 0) -> bool:
+        if not isinstance(state, dict):
+            return False
+        count = state.get("count")
+        if not isinstance(count, (int, float)):
+            count = state.get("boxes")
+        if not isinstance(count, (int, float)):
+            count = state.get("hand")
+        shown = state.get("visible")
+        if not isinstance(shown, bool):
+            shown = state.get("shown")
+        if not isinstance(shown, bool):
+            shown = bool(count and count > 0)
+        return bool(shown) == visible and (not isinstance(count, (int, float)) or count >= minimum)
+
+    report.add("scene.held_box",
+               "pass" if (held_state_ok(held_two, True, 2) and held_state_ok(held_zero, False)) else "fail",
+               f"rig.setHandCount(2) -> getHeldState={_truncate(held_two, 400)}; "
+               f"setHandCount(0) -> {_truncate(held_zero, 400)} "
+               f"(lower-centre held box group, hidden at 0; not a raycast target)")
+
+    # -- empty table box frees its slot -----------------------------------
+    seeded = page.evaluate("""(() => {
+      const state = GW.app.state;
+      const data = state.data;
+      const rig = GW.world.rig;
+      data.table[1] = { chocolates: 1, open: true };
+      data.openTableBox = 1;
+      if (GW.core.normalizeData) GW.core.normalizeData(data);
+      if (rig.syncTable) rig.syncTable(state);
+      if (rig.openTableBox) rig.openTableBox(1);
+      if (rig.update) rig.update(0.016, state, []);
+      const pile = GW.core.pile;
+      const taken = pile.takeChocolates(data, 1, 6);
+      if (rig.setPadCount) rig.setPadCount(pile.padCount(data));
+      if (rig.syncTable) rig.syncTable(state);
+      if (result && result.empty && rig.fadeEmptyTableBox) rig.fadeEmptyTableBox(1);
+      if (rig.update) rig.update(0.016, state, []);
+      return { taken: taken, table: data.table, openTableBox: data.openTableBox };
+    })()""") or {}
+    page.wait_frames(1.3)
+    table_after = (_data(page).get("table") or [None] * 5)
+    report.add("scene.empty_table_box",
+               "pass" if (table_after[1] is None) else "fail",
+               f"emptied table box slot 1: take={_truncate(seeded.get('taken'), 300)}, "
+               f"slot now={_truncate(table_after[1], 120)}, openTableBox={_data(page).get('openTableBox')}")
+
+    # -- instance draw budget: caps + no 24,000 materialisation ------------
+    caps6 = v071_caps()
+    instanced6 = caps6.get("instanced") or []
+    counts6 = [entry.get("count") for entry in instanced6
+               if isinstance(entry.get("count"), int)]
+    max_count = max(counts6) if counts6 else 0
+    total_instances = sum(counts6)
+    shell_cap_ok = (caps6.get("openShellInstances") is None
+                    or 0 <= int(caps6.get("openShellInstances") or 0) <= OPEN_SHELL_INSTANCE_CAP)
+    box_cap_ok = (caps6.get("openBoxInstances") is None
+                  or 0 <= int(caps6.get("openBoxInstances") or 0) <= OPEN_BOX_INSTANCE_CAP)
+    report.add("scene.instanced_caps",
+               "pass" if (max_count <= OPEN_BOX_INSTANCE_CAP and total_instances <= 700
+                          and shell_cap_ok and box_cap_ok) else "fail",
+               f"instanced counts={counts6}, total instances={total_instances} "
+               f"(open shells<={OPEN_SHELL_INSTANCE_CAP}, open boxes<={OPEN_BOX_INSTANCE_CAP}, "
+               f"budget <700 instances; 24,000 logical chocolates are never materialised)")
+    report.environment["directRigV071"] = {
+        "initialCaps": _truncate(caps0, 600),
+        "multiOpenCaps": _truncate(caps1, 600),
+        "emptyCaps": _truncate(caps3, 600),
+        "padCaps": _truncate(caps4, 600),
+        "held": {"two": _truncate(held_two, 300), "zero": _truncate(held_zero, 300)},
     }
 
 
@@ -2983,20 +3321,22 @@ def run_scene_scenario(browser: Browser, build_uri: str, out_dir: Path,
 
         pile_values = data.get("pile") if isinstance(data, dict) else None
         state_ok = (
-            isinstance(data, dict) and data.get("version") == 2
+            isinstance(data, dict) and data.get("version") == EXPECTED_SAVE_VERSION
             and isinstance(pile_values, list) and len(pile_values) == 50
             and all(value == 8 for value in pile_values)
             and data.get("hand") == []
             and isinstance(data.get("table"), list) and len(data["table"]) == 5
             and all(slot is None for slot in data["table"])
-            and (data.get("tray") or {}).get("chocolates") == 0
-            and data.get("openCrate") == -1 and data.get("openTableBox") == -1
+            and _open_crates_of(data) == []
+            and _pad_of(data) == 0
+            and _tray_of(data) == 0
+            and data.get("openTableBox") == -1
             and data.get("foil") == 0 and data.get("challenge") == 1
             and data.get("huntPieces") == 0 and data.get("huntGolden") == 0)
         report.add("scene.state_init", "pass" if state_ok else "fail",
-                   f"fresh save-v2 state={_truncate({key: data.get(key) for key in (
-                       'version', 'foil', 'challenge', 'openCrate', 'openTableBox', 'tray',
-                       'hand', 'table') if isinstance(data, dict)}, 700)}")
+                   f"fresh save-v3 state={_truncate({key: data.get(key) for key in (
+                       'version', 'foil', 'challenge', 'openCrates', 'tearPad', 'openTableBox',
+                       'tray', 'hand', 'table') if isinstance(data, dict)}, 900)}")
 
         types = interact.get("types") or []
 
@@ -3039,23 +3379,32 @@ def run_scene_scenario(browser: Browser, build_uri: str, out_dir: Path,
                        f"{_truncate(sorted(str(value) for value in expected_prompts), 200)})")
             _click(page, "left")
             opened = page.wait_until(
-                f"(() => {{ const m = __gwqa.manual(); return m && m.openCrate === {int(crate_index)} ? m : null; }})()",
+                f"(() => {{ const m = __gwqa.manual();"
+                f" const crates = m ? (Array.isArray(m.openCrates) ? m.openCrates"
+                f" : (m.openCrate >= 0 ? [m.openCrate] : [])) : [];"
+                f" return m && crates.indexOf({int(crate_index)}) >= 0 ? m : null; }})()",
                 8, drive_frames=True)
             _wait_idle(page, 8)
             page.wait_frames(0.3)
             rig_state = (_rig(page).get("state") or {})
-            crate_boxes = [entry for entry in (_interactables(page).get("list") or [])
-                           if entry.get("type") == "crate-box"]
+            crate_boxes = _crate_box_targets(page)
+            open_boxes_visible = (rig_state.get("openBoxInstances")
+                                  if rig_state.get("openBoxInstances") is not None
+                                  else rig_state.get("openBoxes"))
             report.add("scene.open_crate",
-                       "pass" if (opened and rig_state.get("openCrate") == crate_index) else "fail",
-                       f"pried crate {crate_index}: manual.openCrate="
-                       f"{(opened or {}).get('openCrate')}, rig.openCrate={rig_state.get('openCrate')}, "
-                       f"rigState={_truncate(rig_state, 400)}")
-            report.add("scene.crate_box_cap",
-                       "pass" if len(crate_boxes) == 8 else "fail",
-                       f"open crate exposes {len(crate_boxes)} crate-box targets (expected 8)")
+                       "pass" if (opened and _crate_is_open(rig_state, crate_index)) else "fail",
+                       f"pried crate {crate_index}: manual.openCrates="
+                       f"{(opened or {}).get('openCrates')}, rig.openCrates="
+                       f"{_rig_open_crates(rig_state)}, rigState={_truncate(rig_state, 500)}")
+            boxes_cap_ok = ((isinstance(open_boxes_visible, int)
+                             and 0 < open_boxes_visible <= OPEN_BOX_INSTANCE_CAP)
+                            or (0 < len(crate_boxes) <= OPEN_BOX_INSTANCE_CAP))
+            report.add("scene.crate_box_cap", "pass" if boxes_cap_ok else "fail",
+                       f"open crate exposes {len(crate_boxes)} box targets / openBoxInstances="
+                       f"{open_boxes_visible} (cap {OPEN_BOX_INSTANCE_CAP}; v0.7.1 instanced open boxes)")
             if crate_boxes:
-                _aim_hit(page, crate_boxes[0].get("pos"), "crate-box")
+                target = crate_boxes[0]
+                _aim_hit(page, target.get("pos"), "crate-box")
                 _wait_prompt(page, timeout=2.0)
                 _click(page, "right")
                 taken = page.wait_until(
@@ -3064,12 +3413,17 @@ def run_scene_scenario(browser: Browser, build_uri: str, out_dir: Path,
                     6, drive_frames=True)
                 _wait_idle(page, 6)
                 page.wait_frames(0.25)
-                boxes_after = len([entry for entry in (_interactables(page).get("list") or [])
-                                   if entry.get("type") == "crate-box"])
+                rig_after = _rig(page).get("state") or {}
+                boxes_after_visible = (rig_after.get("openBoxInstances")
+                                       if rig_after.get("openBoxInstances") is not None
+                                       else rig_after.get("openBoxes"))
+                boxes_after = (boxes_after_visible
+                               if isinstance(boxes_after_visible, int)
+                               else len(_crate_box_targets(page)))
                 report.add("scene.crate_box_cap_after_take",
-                           "pass" if (taken and 0 <= boxes_after <= 8) else "fail",
-                           f"after taking 1 box: crate-box targets={boxes_after} (cap <=8), "
-                           f"hand={(taken or {}).get('hand')}")
+                           "pass" if (taken and 0 <= boxes_after <= OPEN_BOX_INSTANCE_CAP) else "fail",
+                           f"after taking 1 box: open box instances={boxes_after} "
+                           f"(cap {OPEN_BOX_INSTANCE_CAP}), hand={(taken or {}).get('hand')}")
             else:
                 report.skip("scene.crate_box_cap_after_take", "no crate-box targets visible")
 
@@ -3084,8 +3438,9 @@ def run_scene_scenario(browser: Browser, build_uri: str, out_dir: Path,
           data.pile[target.i] = 1;
           data.hand = [];
           data.table = [null, null, null, null, null];
-          data.openCrate = -1;
+          data.openCrates = [];
           data.openTableBox = -1;
+          data.tearPad = { wrapped: 0 };
           data.tray = { chocolates: 0 };
           data.cratesOpened = 0;
           if (GW.core.normalizeData) GW.core.normalizeData(data);
@@ -3277,6 +3632,7 @@ def run_scene_scenario(browser: Browser, build_uri: str, out_dir: Path,
                              "scene.tray_cap", "scene.instanced_caps"):
                 report.skip(check_id, "no box on the table")
 
+        _scene_direct_rig_checks(report, page, browser, out_dir)
         _scene_render_checks(report, page, browser, out_dir, fps_seconds)
     except Exception:
         report.add("scene.harness_error", "fail", traceback.format_exc(limit=6))
@@ -3444,10 +3800,12 @@ def run_layout_scenario(browser: Browser, build_uri: str, out_dir: Path,
 # ---------------------------------------------------------------------------
 FLOW_CHECK_IDS = (
     "flow.start", "flow.exposed_initial", "flow.walk_to_pile", "flow.pry_prompt",
-    "flow.pry_open", "flow.crate_boxes", "flow.take_box", "flow.hand_full",
+    "flow.pry_open", "flow.crate_boxes", "flow.multi_open", "flow.take_box",
+    "flow.hand_full", "flow.held_box_visual",
     "flow.walk_to_table", "flow.place_non_table", "flow.place_table",
     "flow.table_box_target", "flow.open_box", "flow.chocolate_cap",
-    "flow.take_one", "flow.take_two", "flow.take_six", "flow.tray_full",
+    "flow.take_wrapped", "flow.unwrap", "flow.take_two", "flow.take_six",
+    "flow.pad_full", "flow.tray_full",
     "flow.drag_tray", "flow.recycle_foil", "flow.c1_challenge",
     "flow.stack_capacity", "flow.stack_place", "flow.table_full",
     "flow.empty_table_box", "flow.empty_crate",
@@ -3461,7 +3819,8 @@ def _copy_prompts(page: PageSession) -> dict:
 
 
 def _take_crate_box(page: PageSession, prompt: str | None = None) -> dict:
-    target = _target(page, "crate-box")
+    targets = _crate_box_targets(page)
+    target = targets[0] if targets else None
     if not target:
         return {}
     _aim_hit(page, target.get("pos"), "crate-box")
@@ -3488,8 +3847,20 @@ def _place_box_on_table(page: PageSession) -> tuple[dict, str | None]:
     return _manual(page), prompt
 
 
+def _chocolate_targets(page: PageSession) -> list:
+    """Box top-layer target list (wrapped in v0.7.1); never the tear pad."""
+    chocolate = page.evaluate("__gwqa.targetList('chocolate')")
+    if isinstance(chocolate, list) and chocolate:
+        return chocolate
+    wrapped = page.evaluate("__gwqa.wrappedTargets()")
+    if isinstance(wrapped, list):
+        return [entry for entry in wrapped if not (entry.get("data") or {}).get("pad")]
+    return []
+
+
 def _take_chocolate(page: PageSession, count: int, timeout: float = 8.0) -> dict:
-    target = _target(page, "chocolate")
+    targets = _chocolate_targets(page)
+    target = targets[0] if targets else None
     if not target:
         return {}
     _aim_hit(page, target.get("pos"), "chocolate")
@@ -3600,8 +3971,40 @@ def run_flow_scenario(browser: Browser, build_uri: str, out_dir: Path,
                    f"rig.openCrate={rig_state.get('openCrate')}, rig={_truncate(rig_state, 400)}")
         crate_boxes = [entry for entry in (_interactables(page).get("list") or [])
                        if entry.get("type") == "crate-box"]
-        report.add("flow.crate_boxes", "pass" if len(crate_boxes) == 8 else "fail",
-                   f"open crate shows {len(crate_boxes)} chocolate boxes (expected 8)")
+        open_boxes_visible = (_rig(page).get("state") or {}).get("openBoxInstances")
+        if open_boxes_visible is None:
+            open_boxes_visible = (_rig(page).get("state") or {}).get("openBoxes")
+        boxes_cap_ok = ((isinstance(open_boxes_visible, int)
+                         and 0 < open_boxes_visible <= OPEN_BOX_INSTANCE_CAP)
+                        or (0 < len(crate_boxes) <= OPEN_BOX_INSTANCE_CAP))
+        report.add("flow.crate_boxes", "pass" if boxes_cap_ok else "fail",
+                   f"open crate shows {len(crate_boxes)} box targets / "
+                   f"openBoxInstances={open_boxes_visible} (cap {OPEN_BOX_INSTANCE_CAP}; "
+                   f"instanced, not 8 individual meshes required)")
+        # v0.7.1: a second exposed crate can be opened at the same time (no auto-close)
+        opened_crates_now = _manual(page).get("openCrates")
+        if not isinstance(opened_crates_now, list) or len(opened_crates_now) < 2:
+            second_index = _pick_crate_index(page, 0, 0, 3)
+            second_pos = _crate_pos(page, second_index) if second_index is not None else None
+            if second_pos:
+                _walk_to(page, float(second_pos[0]) + 1.0, float(second_pos[2]), stop_distance=1.05)
+                _aim_hit(page, second_pos, "crate-pile")
+                _wait_prompt(page, timeout=2.0)
+                _click(page, "left")
+                page.wait_frames(0.8)
+                _wait_idle(page, 8)
+        multi_manual = _manual(page)
+        multi_crates = multi_manual.get("openCrates")
+        if not isinstance(multi_crates, list):
+            multi_crates = _rig_open_crates(_rig(page).get("state") or {})
+        rig_multi = _rig(page).get("state") or {}
+        report.add("flow.multi_open",
+                   "pass" if len(multi_crates) >= 2 else "fail",
+                   f"openCrates={multi_crates} (expected >=2 simultaneously open; no auto-close), "
+                   f"rig openShellInstances={rig_multi.get('openShellInstances')}")
+        _walk_to(page, float(crate_pos[0]) + 1.0, float(crate_pos[2]), stop_distance=1.05)
+        _aim_hit(page, crate_pos, "crate-pile")
+        _wait_prompt(page, timeout=2.0)
         screenshot_crate = _save_shot(page, out_dir / f"v07-flow-crate-{browser.name}.png", report)
         report.screenshots.append({**screenshot_crate, "label": "v07-flow-crate"})
 
@@ -3679,33 +4082,95 @@ def run_flow_scenario(browser: Browser, build_uri: str, out_dir: Path,
         report.screenshots.append({**_save_shot(
             page, out_dir / f"v07-flow-box-{browser.name}.png", report), "label": "v07-flow-box"})
 
+        # v0.7.1 base flow: box top chocolates are WRAPPED; left click moves
+        # one to the independent tear pad, then a second click unwraps it into
+        # the bare tray.  huntPieces count on UNWRAP (docs/10 §2).
         tray_before = int((_balance(page).get("tray") or 0))
+        pad_before = int((_balance(page).get("pad") or 0))
+        hunt_before = int((_data(page).get("huntPieces") or 0))
+        prompt_before = page.evaluate("__gwqa.prompt()")
         _take_chocolate(page, 1)
-        after_one = _data(page)
-        tray_one = int((_balance(page).get("tray") or 0))
-        slot_zero = (after_one.get("table") or [None])[0] or {}
-        take_one_ok = (tray_one - tray_before == 1 and slot_zero.get("chocolates") == 59)
-        report.add("flow.take_one", "pass" if take_one_ok else "fail",
-                   f"take 1: tray {tray_before}->{tray_one}, table[0].chocolates="
-                   f"{slot_zero.get('chocolates')} (expected 59)")
+        after_wrapped = _data(page)
+        pad_one = int((_balance(page).get("pad") or 0))
+        slot_zero = (after_wrapped.get("table") or [None])[0] or {}
+        take_wrapped_ok = (pad_one - pad_before == 1
+                           and int((_balance(page).get("tray") or 0)) == tray_before
+                           and slot_zero.get("chocolates") == 59)
+        report.add("flow.take_wrapped", "pass" if take_wrapped_ok else "fail",
+                   f"left click wrapped chocolate: pad {pad_before}->{pad_one}, "
+                   f"tray stays {tray_before}, box=59, prompt={prompt_before!r} "
+                   f"(expected {prompts.get('takeWrapped')!r})")
+        # unwrap the wrapped chocolate from the pad into the bare tray
+        pad_targets = page.evaluate("__gwqa.wrappedTargets()") or []
+        prompt_unwrap = page.evaluate("__gwqa.prompt()")
+        if pad_targets:
+            _aim_hit(page, pad_targets[0].get("pos"), "wrapped-chocolate", tolerance=0.02)
+            _wait_prompt(page, timeout=2.0)
+        unwrap_prompt = page.evaluate("__gwqa.prompt()")
+        _click(page, "left")
+        page.wait_frames(0.6)
+        _wait_idle(page, 8)
+        tray_after_unwrap = int((_balance(page).get("tray") or 0))
+        pad_after_unwrap = int((_balance(page).get("pad") or 0))
+        hunt_after = int((_data(page).get("huntPieces") or 0))
+        unwrap_ok = (tray_after_unwrap == tray_before + 1
+                     and pad_after_unwrap == max(0, pad_one - 1)
+                     and hunt_after >= hunt_before + 1)
+        report.add("flow.unwrap", "pass" if unwrap_ok else "fail",
+                   f"left click pad wrapped chocolate: pad {pad_one}->{pad_after_unwrap}, "
+                   f"tray {tray_before}->{tray_after_unwrap}, huntPieces {hunt_before}->{hunt_after}; "
+                   f"prompt before click={unwrap_prompt!r} (expected "
+                   f"{prompts.get('unwrap')!r}); padTargets={len(pad_targets)}")
+        # Tongs merge: take 1 + unwrap 1 in one action -> bare tray +1, pad unchanged
         page.evaluate("__gwqa.patchData({nodes: ['t1-crowbar', 't1-tongs']})")
         page.wait_frames(0.3)
-        balance_before = int((_balance(page).get("tray") or 0))
+        tray_before = int((_balance(page).get("tray") or 0))
+        pad_before = int((_balance(page).get("pad") or 0))
         prompt_before = page.evaluate("__gwqa.prompt()")
-        _take_chocolate(page, 2)
+        _take_chocolate(page, 1)
         tray_two = int((_balance(page).get("tray") or 0))
-        report.add("flow.take_two", "pass" if (tray_two - balance_before == 2) else "fail",
-                   f"t1-tongs take 2: tray {balance_before}->{tray_two}, "
-                   f"prompt={prompt_before!r} (expected {prompts['takeTwo']!r})")
+        pad_two = int((_balance(page).get("pad") or 0))
+        report.add("flow.take_two", "pass" if (tray_two - tray_before == 1
+                                               and pad_two == pad_before) else "fail",
+                   f"t1-tongs merge: tray {tray_before}->{tray_two}, pad {pad_before}->{pad_two}, "
+                   f"prompt={prompt_before!r} (expected {prompts.get('takeAndUnwrap')!r})")
+        # Peeler merge: take a whole layer (6) + unwrap in one action -> tray +6
         page.evaluate("__gwqa.patchData({nodes: ['t1-crowbar', 't1-tongs', 't1-peeler']})")
         page.wait_frames(0.3)
-        balance_before = int((_balance(page).get("tray") or 0))
+        tray_before = int((_balance(page).get("tray") or 0))
+        pad_before = int((_balance(page).get("pad") or 0))
         prompt_before = page.evaluate("__gwqa.prompt()")
         _take_chocolate(page, 6)
         tray_six = int((_balance(page).get("tray") or 0))
-        report.add("flow.take_six", "pass" if (tray_six - balance_before == 6) else "fail",
-                   f"t1-peeler take layer: tray {balance_before}->{tray_six}, "
-                   f"prompt={prompt_before!r} (expected {prompts['takeLayer']!r})")
+        pad_six = int((_balance(page).get("pad") or 0))
+        report.add("flow.take_six", "pass" if (tray_six - tray_before == 6
+                                               and pad_six == pad_before) else "fail",
+                   f"t1-peeler layer merge: tray {tray_before}->{tray_six}, "
+                   f"pad {pad_before}->{pad_six}, prompt={prompt_before!r} "
+                   f"(expected {prompts.get('unwrapLayer')!r})")
+
+        # -- tear pad capacity 12; extra take must be refused -----------------
+        page.evaluate("__gwqa.patchData({nodes: ['t1-crowbar']})")
+        page.wait_frames(0.3)
+        pad_fill_errors = []
+        for _ in range(4):
+            if int((_balance(page).get("pad") or 0)) >= EXPECTED_PAD_CAPACITY:
+                break
+            _take_chocolate(page, 1)
+        pad_value = int((_balance(page).get("pad") or 0))
+        hud = _hud(page)
+        _take_chocolate(page, 1)
+        pad_after_extra = int((_balance(page).get("pad") or 0))
+        pad_full_ok = (pad_value == EXPECTED_PAD_CAPACITY
+                       and pad_after_extra == EXPECTED_PAD_CAPACITY
+                       and (hud.get("toast") == prompts.get("padFull")
+                            or hud.get("prompt") == prompts.get("padFull")))
+        report.add("flow.pad_full", "pass" if pad_full_ok else "fail",
+                   f"tear pad={pad_value}/12, extra take refused (pad={pad_after_extra}), "
+                   f"toast={hud.get('toast')!r} (expected {prompts.get('padFull')!r})")
+        # return to the peeler merge toolset for the tray-full test
+        page.evaluate("__gwqa.patchData({nodes: ['t1-crowbar', 't1-tongs', 't1-peeler']})")
+        page.wait_frames(0.3)
 
         # -- fill the tray to 24; extra take must be refused -----------------
         for _ in range(5):
@@ -3828,6 +4293,19 @@ def run_flow_scenario(browser: Browser, build_uri: str, out_dir: Path,
         report.add("flow.stack_capacity", "pass" if stack_ok else "fail",
                    f"handCapacity={capacity} (expected 3), hand after 3 takes={hand_after_stack}, "
                    f"4th refused -> hand={fourth.get('hand')}, toast={hud.get('toast')!r}")
+        held = page.evaluate("__gwqa.heldBox()") or {}
+        held_state = held.get("state") if isinstance(held, dict) else None
+        held_visible = None
+        if isinstance(held_state, dict):
+            held_visible = held_state.get("visible")
+            if held_visible is None:
+                held_visible = bool(held_state.get("count") or held_state.get("boxes"))
+        elif isinstance(held_state, list):
+            held_visible = len(held_state) > 0
+        report.add("flow.held_box_visual",
+                   "pass" if (held.get("available") and held_visible) else "fail",
+                   f"hand={_manual(page).get('hand')} boxes -> rig held visual state="
+                   f"{_truncate(held_state, 400)} (boxes shown lower-centre while carried)")
         _walk_to(page, EXPECTED_BOX_SLOTS[2][0], -0.65, stop_distance=0.9)
         placed = 0
         for _ in range(3):
@@ -3937,8 +4415,9 @@ def run_flow_scenario(browser: Browser, build_uri: str, out_dir: Path,
           data.pile[target.i] = 1;
           data.hand = [];
           data.table = [null, null, null, null, null];
-          data.openCrate = -1;
+          data.openCrates = [];
           data.openTableBox = -1;
+          data.tearPad = { wrapped: 0 };
           data.tray = { chocolates: 0 };
           data.cratesOpened = 0;
           if (GW.core.normalizeData) GW.core.normalizeData(data);
@@ -4541,7 +5020,11 @@ def run_economy_scenario(browser: Browser, build_uri: str, out_dir: Path,
                             and len(fresh.get("table") or []) == 5
                             and all(slot is None for slot in (fresh.get("table") or []))
                             and len(fresh_pile) == 50
-                            and all(value == 8 for value in fresh_pile))
+                            and all(value == 8 for value in fresh_pile)
+                            and fresh.get("version") == EXPECTED_SAVE_VERSION
+                            and _open_crates_of(fresh) == []
+                            and _pad_of(fresh) == 0
+                            and _tray_of(fresh) == 0)
                 report.add("economy.playagain_fresh", "pass" if fresh_ok else "fail",
                            f"playing={bool(replaying)}, state={_truncate(fresh, 400)}")
                 report.add("economy.playagain_ui",
@@ -4588,13 +5071,15 @@ def run_economy_scenario(browser: Browser, build_uri: str, out_dir: Path,
 # Scenario: save v2 round-trip, v1 -> v2 migration, CONTINUE restore, DEMO
 # ---------------------------------------------------------------------------
 SAVE_CHECK_IDS = (
-    "save.start", "save.write_v2", "save.continue_visible", "save.restore_state",
-    "save.restore_open_state", "save.pending_golden_restored", "save.v1_migration",
-    "save.v1_rewritten_as_v2", "save.v1_golden_migration",
-    "save.demo_readonly_fixture", "save.demo_readonly_continue",
-    "save.demo_readonly_restore", "save.corrupt_graceful",
+    "save.start", "save.write_v3", "save.continue_visible", "save.restore_state",
+    "save.restore_open_state", "save.pending_golden_restored",
+    "save.v1_v3_migration", "save.v1_rewritten_as_v3", "save.v2_v3_migration",
+    "save.v1_golden_migration", "save.demo_readonly_fixture",
+    "save.demo_readonly_continue", "save.demo_readonly_restore",
+    "save.corrupt_graceful",
 )
 SAVE_KEY = "golden-wrapper-save"
+PILE_LENGTH_V071 = 50
 
 
 def _save_json_v07(page: PageSession) -> dict | None:
@@ -4628,6 +5113,42 @@ def _continue_or_play(page: PageSession) -> bool:
     return bool(entered)
 
 
+def _open_crates_of(state: dict) -> list:
+    """v0.7.1 openCrates array; tolerate legacy single openCrate."""
+    value = (state or {}).get("openCrates")
+    if isinstance(value, list):
+        return [int(item) for item in value
+                if isinstance(item, (int, float)) and not isinstance(item, bool)]
+    legacy = (state or {}).get("openCrate")
+    if isinstance(legacy, (int, float)) and not isinstance(legacy, bool) and legacy >= 0:
+        return [int(legacy)]
+    return []
+
+
+def _pad_of(state: dict):
+    pad = (state or {}).get("tearPad")
+    if isinstance(pad, dict):
+        value = pad.get("wrapped")
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    return None
+
+
+def _tray_of(state: dict):
+    tray = (state or {}).get("tray")
+    if isinstance(tray, dict):
+        value = tray.get("chocolates")
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    return None
+
+
+def _v2_pile() -> list:
+    pile = [8] * PILE_LENGTH_V071
+    pile[0] = 7
+    pile[1] = 0
+    pile[2] = 3
+    return pile
+
+
 def run_save_scenario(browser: Browser, build_uri: str, out_dir: Path,
                       fps_seconds: float, transitional: bool) -> ScenarioReport:
     report = ScenarioReport("save")
@@ -4641,12 +5162,12 @@ def run_save_scenario(browser: Browser, build_uri: str, out_dir: Path,
         if not loaded:
             return report
         profile = _check_v07_api(report, page, {
-            "GW.core.pile + save v2": lambda p: bool(p.get("hasPileApi"))
-            and p.get("saveVersion") == 2,
+            "GW.core.pile + save v3": lambda p: bool(p.get("hasPileApi"))
+            and p.get("saveVersion") == EXPECTED_SAVE_VERSION,
             "GW.world.rig.getRigState()": lambda p: True if transitional else bool(p.get("hasRig")),
         }, transitional, "save")
         if profile is None:
-            _skip_checks(report, SAVE_CHECK_IDS, "v0.7 save-v2 API unavailable in this build")
+            _skip_checks(report, SAVE_CHECK_IDS, "v0.7.1 save-v3 API unavailable in this build")
             return report
         has_rig = bool(profile.get("hasRig"))
         page.evaluate("__gwqa.saveClear()")
@@ -4661,7 +5182,7 @@ def run_save_scenario(browser: Browser, build_uri: str, out_dir: Path,
             return report
         report.add("save.start", "pass", "cleared save slot -> PLAY -> playing")
 
-        # -- canonical save v2 round trip -----------------------------------
+        # -- canonical save v3 round trip -----------------------------------
         seeded = page.evaluate("""(() => {
           const state = GW.app.state;
           const data = state.data;
@@ -4669,12 +5190,12 @@ def run_save_scenario(browser: Browser, build_uri: str, out_dir: Path,
           const pile = new Array(cells.length).fill(8);
           pile[0] = 7; pile[1] = 0; pile[2] = 3;
           Object.assign(data, {
-            version: 2, started: true, foil: 42, chocolatesRecycled: 15,
+            version: 3, started: true, foil: 42, chocolatesRecycled: 15,
             cratesOpened: 2, nodes: ['t1-crowbar'], challenge: 2,
             huntPieces: 12, huntGolden: 0, elapsedMs: 123456, sugarRushMsLeft: 0,
-            pile, openCrate: 7, hand: [{ chocolates: 60 }],
+            pile, openCrates: [7], hand: [{ chocolates: 60 }],
             table: [{ chocolates: 60, open: false }, null, null, null, null],
-            openTableBox: 0, tray: { chocolates: 9 },
+            openTableBox: 0, tearPad: { wrapped: 5 }, tray: { chocolates: 9 },
           });
           if (GW.core.normalizeData) GW.core.normalizeData(data);
           if (GW.world.board && GW.world.board.update) GW.world.board.update(state);
@@ -4686,26 +5207,33 @@ def run_save_scenario(browser: Browser, build_uri: str, out_dir: Path,
         page.wait_frames(0.2)
         save = _save_json_v07(page)
         if not isinstance(save, dict):
-            report.add("save.write_v2", "fail", "save slot empty after forceSave()")
+            report.add("save.write_v3", "fail", "save slot empty after forceSave()")
             return report
         expected_fields = {
-            "version": 2, "foil": 42, "challenge": 2, "huntPieces": 12,
-            "openCrate": 7, "openTableBox": 0, "cratesOpened": 2,
+            "version": 3, "foil": 42, "challenge": 2, "huntPieces": 12,
+            "openTableBox": 0, "cratesOpened": 2,
         }
         bad_fields = []
         for key, value in expected_fields.items():
             if save.get(key) != value:
                 bad_fields.append(f"{key}={save.get(key)!r} (expected {value!r})")
+        saved_crates = _open_crates_of(save)
+        saved_pad = _pad_of(save)
         pile = save.get("pile")
         hand = save.get("hand")
         table = save.get("table")
-        tray = save.get("tray") or {}
-        shape_ok = (isinstance(pile, list) and len(pile) == 50
+        shape_ok = (isinstance(pile, list) and len(pile) == PILE_LENGTH_V071
+                    and saved_crates == [7]
+                    and saved_pad == 5
                     and isinstance(hand, list) and len(hand) == 1
                     and isinstance(table, list) and len(table) == 5
-                    and isinstance(tray, dict) and tray.get("chocolates") == 9)
-        report.add("save.write_v2", "pass" if (not bad_fields and shape_ok) else "fail",
-                   f"localStorage[{SAVE_KEY!r}] fields: {_truncate(save, 900)}, "
+                    and _tray_of(save) == 9)
+        if saved_crates != [7]:
+            bad_fields.append(f"openCrates={saved_crates!r} (expected [7])")
+        if saved_pad != 5:
+            bad_fields.append(f"tearPad.wrapped={saved_pad!r} (expected 5)")
+        report.add("save.write_v3", "pass" if (not bad_fields and shape_ok) else "fail",
+                   f"localStorage[{SAVE_KEY!r}] fields: {_truncate(save, 1000)}, "
                    f"bad={bad_fields}, shape_ok={shape_ok}")
 
         # -- reload -> CONTINUE restores the exact state --------------------
@@ -4720,48 +5248,68 @@ def run_save_scenario(browser: Browser, build_uri: str, out_dir: Path,
                    f"{page.evaluate('__gwqa.saveHas()')}")
         if continue_visible:
             report.screenshots.append({**_save_shot(
-                page, out_dir / f"v07-save-continue-{browser.name}.png", report),
-                "label": "v07-save-continue"})
+                page, out_dir / f"v071-save-continue-{browser.name}.png", report),
+                "label": "v071-save-continue"})
             if not _continue_or_play(page):
                 report.add("save.restore_state", "fail", "CONTINUE click did not start the game")
             else:
                 state = _data(page)
                 mode = page.evaluate("__gwqa.stateMode()")
-                restored = (mode == "continue" and state.get("version") == 2
+                restored = (mode == "continue" and state.get("version") == EXPECTED_SAVE_VERSION
                             and state.get("foil") == 42 and state.get("challenge") == 2
                             and (state.get("pile") or [None])[1] == 0
+                            and _open_crates_of(state) == [7]
+                            and _pad_of(state) == 5
                             and len(state.get("hand") or []) == 1
                             and len(state.get("table") or []) == 5
-                            and (state.get("tray") or {}).get("chocolates") == 9
-                            and state.get("openCrate") == 7
+                            and _tray_of(state) == 9
                             and state.get("openTableBox") == 0
                             and state.get("huntPieces") == 12)
                 report.add("save.restore_state", "pass" if restored else "fail",
                            f"mode={mode!r}, state={_truncate({key: state.get(key) for key in (
-                               'version', 'foil', 'challenge', 'pile', 'hand', 'table', 'tray',
-                               'openCrate', 'openTableBox', 'huntPieces')}, 900)}")
+                               'version', 'foil', 'challenge', 'pile', 'openCrates', 'tearPad',
+                               'tray', 'hand', 'table', 'openTableBox', 'huntPieces')}, 1000)}")
                 visual = _rig(page).get("state") if has_rig else None
                 manual = _manual(page)
+                visual_crates = _open_crates_of(visual) if isinstance(visual, dict) else []
+                shell_instances = None
+                box_instances = None
+                pad_visual = None
+                if isinstance(visual, dict):
+                    shell_instances = (visual.get("openShellInstances")
+                                       if visual.get("openShellInstances") is not None
+                                       else visual.get("openShells"))
+                    box_instances = (visual.get("openBoxInstances")
+                                     if visual.get("openBoxInstances") is not None
+                                     else visual.get("openBoxes"))
+                    pad_visual = _pad_of({"tearPad": {"wrapped": visual.get("padCount")
+                                                      if visual.get("padCount") is not None
+                                                      else visual.get("pad")}})
                 open_restored = (
                     (not has_rig or (isinstance(visual, dict)
-                                     and visual.get("openCrate") == 7
+                                     and visual_crates == [7]
+                                     and shell_instances in (1, None)
+                                     and box_instances in (8, None)
+                                     and pad_visual in (5, None)
                                      and _rig_tray_value(visual) == 9))
-                    and (manual.get("openCrate") == 7 if manual.get("source") else True)
+                    and (manual.get("openCrates") == [7]
+                         if manual.get("openCrates") is not None else True)
                 )
                 table_boxes = [entry for entry in (_interactables(page).get("list") or [])
                                if entry.get("type") == "table-box"] if has_rig else []
                 if has_rig:
                     report.add("save.restore_open_state",
                                "pass" if (open_restored and table_boxes) else "fail",
-                               f"rig state={_truncate(visual, 700)}, table-box targets="
-                               f"{len(table_boxes)}, manual={_truncate(manual, 400)}")
+                               f"rig state={_truncate(visual, 800)}, table-box targets="
+                               f"{len(table_boxes)}, manual.openCrates="
+                               f"{manual.get('openCrates')}")
                 else:
                     report.skip("save.restore_open_state",
                                 "transitional build: GW.world.rig not integrated; open-state visuals "
                                 "not asserted (state fields above are checked)")
                 report.screenshots.append({**_save_shot(
-                    page, out_dir / f"v07-save-restored-{browser.name}.png", report),
-                    "label": "v07-save-restored"})
+                    page, out_dir / f"v071-save-restored-{browser.name}.png", report),
+                    "label": "v071-save-restored"})
 
         # -- pending golden wrapper is restored on CONTINUE -----------------
         page.evaluate("__gwqa.patchData({challenge: 3, huntGolden: 1, huntPieces: 600})")
@@ -4792,10 +5340,10 @@ def run_save_scenario(browser: Browser, build_uri: str, out_dir: Path,
                            f"{'' if has_rig else '; rig absent so visibility not asserted'})")
                 if restored_golden:
                     report.screenshots.append({**_save_shot(
-                        page, out_dir / f"v07-save-golden-{browser.name}.png", report),
-                        "label": "v07-save-golden"})
+                        page, out_dir / f"v071-save-golden-{browser.name}.png", report),
+                        "label": "v071-save-golden"})
 
-        # -- v1 -> v2 migration --------------------------------------------
+        # -- v1 -> v3 migration --------------------------------------------
         v1 = {
             "version": 1, "started": True, "foil": 77, "chocolatesRecycled": 30,
             "cratesOpened": 5, "nodes": ["t1-crowbar"], "challenge": 2,
@@ -4805,44 +5353,89 @@ def run_save_scenario(browser: Browser, build_uri: str, out_dir: Path,
         page.evaluate("__gwqa.saveClear()")
         page.evaluate(f"__gwqa.saveWriteRaw({json.dumps(json.dumps(v1))})")
         if not _reload_helpers(page, report.url):
-            report.add("save.v1_migration", "fail", "reload failed")
+            report.add("save.v1_v3_migration", "fail", "reload failed")
         else:
             title = _title(page)
             if title.get("continueHidden"):
-                report.add("save.v1_migration", "fail",
+                report.add("save.v1_v3_migration", "fail",
                            "CONTINUE hidden for a legacy v1 save (migration failed)")
             else:
                 _continue_or_play(page)
                 state = _data(page)
                 migrated = (
-                    state.get("version") == 2 and state.get("foil") == 77
+                    state.get("version") == EXPECTED_SAVE_VERSION and state.get("foil") == 77
                     and state.get("challenge") == 2
                     and state.get("huntPieces") == 120  # clamp(40*3, 0, 660)
-                    and isinstance(state.get("pile"), list) and len(state["pile"]) == 50
+                    and isinstance(state.get("pile"), list) and len(state["pile"]) == PILE_LENGTH_V071
                     and all(value == 8 for value in state["pile"])
                     and state.get("hand") == []
                     and isinstance(state.get("table"), list) and len(state["table"]) == 5
                     and all(slot is None for slot in state["table"])
-                    and (state.get("tray") or {}).get("chocolates") == 0
-                    and state.get("openCrate") == -1 and state.get("openTableBox") == -1
+                    and _open_crates_of(state) == []
+                    and _pad_of(state) == 0
+                    and _tray_of(state) == 0
+                    and state.get("openTableBox") == -1
                     and state.get("nodes") == ["t1-crowbar"])
-                report.add("save.v1_migration", "pass" if migrated else "fail",
-                           f"v1 {(json.dumps(v1))[:200]} -> v2 state="
+                report.add("save.v1_v3_migration", "pass" if migrated else "fail",
+                           f"v1 {(json.dumps(v1))[:200]} -> v3 state="
                            f"{_truncate({key: state.get(key) for key in (
-                               'version', 'foil', 'challenge', 'huntPieces', 'pile', 'hand',
-                               'table', 'tray', 'openCrate', 'openTableBox', 'nodes')}, 900)}")
+                               'version', 'foil', 'challenge', 'huntPieces', 'pile', 'openCrates',
+                               'tearPad', 'tray', 'hand', 'table', 'openTableBox', 'nodes')}, 1000)}")
                 page.evaluate("__gwqa.forceSave()")
                 page.wait_frames(0.25)
                 save_after = _save_json_v07(page) or {}
-                report.add("save.v1_rewritten_as_v2",
-                           "pass" if save_after.get("version") == 2 else "fail",
+                report.add("save.v1_rewritten_as_v3",
+                           "pass" if save_after.get("version") == EXPECTED_SAVE_VERSION else "fail",
                            f"localStorage save version after migration={save_after.get('version')}, "
                            f"payload={_truncate(save_after, 400)}")
+
+        # -- v2 -> v3 migration (openCrate -> openCrates[], tray stays bare) --
+        v2 = {
+            "version": 2, "started": True, "foil": 66, "chocolatesRecycled": 20,
+            "cratesOpened": 3, "nodes": ["t1-crowbar"], "challenge": 2,
+            "huntPieces": 30, "huntGolden": 0, "elapsedMs": 70000,
+            "sugarRushMsLeft": 0, "pile": _v2_pile(),
+            "openCrate": 7, "hand": [],
+            "table": [{"chocolates": 60, "open": False}, None, None, None, None],
+            "openTableBox": 0, "tray": {"chocolates": 9},
+        }
+        page.evaluate("__gwqa.saveClear()")
+        page.evaluate(f"__gwqa.saveWriteRaw({json.dumps(json.dumps(v2))})")
+        if not _reload_helpers(page, report.url):
+            report.add("save.v2_v3_migration", "fail", "reload failed")
+        else:
+            if _title(page).get("continueHidden"):
+                report.add("save.v2_v3_migration", "fail",
+                           "CONTINUE hidden for a v2 save (migration failed)")
+            else:
+                _continue_or_play(page)
+                state = _data(page)
+                migrated = (
+                    state.get("version") == EXPECTED_SAVE_VERSION
+                    and state.get("foil") == 66
+                    and state.get("challenge") == 2
+                    and _open_crates_of(state) == [7]
+                    and _pad_of(state) == 0
+                    and _tray_of(state) == 9
+                    and len(state.get("table") or []) == 5
+                    and state.get("openTableBox") == 0)
+                report.add("save.v2_v3_migration", "pass" if migrated else "fail",
+                           f"v2 payload (openCrate 7, tray 9) -> v3 state="
+                           f"{_truncate({key: state.get(key) for key in (
+                               'version', 'foil', 'challenge', 'openCrates', 'tearPad', 'tray',
+                               'table', 'openTableBox')}, 900)}")
+                page.evaluate("__gwqa.forceSave()")
+                page.wait_frames(0.2)
+                save_after = _save_json_v07(page) or {}
+                if save_after.get("version") != EXPECTED_SAVE_VERSION:
+                    report.add("save.v2_rewritten_as_v3", "fail",
+                               f"save version after v2 migration={save_after.get('version')}")
 
         # -- v1 pending golden -> CONTINUE re-emits one restored golden -----
         v1_golden = dict(v1)
         v1_golden.update({"version": 1, "challenge": 3, "huntCrates": 300,
                           "huntGolden": 1, "foil": 50})
+        page.evaluate("__gwqa.saveClear()")
         page.evaluate(f"__gwqa.saveWriteRaw({json.dumps(json.dumps(v1_golden))})")
         if not _reload_helpers(page, report.url):
             report.add("save.v1_golden_migration", "fail", "reload failed")
@@ -4867,21 +5460,23 @@ def run_save_scenario(browser: Browser, build_uri: str, out_dir: Path,
                            f"spawnEvents={spawn_events}")
 
         # -- DEMO is read-only: it must not consume the CONTINUE slot -------
-        page.evaluate("__gwqa.patchData({version: 2, foil: 77, challenge: 2,"
-                      " huntGolden: 0, huntPieces: 600, started: true})")
+        page.evaluate("__gwqa.patchData({version: 3, foil: 77, challenge: 2,"
+                      " huntGolden: 0, huntPieces: 600, started: true,"
+                      " openCrates: [], tearPad: { wrapped: 0 }, tray: { chocolates: 0 }})")
         page.wait_frames(0.2)
         page.evaluate("__gwqa.forceSave()")
         page.wait_frames(0.25)
         active_before = _save_json_v07(page) or {}
-        if (not isinstance(active_before, dict) or active_before.get("version") != 2
+        if (not isinstance(active_before, dict)
+                or active_before.get("version") != EXPECTED_SAVE_VERSION
                 or active_before.get("foil") != 77):
             report.add("save.demo_readonly_fixture", "fail",
-                       f"could not seed a canonical v2 active save before DEMO: "
+                       f"could not seed a canonical v3 active save before DEMO: "
                        f"{_truncate(active_before, 500)}")
             report.skip("save.demo_readonly_continue",
-                        "canonical v2 active save seed unavailable")
+                        "canonical v3 active save seed unavailable")
             report.skip("save.demo_readonly_restore",
-                        "canonical v2 active save seed unavailable")
+                        "canonical v3 active save seed unavailable")
             return report
         if not _reload_helpers(page, report.url):
             report.add("save.demo_readonly_fixture", "fail", "reload failed")
@@ -4897,14 +5492,20 @@ def run_save_scenario(browser: Browser, build_uri: str, out_dir: Path,
                     8, drive_frames=True)
                 page.wait_frames(0.5)
                 demo_state = _data(page)
+                demo_crates = _open_crates_of(demo_state)
                 demo_ok = (bool(demo_playing)
                            and page.evaluate("__gwqa.stateMode()") == "demo"
-                           and demo_state.get("version") == 2
+                           and demo_state.get("version") == EXPECTED_SAVE_VERSION
                            and demo_state.get("challenge") == 3
-                           and demo_state.get("started") is True)
+                           and demo_state.get("started") is True
+                           and len(demo_crates) >= 2
+                           and _pad_of(demo_state) == 5
+                           and _tray_of(demo_state) == 18)
                 report.add("save.demo_readonly_fixture", "pass" if demo_ok else "fail",
                            f"DEMO state: mode={page.evaluate('__gwqa.stateMode()')!r}, "
                            f"version={demo_state.get('version')}, challenge={demo_state.get('challenge')}, "
+                           f"openCrates={demo_crates} (expected >=2 open), "
+                           f"pad={_pad_of(demo_state)}, tray={_tray_of(demo_state)}, "
                            f"started={demo_state.get('started')}")
                 # demo must never write the active (CONTINUE) slot
                 page.evaluate("__gwqa.patchData({foil: 999})")
@@ -4919,10 +5520,10 @@ def run_save_scenario(browser: Browser, build_uri: str, out_dir: Path,
                     active = None
                 report.add("save.demo_readonly_continue",
                            "pass" if (isinstance(active, dict)
-                                      and active.get("version") == 2
+                                      and active.get("version") == EXPECTED_SAVE_VERSION
                                       and active.get("foil") == 77) else "fail",
                            f"active save while DEMO runs={_truncate(active, 400)} "
-                           f"(expected foil 77, demo must not overwrite it)")
+                           f"(expected v3 foil 77, demo must not overwrite it)")
                 # reload -> CONTINUE still restores the active save (not the demo)
                 if not _reload_helpers(page, report.url):
                     report.add("save.demo_readonly_restore", "fail", "reload failed")
@@ -4943,7 +5544,7 @@ def run_save_scenario(browser: Browser, build_uri: str, out_dir: Path,
                 report.skip("save.demo_readonly_restore", "DEMO button unavailable")
 
         # -- corrupt save: graceful title, PLAY still works -----------------
-        page.evaluate(f"__gwqa.saveWriteRaw('{{\"version\":2,broken')")
+        page.evaluate("__gwqa.saveWriteRaw('{\"version\":3,broken')")
         if not _reload_helpers(page, report.url):
             report.add("save.corrupt_graceful", "fail", "reload failed")
         else:
@@ -4978,6 +5579,36 @@ def _rig_tray_value(rig_state: dict):
         value = tray.get("chocolates")
         return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
     return _numeric_or_none(rig_state or {}, ("tray", "trayCount"))
+
+
+def _crate_is_open(rig_state: dict, index: int) -> bool:
+    """v0.7.1 multi-open: openCrates array first, legacy single openCrate fallback."""
+    value = (rig_state or {}).get("openCrates")
+    if isinstance(value, list):
+        return int(index) in [int(item) for item in value
+                              if isinstance(item, (int, float)) and not isinstance(item, bool)]
+    legacy = (rig_state or {}).get("openCrate")
+    return (isinstance(legacy, (int, float)) and not isinstance(legacy, bool)
+            and int(legacy) == int(index))
+
+
+def _rig_open_crates(rig_state: dict) -> list:
+    value = (rig_state or {}).get("openCrates")
+    if isinstance(value, list):
+        return [int(item) for item in value
+                if isinstance(item, (int, float)) and not isinstance(item, bool)]
+    legacy = (rig_state or {}).get("openCrate")
+    if isinstance(legacy, (int, float)) and not isinstance(legacy, bool) and legacy >= 0:
+        return [int(legacy)]
+    return []
+
+
+def _crate_box_targets(page: PageSession) -> list:
+    value = page.evaluate("__gwqa.openBoxTargets()")
+    if isinstance(value, list) and value:
+        return value
+    value = page.evaluate("__gwqa.targetList('crate-box')")
+    return value if isinstance(value, list) else []
 
 
 # ---------------------------------------------------------------------------

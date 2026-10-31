@@ -111,7 +111,8 @@
     color: var(--brass);
   }
   #hud-hand,
-  #hud-tray {
+  #hud-tray,
+  #hud-pad {
     margin-top: 6px;
     padding-left: 4px;
     font-size: 9px;
@@ -695,6 +696,7 @@
         <div id="hud-foil">FOIL <span id="hud-foil-value">0</span></div>
         <div id="hud-rate"></div>
         <div id="hud-hand" hidden></div>
+        <div id="hud-pad" hidden></div>
         <div id="hud-tray" hidden></div>
       </div>
       <div id="hud-challenge">
@@ -844,20 +846,23 @@ THE SOFTWARE.
 */
 /* The Golden Wrapper - generated single-file build. Do not edit directly. */
 window.GW = window.GW || {};
-GW.TUNING = Object.freeze({"version":2,"challenge1Bars":15,"challenge1UnlockChallenge":2,"challenge2UnlockChallenge":3,"sugarRushMs":120000,"sugarActionMult":1.6,"sugarAutoMult":1.25,"autoRates":{"t2-conveyor":2,"t2-winder":3,"t2-chute":5},"autoMultipliers":{"t2-pulley":2.0,"t2-secondline":1.5},"checkPiecesPerSec":6.0,"magnetCheckPiecesPerSec":10.5,"golden":{"pBase":0.000233,"growthDivisor":120,"cap":0.35,"guard":660,"goldenTongsGuard":510,"xrayMult":2,"ratchetGrowthMult":1.5},"challenge2Nodes":["t2-conveyor","t2-winder","t2-chute"],"nodes":[{"id":"t1-crowbar","column":"tools","cost":12,"requires":[],"unlockChallenge":2},{"id":"t1-tongs","column":"tools","cost":26,"requires":["t1-crowbar"],"unlockChallenge":2},{"id":"t1-peeler","column":"tools","cost":45,"requires":["t1-tongs"],"unlockChallenge":2},{"id":"t1-gloves","column":"tools","cost":60,"requires":["t1-crowbar"],"unlockChallenge":2},{"id":"t1-stack","column":"tools","cost":18,"requires":["t1-crowbar"],"unlockChallenge":2},{"id":"t2-conveyor","column":"machines","cost":14,"requires":["t1-crowbar"],"unlockChallenge":1},{"id":"t2-winder","column":"machines","cost":24,"requires":["t1-peeler"],"unlockChallenge":1},{"id":"t2-chute","column":"machines","cost":35,"requires":["t2-winder"],"unlockChallenge":1},{"id":"t2-pulley","column":"machines","cost":51,"requires":["t2-chute"],"unlockChallenge":1},{"id":"t2-secondline","column":"machines","cost":77,"requires":["t2-pulley"],"unlockChallenge":1},{"id":"t3-magnet","column":"detectors","cost":60,"requires":[],"unlockChallenge":3},{"id":"t3-ratchet","column":"detectors","cost":100,"requires":["t3-magnet"],"unlockChallenge":3},{"id":"t3-xray","column":"detectors","cost":150,"requires":["t3-ratchet"],"unlockChallenge":3},{"id":"t3-goldentongs","column":"detectors","cost":240,"requires":["t3-xray"],"unlockChallenge":3}],"layout":{"room":{"width":14.0,"depth":10.0,"height":5.0},"table":{"length":6.4,"width":1.2,"topY":0.95,"legHeight":0.9,"boxSlots":[{"x":-1.5,"z":0.45},{"x":-0.6,"z":0.45},{"x":0.3,"z":0.45},{"x":1.2,"z":0.45},{"x":2.1,"z":0.45}],"tray":{"x":2.8,"z":0.45},"press":{"x":3.8,"z":0.45}},"player":{"eyeY":1.6,"speed":3.0,"radius":0.3,"boundsInset":0.35},"look":{"fov":70,"sensitivity":0.0022,"rawSensitivity":0.0055,"pitchLimitDeg":80,"lockGraceMs":400,"lockSettleQuietMs":140,"lockSettleCapMs":500,"startupLookBudgetMs":900,"startupLookBudgetRad":0.6,"noiseIdleMs":100,"noisePx":4,"spikePx":400,"fallbackYawRate":1.8,"fallbackPitchRate":1.2},"interact":{"range":2.4,"raycastEveryNFrames":2,"dragInset":0.06},"hand":{"baseCapacity":1,"stackCapacity":3},"tray":{"capacity":24}},"crate":{"w":0.84,"h":0.56,"d":0.62},"chocolateBox":{"w":0.38,"h":0.24,"d":0.28},"chocolate":{"w":0.11,"h":0.018,"d":0.09},"pile":{"crates":50,"boxesPerCrate":8,"chocolatesPerBox":60,"grid":[3,2,10],"tiers":[{"rows":[0,3],"cols":[0,5]},{"rows":[1,3],"cols":[0,4]},{"rows":[2,3],"cols":[0,3]},{"rows":[3,3],"cols":[0,2]}]},"timings":{"pryMs":930,"pryAndTakeMs":1140,"takeBoxMs":630,"placeBoxMs":660,"openBoxMs":810,"takeChocolateMs":360,"takeTwoMs":540,"takeLayerMs":810,"pressMs":1050,"eatMs":750,"buyMs":375,"actionLockMs":120,"glovesMult":0.6},"save":{"intervalMs":3000,"version":2},"render":{"pixelRatioCap":1.5,"lowFpsThreshold":30,"pixelRatioSteps":[1.5,1.25,1.0],"particleMultiplierLow":0.55},"demo":{"goldenAfterMs":6000,"state":{"version":2,"started":true,"foil":80,"chocolatesRecycled":96,"cratesOpened":3,"nodes":["t1-crowbar","t1-tongs","t1-peeler","t1-gloves","t1-stack","t2-conveyor","t2-winder","t2-chute","t2-pulley","t2-secondline","t3-magnet","t3-ratchet","t3-xray","t3-goldentongs"],"challenge":3,"huntPieces":420,"huntGolden":0,"elapsedMs":154000,"sugarRushMsLeft":0,"pile":[0,0,0,4,8,6,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,2,5,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8],"openCrate":4,"hand":[],"table":[null,null,{"chocolates":42,"open":true},null,null],"openTableBox":2,"tray":{"chocolates":18}}},"sim":{"profiles":{"slow":{"name":"slow","actionIntervalMs":2000,"aimMs":550,"purchaseTripMs":2600},"normal":{"name":"normal","actionIntervalMs":1200,"aimMs":380,"purchaseTripMs":2200},"fast":{"name":"fast","actionIntervalMs":700,"aimMs":260,"purchaseTripMs":1900}},"dragMs":900,"runsPerProfile":1000,"seeds":[1,2,3]}});
-GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, our school","event":"Winter Concert","theme":"Charlie and the Chocolate Factory","tickets":"Tickets: ask the concert committee"},"title":{"name":"THE GOLDEN WRAPPER","subtitle":"A Winter Concert Night Shift","hint":"Find the golden wrapper before the doors open.","play":"PLAY","continue":"CONTINUE","demo":"DEMO","controls":"WASD to walk · Mouse to look · Left click to work · Right click to carry boxes","continueHint":"Continue your shift","demoHint":"Late-shift demonstration","factsHeading":"YOU ARE INVITED","loading":"ENTERING THE FACTORY..."},"hud":{"foil":"FOIL","time":"TIME","rate":"+{rate} /s","challenge":"CHALLENGE {n}/3 · {name}","challengeProgress":"{n}/{total}","machinesProgress":"{n}/3 machines","sugarRush":"SUGAR RUSH {time}","demoBadge":"DEMO","autoBadge":"AUTO","hand":"IN HAND {n}/{max}","tray":"TRAY {n}/{max}"},"prompt":{"drag":"HOLD RIGHT MOUSE TO DRAG","pry":"PRY OPEN","openAndLift":"OPEN AND LIFT","lift":"LIFT TRAY","pick":"PICK BAR","pickAndTear":"PICK AND TEAR","tear":"TEAR WRAPPER","peelAll":"PEEL THE TRAY","recycle":"DRAG TRAY TO THE PRESS","eat":"EAT (+SUGAR RUSH)","eatBlocked":"SUGAR RUSH ACTIVE","buy":"BUY · {cost} FOIL","buyNode":"BUY {name} · {cost} FOIL","cantAfford":"NOT ENOUGH FOIL","requires":"REQUIRES {name}","lockedChallengeOne":"COMPLETE FIRST SHIFT","lockedChallengeTwo":"COMPLETE AUTOMATE THE LINE","owned":"INSTALLED","claim":"CLAIM THE GOLDEN WRAPPER","goldenClose":"THE GOLDEN WRAPPER IS CLOSE","tooFar":"TOO FAR","auto":"AUTO","press":"PRESS THE CHOCOLATES","pryPanel":"PRY THE PANEL","pryAndTake":"PRY AND TAKE A BOX","takeBox":"TAKE CHOCOLATE BOX","handFull":"HAND FULL","placeBox":"PLACE BOX ON THE TABLE","tableOnly":"TABLE ONLY","tableFull":"TABLE FULL","openBox":"OPEN CHOCOLATE BOX","takeBoxBack":"TAKE BOX","takeOne":"TAKE CHOCOLATE","takeTwo":"TAKE 2 CHOCOLATES","takeLayer":"TAKE THE LAYER","trayFull":"TRAY FULL · RECYCLE","dragTray":"DRAG THE TRAY TO THE PRESS","blocked":"NOT REACHABLE","crateEmpty":"EMPTY","layer":"LAYER {n}/{total}"},"challenge":{"1":"First Shift","2":"Automate the Line","3":"The Golden Wrapper","1.done":"CHALLENGE 1/3 COMPLETE — tools unlocked.","2.done":"CHALLENGE 2/3 COMPLETE — the line runs itself.","3.done":"CHALLENGE 3/3 COMPLETE — you found it.","locked":"LOCKED","machines":"{n}/3 machines"},"board":{"heading":"FACTORY SCHEMATIC","tools":"TOOLS","machines":"MACHINES","detectors":"DETECTORS","locked":"LOCKED","requires":"REQUIRES {name}","installed":"INSTALLED","buy":"BUY · {cost} FOIL","notEnough":"NOT ENOUGH FOIL","completeChallengeOne":"COMPLETE FIRST SHIFT","completeChallengeTwo":"COMPLETE AUTOMATE THE LINE","hint":"AIM AND LEFT CLICK TO INSTALL"},"notice":{"heading":"NOTICE","subheading":"WINTER CONCERT","lockedLine":"—","revealed":"NOW SHOWING"},"nodes":{"t1-crowbar":{"label":"Crowbar","blurb":"Pry a crate and take the first box."},"t1-tongs":{"label":"Tongs","blurb":"Take two chocolates at once."},"t1-peeler":{"label":"Peeler","blurb":"Take a whole chocolate layer at once."},"t1-gloves":{"label":"Work Gloves","blurb":"All manual actions are faster."},"t1-stack":{"label":"Box Stack","blurb":"Carry up to 3 chocolate boxes."},"t2-conveyor":{"label":"Conveyor","blurb":"Crates arrive and open automatically."},"t2-winder":{"label":"Winder","blurb":"Bars are unwrapped automatically."},"t2-chute":{"label":"Auto Chute","blurb":"Chocolates feed the press automatically."},"t2-pulley":{"label":"Turbo Pulley","blurb":"Doubles automatic output."},"t2-secondline":{"label":"Second Line","blurb":"A second line lifts output by half."},"t3-magnet":{"label":"Foil Magnet","blurb":"Inspection line runs faster."},"t3-ratchet":{"label":"Ratchet Oil","blurb":"The golden wrapper appears sooner."},"t3-xray":{"label":"X-Ray Lamp","blurb":"Doubles the base golden chance."},"t3-goldentongs":{"label":"Golden Tongs","blurb":"Lowers the inspection safety net."}},"end":{"title":"YOU FOUND THE GOLDEN WRAPPER","subtitle":"The last wrapper of the night shift.","time":"Time","chocolates":"Chocolates","crates":"Crates","invite":"YOU ARE INVITED","creditsHeading":"CREDITS","playAgain":"PLAY AGAIN","factDateLabel":"Date","factVenueLabel":"Venue","factEventLabel":"Event","factThemeLabel":"Theme","factTicketsLabel":"Tickets"},"credits":{"design":"Design: Chace","aiTools":"AI tools: DeepSeek Harness (deepseek-flash model), 2026","engine":"3D engine: three.js r158 (MIT licence), bundled inline","art":"Art: primitives and procedural Canvas textures only.","noCopyright":"No characters, logos or artwork from the book or films were used.","fonts":"Fonts: system fonts.","mitHeading":"three.js MIT licence","mitText":"The MIT License\n\nCopyright © 2010-2023 three.js authors\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE."},"errors":{"webgl":"This browser cannot start the factory. Please use Edge or Chrome with hardware acceleration enabled.","storage":"Progress cannot be saved in this browser.","pointerLock":"Mouse look is unavailable — use Q/E to turn and R/F to look.","clickToLook":"CLICK TO LOOK","fallbackHint":"If mouse lock is unavailable: Q/E turn · R/F look."},"diag":{"title":"MOUSE DIAGNOSTICS","hint":"Move the mouse slowly in a full circle, then push in each direction. Press Esc, then click to resume. This log stays on screen.","target":"LOCK TARGET","raw":"RAW INPUT","requests":"REQUESTS","losses":"LOCK LOSSES","spikes":"SPIKES FILTERED","moves":"MOVEMENTS","deltas":"FIRST DELTAS","focus":"FOCUS","visibility":"VISIBILITY","error":"LAST ERROR","cursor":"CURSOR HIDDEN","waiting":"PLAY THE GAME TO START RECORDING"},"misc":{"yes":"YES","no":"NO","notEnough":"NOT ENOUGH FOIL","requires":"REQUIRES {name}","locked":"LOCKED","installed":"INSTALLED","close":"CLOSE","demoReady":"LATE SHIFT — DEMO"}});
+GW.TUNING = Object.freeze({"version":3,"challenge1Bars":15,"challenge1UnlockChallenge":2,"challenge2UnlockChallenge":3,"sugarRushMs":120000,"sugarActionMult":1.6,"sugarAutoMult":1.25,"autoRates":{"t2-conveyor":2,"t2-winder":3,"t2-chute":5},"autoMultipliers":{"t2-pulley":2.0,"t2-secondline":1.5},"checkPiecesPerSec":6.0,"magnetCheckPiecesPerSec":10.5,"golden":{"pBase":0.000233,"growthDivisor":120,"cap":0.35,"guard":660,"goldenTongsGuard":510,"xrayMult":2,"ratchetGrowthMult":1.5},"challenge2Nodes":["t2-conveyor","t2-winder","t2-chute"],"nodes":[{"id":"t1-crowbar","column":"tools","cost":12,"requires":[],"unlockChallenge":2},{"id":"t1-tongs","column":"tools","cost":26,"requires":["t1-crowbar"],"unlockChallenge":2},{"id":"t1-peeler","column":"tools","cost":45,"requires":["t1-tongs"],"unlockChallenge":2},{"id":"t1-gloves","column":"tools","cost":60,"requires":["t1-crowbar"],"unlockChallenge":2},{"id":"t1-stack","column":"tools","cost":18,"requires":["t1-crowbar"],"unlockChallenge":2},{"id":"t2-conveyor","column":"machines","cost":14,"requires":["t1-crowbar"],"unlockChallenge":1},{"id":"t2-winder","column":"machines","cost":24,"requires":["t1-peeler"],"unlockChallenge":1},{"id":"t2-chute","column":"machines","cost":35,"requires":["t2-winder"],"unlockChallenge":1},{"id":"t2-pulley","column":"machines","cost":51,"requires":["t2-chute"],"unlockChallenge":1},{"id":"t2-secondline","column":"machines","cost":77,"requires":["t2-pulley"],"unlockChallenge":1},{"id":"t3-magnet","column":"detectors","cost":60,"requires":[],"unlockChallenge":3},{"id":"t3-ratchet","column":"detectors","cost":100,"requires":["t3-magnet"],"unlockChallenge":3},{"id":"t3-xray","column":"detectors","cost":150,"requires":["t3-ratchet"],"unlockChallenge":3},{"id":"t3-goldentongs","column":"detectors","cost":240,"requires":["t3-xray"],"unlockChallenge":3}],"layout":{"room":{"width":14.0,"depth":10.0,"height":5.0},"table":{"length":6.4,"width":1.2,"topY":0.95,"legHeight":0.9,"boxSlots":[{"x":-1.5,"z":0.45},{"x":-0.6,"z":0.45},{"x":0.3,"z":0.45},{"x":1.2,"z":0.45},{"x":2.1,"z":0.45}],"tray":{"x":2.8,"z":0.45},"tearPad":{"x":2.45,"z":0.85},"press":{"x":3.8,"z":0.45}},"player":{"eyeY":1.6,"speed":3.0,"radius":0.3,"boundsInset":0.35},"look":{"fov":70,"sensitivity":0.0022,"rawSensitivity":0.0055,"pitchLimitDeg":80,"lockGraceMs":400,"lockSettleQuietMs":140,"lockSettleCapMs":500,"startupLookBudgetMs":900,"startupLookBudgetRad":0.6,"noiseIdleMs":100,"noisePx":4,"spikePx":400,"fallbackYawRate":1.8,"fallbackPitchRate":1.2},"interact":{"range":2.4,"raycastEveryNFrames":2,"dragInset":0.06},"hand":{"baseCapacity":1,"stackCapacity":3},"tray":{"capacity":24},"pad":{"capacity":12}},"crate":{"w":0.84,"h":0.56,"d":0.62},"chocolateBox":{"w":0.38,"h":0.24,"d":0.28},"chocolate":{"w":0.11,"h":0.018,"d":0.09},"pile":{"crates":50,"boxesPerCrate":8,"chocolatesPerBox":60,"grid":[3,2,10],"tiers":[{"rows":[0,3],"cols":[0,5]},{"rows":[1,3],"cols":[0,4]},{"rows":[2,3],"cols":[0,3]},{"rows":[3,3],"cols":[0,2]}]},"timings":{"pryMs":930,"pryAndTakeMs":1140,"takeBoxMs":630,"placeBoxMs":660,"openBoxMs":810,"takeWrappedMs":200,"unwrapMs":260,"takeAndUnwrapMs":620,"unwrapLayerMs":760,"takeChocolateMs":360,"takeTwoMs":540,"takeLayerMs":810,"pressMs":1050,"eatMs":750,"buyMs":375,"actionLockMs":120,"glovesMult":0.6},"save":{"intervalMs":3000,"version":3},"render":{"pixelRatioCap":1.5,"lowFpsThreshold":30,"pixelRatioSteps":[1.5,1.25,1.0],"particleMultiplierLow":0.55},"demo":{"goldenAfterMs":6000,"state":{"version":3,"started":true,"foil":80,"chocolatesRecycled":96,"cratesOpened":3,"nodes":["t1-crowbar","t1-tongs","t1-peeler","t1-gloves","t1-stack","t2-conveyor","t2-winder","t2-chute","t2-pulley","t2-secondline","t3-magnet","t3-ratchet","t3-xray","t3-goldentongs"],"challenge":3,"huntPieces":420,"huntGolden":0,"elapsedMs":154000,"sugarRushMsLeft":0,"pile":[0,0,0,4,8,6,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,2,5,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8],"openCrates":[4,5],"hand":[],"table":[null,null,{"chocolates":42,"open":true},null,null],"openTableBox":2,"tearPad":{"wrapped":5},"tray":{"chocolates":18}}},"sim":{"profiles":{"slow":{"name":"slow","actionIntervalMs":2000,"aimMs":550,"purchaseTripMs":2600},"normal":{"name":"normal","actionIntervalMs":1200,"aimMs":380,"purchaseTripMs":2200},"fast":{"name":"fast","actionIntervalMs":700,"aimMs":260,"purchaseTripMs":1900}},"dragMs":900,"runsPerProfile":1000,"seeds":[1,2,3]}});
+GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, our school","event":"Winter Concert","theme":"Charlie and the Chocolate Factory","tickets":"Tickets: ask the concert committee"},"title":{"name":"THE GOLDEN WRAPPER","subtitle":"A Winter Concert Night Shift","hint":"Find the golden wrapper before the doors open.","play":"PLAY","continue":"CONTINUE","demo":"DEMO","controls":"WASD to walk · Mouse to look · Left click to work · Right click to carry boxes","continueHint":"Continue your shift","demoHint":"Late-shift demonstration","factsHeading":"YOU ARE INVITED","loading":"ENTERING THE FACTORY..."},"hud":{"foil":"FOIL","time":"TIME","rate":"+{rate} /s","challenge":"CHALLENGE {n}/3 · {name}","challengeProgress":"{n}/{total}","machinesProgress":"{n}/3 machines","sugarRush":"SUGAR RUSH {time}","demoBadge":"DEMO","autoBadge":"AUTO","hand":"IN HAND {n}/{max}","tray":"TRAY {n}/{max}","pad":"PAD {n}/{max}"},"prompt":{"drag":"HOLD RIGHT MOUSE TO DRAG","pry":"PRY OPEN","openAndLift":"OPEN AND LIFT","lift":"LIFT TRAY","pick":"PICK BAR","pickAndTear":"PICK AND TEAR","tear":"TEAR WRAPPER","peelAll":"PEEL THE TRAY","recycle":"DRAG TRAY TO THE PRESS","eat":"EAT (+SUGAR RUSH)","eatBlocked":"SUGAR RUSH ACTIVE","buy":"BUY · {cost} FOIL","buyNode":"BUY {name} · {cost} FOIL","cantAfford":"NOT ENOUGH FOIL","requires":"REQUIRES {name}","lockedChallengeOne":"COMPLETE FIRST SHIFT","lockedChallengeTwo":"COMPLETE AUTOMATE THE LINE","owned":"INSTALLED","claim":"CLAIM THE GOLDEN WRAPPER","goldenClose":"THE GOLDEN WRAPPER IS CLOSE","tooFar":"TOO FAR","auto":"AUTO","press":"PRESS THE CHOCOLATES","pryPanel":"PRY THE PANEL","pryAndTake":"PRY AND TAKE A BOX","takeBox":"TAKE CHOCOLATE BOX","handFull":"HAND FULL","placeBox":"PLACE BOX ON THE TABLE","tableOnly":"TABLE ONLY","tableFull":"TABLE FULL","openBox":"OPEN CHOCOLATE BOX","takeBoxBack":"TAKE BOX","takeOne":"TAKE CHOCOLATE","takeTwo":"TAKE 2 CHOCOLATES","takeLayer":"TAKE THE LAYER","takeWrapped":"TAKE WRAPPED CHOCOLATE","takeAndUnwrap":"TAKE AND UNWRAP","unwrap":"UNWRAP CHOCOLATE","unwrapLayer":"UNWRAP THE LAYER","padFull":"TEAR PAD FULL","pressWrapped":"UNWRAP FIRST","trayFull":"TRAY FULL · RECYCLE","dragTray":"DRAG THE TRAY TO THE PRESS","blocked":"NOT REACHABLE","crateEmpty":"EMPTY","layer":"LAYER {n}/{total}"},"challenge":{"1":"First Shift","2":"Automate the Line","3":"The Golden Wrapper","1.done":"CHALLENGE 1/3 COMPLETE — tools unlocked.","2.done":"CHALLENGE 2/3 COMPLETE — the line runs itself.","3.done":"CHALLENGE 3/3 COMPLETE — you found it.","locked":"LOCKED","machines":"{n}/3 machines"},"board":{"heading":"FACTORY SCHEMATIC","tools":"TOOLS","machines":"MACHINES","detectors":"DETECTORS","locked":"LOCKED","requires":"REQUIRES {name}","installed":"INSTALLED","buy":"BUY · {cost} FOIL","notEnough":"NOT ENOUGH FOIL","completeChallengeOne":"COMPLETE FIRST SHIFT","completeChallengeTwo":"COMPLETE AUTOMATE THE LINE","hint":"AIM AND LEFT CLICK TO INSTALL"},"notice":{"heading":"NOTICE","subheading":"WINTER CONCERT","lockedLine":"—","revealed":"NOW SHOWING"},"nodes":{"t1-crowbar":{"label":"Crowbar","blurb":"Pry a crate and take the first box."},"t1-tongs":{"label":"Tongs","blurb":"Take two chocolates at once."},"t1-peeler":{"label":"Peeler","blurb":"Take a whole chocolate layer at once."},"t1-gloves":{"label":"Work Gloves","blurb":"All manual actions are faster."},"t1-stack":{"label":"Box Stack","blurb":"Carry up to 3 chocolate boxes."},"t2-conveyor":{"label":"Conveyor","blurb":"Crates arrive and open automatically."},"t2-winder":{"label":"Winder","blurb":"Bars are unwrapped automatically."},"t2-chute":{"label":"Auto Chute","blurb":"Chocolates feed the press automatically."},"t2-pulley":{"label":"Turbo Pulley","blurb":"Doubles automatic output."},"t2-secondline":{"label":"Second Line","blurb":"A second line lifts output by half."},"t3-magnet":{"label":"Foil Magnet","blurb":"Inspection line runs faster."},"t3-ratchet":{"label":"Ratchet Oil","blurb":"The golden wrapper appears sooner."},"t3-xray":{"label":"X-Ray Lamp","blurb":"Doubles the base golden chance."},"t3-goldentongs":{"label":"Golden Tongs","blurb":"Lowers the inspection safety net."}},"end":{"title":"YOU FOUND THE GOLDEN WRAPPER","subtitle":"The last wrapper of the night shift.","time":"Time","chocolates":"Chocolates","crates":"Crates","invite":"YOU ARE INVITED","creditsHeading":"CREDITS","playAgain":"PLAY AGAIN","factDateLabel":"Date","factVenueLabel":"Venue","factEventLabel":"Event","factThemeLabel":"Theme","factTicketsLabel":"Tickets"},"credits":{"design":"Design: Chace","aiTools":"AI tools: DeepSeek Harness (deepseek-flash model), 2026","engine":"3D engine: three.js r158 (MIT licence), bundled inline","art":"Art: primitives and procedural Canvas textures only.","noCopyright":"No characters, logos or artwork from the book or films were used.","fonts":"Fonts: system fonts.","mitHeading":"three.js MIT licence","mitText":"The MIT License\n\nCopyright © 2010-2023 three.js authors\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE."},"errors":{"webgl":"This browser cannot start the factory. Please use Edge or Chrome with hardware acceleration enabled.","storage":"Progress cannot be saved in this browser.","pointerLock":"Mouse look is unavailable — use Q/E to turn and R/F to look.","clickToLook":"CLICK TO LOOK","fallbackHint":"If mouse lock is unavailable: Q/E turn · R/F look."},"diag":{"title":"MOUSE DIAGNOSTICS","hint":"Move the mouse slowly in a full circle, then push in each direction. Press Esc, then click to resume. This log stays on screen.","target":"LOCK TARGET","raw":"RAW INPUT","requests":"REQUESTS","losses":"LOCK LOSSES","spikes":"SPIKES FILTERED","moves":"MOVEMENTS","deltas":"FIRST DELTAS","focus":"FOCUS","visibility":"VISIBILITY","error":"LAST ERROR","cursor":"CURSOR HIDDEN","waiting":"PLAY THE GAME TO START RECORDING"},"misc":{"yes":"YES","no":"NO","notEnough":"NOT ENOUGH FOIL","requires":"REQUIRES {name}","locked":"LOCKED","installed":"INSTALLED","close":"CLOSE","demoReady":"LATE SHIFT — DEMO"}});
 
 /* ---- src/core/state.js ---- */
 /* OWNER: rules-dev - pure logical state, canonical shape, derived values and
- * the v0.7 chocolate-pile / hand / table / tray manual state machine. */
+ * the v0.7.1 chocolate-pile / hand / table / tear-pad / tray state machine. */
 /* Pure rules: no THREE / DOM / browser globals. Attaches to globalThis.GW. */
 (() => {
   const GW = globalThis.GW;
   GW.core = GW.core || {};
   const T = GW.TUNING;
 
-  const SAVE_VERSION = 2;
-  const LEGACY_SAVE_VERSION = 1;
+  const SAVE_VERSION = 3;
+  const LEGACY_SAVE_VERSIONS = [1, 2];
+  const BOX_STACK_NODE = "t1-stack";
+  const TONGS_NODE = "t1-tongs";
+  const PEELER_NODE = "t1-peeler";
 
   const CRATE = T.crate || { w: 0.84, h: 0.56, d: 0.62 };
   const PILE_CONFIG = T.pile || {
@@ -877,9 +882,10 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   const BASE_HAND_CAPACITY = handCapacityFromConfig(false);
   const STACK_HAND_CAPACITY = handCapacityFromConfig(true);
   const TRAY_CAPACITY = trayCapacityFromConfig();
+  const PAD_CAPACITY = padCapacityFromConfig();
 
-  // Fixed scene coordinates from the frozen v0.7 interface contract (section 1.1).
-  // The world layer may recompute these from tuning; core keeps them only for
+  // Fixed scene coordinates from the frozen v0.7 contract (section 1.1). The
+  // world layer may recompute these from tuning; core keeps them only for
   // data/picking parity (cellCenter) and never touches THREE.
   const PILE_X0 = -4.6;
   const PILE_Z0 = -2.1;
@@ -911,6 +917,13 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     const layout = T.layout || {};
     const tray = layout.tray || {};
     return clampInt(tray.capacity, 1, 999, 24);
+  }
+
+  // v0.7.1: the tear pad holds WRAPPED chocolates; the tray only holds BARE ones.
+  function padCapacityFromConfig() {
+    const layout = T.layout || {};
+    const pad = layout.pad || {};
+    return clampInt(pad.capacity, 1, 999, 12);
   }
 
   // --------------------------------------------------------------------- //
@@ -963,7 +976,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   // --------------------------------------------------------------------- //
-  // Canonical save/state shape                                              //
+  // Canonical save/state shape (v3)                                        //
   // --------------------------------------------------------------------- //
   function freshPile() {
     const pile = new Array(PILE_LENGTH);
@@ -972,7 +985,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   // The ONLY list of logical save fields. Derived values (auto rate, action
-  // merges, hand/tray capacities, pile totals) are computed - never stored.
+  // merges, hand/pad/tray capacities, pile totals) are computed - never stored.
   function freshData() {
     return {
       version: SAVE_VERSION,
@@ -987,10 +1000,11 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       elapsedMs: 0,
       sugarRushMsLeft: 0,
       pile: freshPile(),
-      openCrate: -1,
+      openCrates: [],
       hand: [],
       table: [null, null, null, null, null],
       openTableBox: -1,
+      tearPad: { wrapped: 0 },
       tray: { chocolates: 0 },
     };
   }
@@ -1008,17 +1022,27 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   function handCapacityOf(data) {
-    return hasNodeIn(data, "t1-stack") ? STACK_HAND_CAPACITY : BASE_HAND_CAPACITY;
+    return hasNodeIn(data, BOX_STACK_NODE) ? STACK_HAND_CAPACITY : BASE_HAND_CAPACITY;
   }
 
   function trayCapacityOf() {
     return TRAY_CAPACITY;
   }
 
+  function padCapacityOf() {
+    return PAD_CAPACITY;
+  }
+
   function trayCountOf(data) {
     if (!data || !data.tray) return 0;
     const raw = typeof data.tray === "object" ? data.tray.chocolates : data.tray;
     return clampInt(raw, 0, TRAY_CAPACITY, 0);
+  }
+
+  function padCountOf(data) {
+    if (!data || !data.tearPad) return 0;
+    const raw = typeof data.tearPad === "object" ? data.tearPad.wrapped : data.tearPad;
+    return clampInt(raw, 0, PAD_CAPACITY, 0);
   }
 
   function sanitizePile(rawPile) {
@@ -1084,21 +1108,44 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     return { chocolates: clampInt(raw, 0, TRAY_CAPACITY, 0) };
   }
 
-  function sanitizeOpenCrate(rawIndex, pile) {
-    const index = Number(rawIndex);
-    if (!Number.isInteger(index) || index < 0 || index >= PILE_LENGTH) return -1;
-    if (!(pile[index] > 0)) return -1;
-    return index;
+  function sanitizeTearPad(rawPad) {
+    const raw = rawPad && typeof rawPad === "object" ? rawPad.wrapped : rawPad;
+    return { wrapped: clampInt(raw, 0, PAD_CAPACITY, 0) };
   }
 
-  // Rebuild a save into the canonical v2 shape.
-  // Accepts legacy v1 (migrates per docs/09 section 2.3) and v2 payloads.
-  // Returns null only when the payload is unusable (not an object / unknown version).
+  // v0.7.1: multiple crates may be open at once. Accepts the v3 array, the v2
+  // single `openCrate` field, and silently drops indices that are invalid or
+  // point at an emptied crate (order = open order, duplicates removed).
+  function sanitizeOpenCrates(rawOpenCrates, rawOpenCrate, pile) {
+    const openCrates = [];
+    const push = (value) => {
+      const index = Number(value);
+      if (!Number.isInteger(index) || index < 0 || index >= PILE_LENGTH) return;
+      if (!(pile[index] > 0)) return;
+      if (openCrates.indexOf(index) >= 0) return;
+      openCrates.push(index);
+    };
+    if (Array.isArray(rawOpenCrates)) {
+      for (const value of rawOpenCrates) push(value);
+    } else if (rawOpenCrates !== undefined && rawOpenCrates !== null && rawOpenCrates !== "") {
+      push(rawOpenCrates);
+    }
+    if (!openCrates.length && rawOpenCrate !== undefined && rawOpenCrate !== null) {
+      push(rawOpenCrate);
+    }
+    return openCrates;
+  }
+
+  // Rebuild a save into the canonical v3 shape.
+  // Accepts v1 and v2 payloads and migrates them (docs/10 section 1):
+  //   v2 openCrate -> openCrates:[openCrate]; tray stays bare (v2 semantics
+  //   carried forward); tearPad starts empty; table-box chocolates are wrapped.
+  // Returns null only when the payload is unusable (not an object / bad version).
   function normalizeData(raw) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     const version = Math.floor(finiteNumber(raw.version, -1));
-    if (version !== SAVE_VERSION && version !== LEGACY_SAVE_VERSION) return null;
-    const legacy = version === LEGACY_SAVE_VERSION;
+    if (version !== SAVE_VERSION && LEGACY_SAVE_VERSIONS.indexOf(version) < 0) return null;
+    const legacy = version === 1;
     const data = freshData();
 
     data.started = raw.started === true;
@@ -1121,7 +1168,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
     const guard = (T.golden && T.golden.guard) || 660;
     if (legacy) {
-      // v1 counted crates; 1 crate was 3 bars/chocolates. Clamp into the v2 guard.
+      // v1 counted crates; 1 crate was 3 bars/chocolates. Clamp into the guard.
       data.huntPieces = Math.min(guard, Math.max(0, Math.floor(nonNegative(raw.huntCrates, 0)) * 3));
     } else {
       data.huntPieces = Math.max(0, Math.floor(nonNegative(raw.huntPieces, 0)));
@@ -1130,21 +1177,23 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     if (data.challenge < 3) data.huntGolden = 0;
 
     if (legacy) {
-      // Fresh, untouched pile; no manual work in progress. Any pending golden is
+      // Fresh untouched pile; no manual work in progress. Any pending golden is
       // preserved above and re-announced once by economy.tick (goldenNotified).
       data.pile = freshPile();
-      data.openCrate = -1;
+      data.openCrates = [];
       data.hand = [];
       data.table = [null, null, null, null, null];
       data.openTableBox = -1;
+      data.tearPad = { wrapped: 0 };
       data.tray = { chocolates: 0 };
     } else {
       data.pile = sanitizePile(raw.pile);
       data.hand = sanitizeHand(raw.hand, handCapacityOf(data));
       data.table = sanitizeTable(raw.table);
       data.openTableBox = sanitizeOpenTableBox(raw.openTableBox, data.table);
+      data.openCrates = sanitizeOpenCrates(raw.openCrates, raw.openCrate, data.pile);
+      data.tearPad = sanitizeTearPad(raw.tearPad);
       data.tray = sanitizeTray(raw.tray);
-      data.openCrate = sanitizeOpenCrate(raw.openCrate, data.pile);
     }
     return data;
   }
@@ -1233,8 +1282,11 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     const isInspecting = data.challenge === 3 && !state.ended;
     const autoRateEffective = isInspecting ? Math.min(autoRate, checkAutoCap) : autoRate;
     const glovesActive = has("t1-gloves");
-    const canStack = has("t1-stack");
+    const canStack = has(BOX_STACK_NODE);
+    const tongsMerge = has(TONGS_NODE);
+    const peelerMerge = has(PEELER_NODE);
     const handCapacity = canStack ? STACK_HAND_CAPACITY : BASE_HAND_CAPACITY;
+    const openCrates = Array.isArray(data.openCrates) ? data.openCrates.slice() : [];
     const pile = Array.isArray(data.pile) ? data.pile : [];
     let pileRemainingBoxes = 0;
     let pileRemainingCrates = 0;
@@ -1248,7 +1300,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     if (Array.isArray(data.table)) {
       for (const slot of data.table) if (slot) tableCount += 1;
     }
-    const takeSize = has("t1-peeler") ? 6 : has("t1-tongs") ? 2 : 1;
+    const takeSize = peelerMerge ? 6 : 1;
     return {
       has,
       hasNode: has,
@@ -1269,13 +1321,18 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       automationCount: T.challenge2Nodes.filter((id) => has(id)).length,
       handCapacity,
       trayCapacity: TRAY_CAPACITY,
+      padCapacity: PAD_CAPACITY,
       canStack,
+      tongsMerge,
+      peelerMerge,
       takeSize,
       handCount,
       handFree: Math.max(0, handCapacity - handCount),
       tableCount,
       trayCount: trayCountOf(data),
-      openCrate: data.openCrate,
+      padCount: padCountOf(data),
+      openCrates,
+      openCrateCount: openCrates.length,
       openTableBox: data.openTableBox,
       pileRemainingBoxes,
       pileRemainingChocolates: pileRemainingBoxes * CHOCOLATES_PER_BOX,
@@ -1324,9 +1381,9 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   // --------------------------------------------------------------------- //
-  // GW.core.pile - manual pile/hand/table/tray operations (contract 2.2)    //
-  // All functions accept a full state (preferred: events are emitted) or a   //
-  // bare state.data object (events are dropped). Never touches THREE/DOM.   //
+  // GW.core.pile - manual pile/hand/table/tear-pad/tray operations         //
+  // (docs/09 section 2.2 + docs/10 section 5). All functions accept a full  //
+  // state (preferred: events are emitted) or a bare state.data object.      //
   // --------------------------------------------------------------------- //
   function failure(reason, extra) {
     const result = { ok: false, reason };
@@ -1352,11 +1409,21 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     return data.tray;
   }
 
+  function ensurePad(data) {
+    if (!data.tearPad || typeof data.tearPad !== "object") data.tearPad = { wrapped: 0 };
+    return data.tearPad;
+  }
+
   function ensureTable(data) {
     if (!Array.isArray(data.table)) {
       data.table = new Array(TABLE_SLOTS).fill(null);
     }
     return data.table;
+  }
+
+  function ensureOpenCrates(data) {
+    if (!Array.isArray(data.openCrates)) data.openCrates = [];
+    return data.openCrates;
   }
 
   function pileIndexOf(value) {
@@ -1394,6 +1461,22 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     return result;
   }
 
+  // --- multi-open crates (v0.7.1, docs/10 section 3.1) ------------------- //
+  function openCrates(stateOrData) {
+    const data = asData(stateOrData);
+    return data && Array.isArray(data.openCrates) ? data.openCrates.slice() : [];
+  }
+
+  function isCrateOpen(stateOrData, index) {
+    const data = asData(stateOrData);
+    if (!data || !Array.isArray(data.openCrates)) return false;
+    const i = pileIndexOf(index);
+    if (i < 0) return false;
+    return data.openCrates.indexOf(i) >= 0;
+  }
+
+  // Appends to openCrates (append/dedupe, never overwrites); requires the crate
+  // to be exposed and non-empty. Multiple crates may be open simultaneously.
   function openCrate(stateOrData, index) {
     const state = asState(stateOrData);
     const data = state.data;
@@ -1402,16 +1485,18 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     const i = pileIndexOf(index);
     if (i < 0) return failure("index");
     if (!(data.pile[i] > 0)) return failure("empty");
+    const list = ensureOpenCrates(data);
+    if (list.indexOf(i) >= 0) return { ok: true, index: i, crate: i, alreadyOpen: true, openCrates: list.slice() };
     if (!isExposed(data, i)) return failure("notExposed");
-    data.openCrate = i;
+    list.push(i);
     markStarted(data);
-    emit(state, { type: "crateOpened", crate: i });
-    return { ok: true, index: i, crate: i, boxesLeft: data.pile[i] };
+    emit(state, { type: "crateOpened", crate: i, openCrates: list.slice() });
+    return { ok: true, index: i, crate: i, boxesLeft: data.pile[i], openCrates: list.slice() };
   }
 
-  // Takes ONE chocolate box out of the currently open crate (right click on a
-  // crate-box, contract section 4). The last box of a crate increments
-  // cratesOpened and emits crateEmptied (contract 1.3/2.2).
+  // Takes ONE chocolate box (60 WRAPPED chocolates) out of an open crate. The
+  // last box of a crate increments cratesOpened, removes the crate index from
+  // openCrates and emits crateEmptied (contract 1.3/2.2 + docs/10 section 3.1).
   function takeBox(stateOrData, crateIndex) {
     const state = asState(stateOrData);
     const data = state.data;
@@ -1419,7 +1504,8 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     if (state.ended) return failure("ended");
     const i = pileIndexOf(crateIndex);
     if (i < 0) return failure("index");
-    if (data.openCrate !== i) return failure("notOpen");
+    const list = ensureOpenCrates(data);
+    if (list.indexOf(i) < 0) return failure("notOpen");
     if (!(data.pile[i] > 0)) return failure("empty");
     const capacity = handCapacityOf(data);
     if (!Array.isArray(data.hand)) data.hand = [];
@@ -1432,7 +1518,8 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     if (data.pile[i] === 0) {
       crateEmptied = true;
       data.cratesOpened += 1;
-      if (data.openCrate === i) data.openCrate = -1;
+      const position = list.indexOf(i);
+      if (position >= 0) list.splice(position, 1);
     }
     emit(state, {
       type: "boxTaken",
@@ -1442,7 +1529,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       crateEmptied,
       hand: data.hand.length,
     });
-    if (crateEmptied) emit(state, { type: "crateEmptied", crate: i });
+    if (crateEmptied) emit(state, { type: "crateEmptied", crate: i, openCrates: list.slice() });
     return {
       ok: true,
       box,
@@ -1452,6 +1539,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       crateEmptied,
       hand: data.hand.length,
       handCapacity: capacity,
+      openCrates: list.slice(),
     };
   }
 
@@ -1501,7 +1589,8 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     return { ok: true, slot: target, box: data.hand[data.hand.length - 1], hand: data.hand.length };
   }
 
-  // Opening a chocolate box closes the previously open one (one open at a time).
+  // Opening a chocolate box closes the previously open one: only one TABLE box
+  // is open at a time (multiple CRATES may be open, docs/10 section 3.1).
   function openBox(stateOrData, slot) {
     const state = asState(stateOrData);
     const data = state.data;
@@ -1522,9 +1611,9 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     return { ok: true, slot: target, chocolates: box.chocolates };
   }
 
-  // Takes up to n chocolates from the open table box into the tray. Hunt pieces
-  // are counted here (once per chocolate, contract 1.3/2.2); tray recycling
-  // never counts them again.
+  // v0.7.1 base flow step 1: takes up to n WRAPPED chocolates from the open
+  // table box into the tear pad (pad capacity 12, docs/10 section 2.1).
+  // Taking does NOT count hunt units - hunt only counts on unwrap/auto output.
   function takeChocolates(stateOrData, slot, n) {
     const state = asState(stateOrData);
     const data = state.data;
@@ -1537,14 +1626,96 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     if (data.openTableBox !== target) return failure("notOpen", { slot: target });
     const want = Math.floor(Number(n));
     if (!Number.isFinite(want) || want <= 0) return failure("count");
-    const tray = ensureTray(data);
-    const current = trayCountOf(data);
-    const free = TRAY_CAPACITY - current;
-    if (free <= 0) return failure("trayFull", { tray: TRAY_CAPACITY, trayCapacity: TRAY_CAPACITY });
+    const pad = ensurePad(data);
+    const current = padCountOf(data);
+    const free = PAD_CAPACITY - current;
+    if (free <= 0) return failure("padFull", { pad: PAD_CAPACITY, padCapacity: PAD_CAPACITY });
     const taken = Math.min(want, box.chocolates, free);
-    if (taken <= 0) return failure("trayFull", { trayCapacity: TRAY_CAPACITY });
+    if (taken <= 0) return failure("padFull", { padCapacity: PAD_CAPACITY });
     box.chocolates -= taken;
-    tray.chocolates = current + taken;
+    pad.wrapped = current + taken;
+    markStarted(data);
+    const empty = box.chocolates <= 0;
+    if (empty) {
+      data.table[target] = null;
+      if (data.openTableBox === target) data.openTableBox = -1;
+    }
+    emit(state, { type: "takeWrapped", slot: target, count: taken, pad: pad.wrapped, empty });
+    if (empty) emit(state, { type: "tableBoxEmptied", slot: target });
+    return {
+      ok: true,
+      taken,
+      empty,
+      reason: null,
+      slot: target,
+      pad: pad.wrapped,
+      padCapacity: PAD_CAPACITY,
+      tray: trayCountOf(data),
+      trayCapacity: TRAY_CAPACITY,
+      boxLeft: empty ? 0 : box.chocolates,
+    };
+  }
+
+  // v0.7.1 base flow step 2: unwraps up to n wrapped chocolates from the tear pad
+  // into the bare tray (tray capacity 24). This is the ONLY manual action that
+  // counts golden-wrapper hunt units; automatic line output still counts too.
+  function unwrapFromPad(stateOrData, n) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data) return failure("noState");
+    if (state.ended) return failure("ended");
+    const want = Math.floor(Number(n));
+    if (!Number.isFinite(want) || want <= 0) return failure("count");
+    const pad = ensurePad(data);
+    const currentPad = padCountOf(data);
+    if (currentPad <= 0) return failure("padEmpty", { pad: 0 });
+    const tray = ensureTray(data);
+    const currentTray = trayCountOf(data);
+    const free = TRAY_CAPACITY - currentTray;
+    if (free <= 0) return failure("trayFull", { tray: TRAY_CAPACITY, trayCapacity: TRAY_CAPACITY });
+    const unwrapped = Math.min(want, currentPad, free);
+    pad.wrapped = currentPad - unwrapped;
+    tray.chocolates = currentTray + unwrapped;
+    markStarted(data);
+    let golden = false;
+    if (data.challenge === 3 && !data.huntGolden && typeof GW.core.huntTick === "function") {
+      golden = !!GW.core.huntTick(state, unwrapped);
+    }
+    emit(state, { type: "unwrap", count: unwrapped, pad: pad.wrapped, tray: tray.chocolates });
+    return {
+      ok: true,
+      unwrapped,
+      tray: tray.chocolates,
+      trayCapacity: TRAY_CAPACITY,
+      pad: pad.wrapped,
+      padCapacity: PAD_CAPACITY,
+      golden,
+    };
+  }
+
+  // Tongs/Peeler merged action (docs/10 section 2.2): takes chocolates from the
+  // open table box and unwraps them in the same action, straight into the bare
+  // tray. Returns both `taken` and `unwrapped` (same amount).
+  function takeAndUnwrap(stateOrData, slot, n) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data || !Array.isArray(data.table)) return failure("noState");
+    if (state.ended) return failure("ended");
+    const target = slotIndexOf(slot);
+    if (target < 0) return failure("slot");
+    const box = data.table[target];
+    if (!box) return failure("empty", { slot: target });
+    if (data.openTableBox !== target) return failure("notOpen", { slot: target });
+    const want = Math.floor(Number(n));
+    if (!Number.isFinite(want) || want <= 0) return failure("count");
+    const tray = ensureTray(data);
+    const currentTray = trayCountOf(data);
+    const free = TRAY_CAPACITY - currentTray;
+    if (free <= 0) return failure("trayFull", { tray: TRAY_CAPACITY, trayCapacity: TRAY_CAPACITY });
+    const unwrapped = Math.min(want, box.chocolates, free);
+    if (unwrapped <= 0) return failure("trayFull", { trayCapacity: TRAY_CAPACITY });
+    box.chocolates -= unwrapped;
+    tray.chocolates = currentTray + unwrapped;
     markStarted(data);
     const empty = box.chocolates <= 0;
     if (empty) {
@@ -1553,17 +1724,21 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     }
     let golden = false;
     if (data.challenge === 3 && !data.huntGolden && typeof GW.core.huntTick === "function") {
-      golden = !!GW.core.huntTick(state, taken);
+      golden = !!GW.core.huntTick(state, unwrapped);
     }
-    // No soft-lock: an empty world must still deliver the golden wrapper.
-    if (!golden && data.challenge === 3 && !data.huntGolden && typeof GW.core.spawnGolden === "function") {
-      if (totalChocolates(data) <= 0) golden = !!GW.core.spawnGolden(state);
-    }
-    emit(state, { type: "chocolatesTaken", slot: target, count: taken, empty });
+    emit(state, {
+      type: "takeAndUnwrap",
+      slot: target,
+      count: unwrapped,
+      tray: tray.chocolates,
+      empty,
+      golden,
+    });
     if (empty) emit(state, { type: "tableBoxEmptied", slot: target });
     return {
       ok: true,
-      taken,
+      taken: unwrapped,
+      unwrapped,
       empty,
       reason: null,
       slot: target,
@@ -1572,6 +1747,10 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       boxLeft: empty ? 0 : box.chocolates,
       golden,
     };
+  }
+
+  function padCount(stateOrData) {
+    return padCountOf(asData(stateOrData));
   }
 
   function trayCount(stateOrData) {
@@ -1591,12 +1770,14 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     if (Array.isArray(data.table)) {
       for (const box of data.table) if (box) total += Math.max(0, finiteNumber(box.chocolates, 0));
     }
+    total += padCountOf(data);
     total += trayCountOf(data);
     return total;
   }
 
-  // Manual tray -> press: +1 FOIL per chocolate, counts for challenge 1, and
-  // (contract 1.3) does NOT count hunt pieces - they were counted when taken.
+  // Manual tray (BARE chocolates only) -> press: +FOIL per chocolate and
+  // chocolatesRecycled (challenge 1). Wrapped chocolates on the pad are not
+  // pressed (docs/10 section 2.1); hunt was already counted at unwrap time.
   function recycleTray(stateOrData) {
     const state = asState(stateOrData);
     const data = state.data;
@@ -1604,14 +1785,23 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     if (state.ended) return failure("ended");
     const tray = ensureTray(data);
     const count = trayCountOf(data);
-    if (count <= 0) return failure("trayEmpty", { count: 0 });
+    if (count <= 0) {
+      return failure("trayEmpty", { count: 0, pad: padCountOf(data) });
+    }
     tray.chocolates = 0;
     data.foil += count;
     data.chocolatesRecycled += count;
     markStarted(data);
     const completed =
       typeof GW.core.evaluateChallenges === "function" ? GW.core.evaluateChallenges(state) : [];
-    emit(state, { type: "recycle", count, gained: count, foil: data.foil, completed });
+    emit(state, {
+      type: "recycle",
+      count,
+      gained: count,
+      foil: data.foil,
+      completed,
+      pad: padCountOf(data),
+    });
     return {
       ok: true,
       count,
@@ -1619,11 +1809,12 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       foil: data.foil,
       completed,
       challenge: data.challenge,
+      pad: padCountOf(data),
     };
   }
 
-  // Eat one chocolate from the tray: Sugar Rush 120 s; the chocolate is not
-  // recycled (no FOIL). Eating while the rush is active is rejected.
+  // Eat one BARE chocolate from the tray: Sugar Rush 120 s; the chocolate is not
+  // recycled (no FOIL). Wrapped chocolates on the pad cannot be eaten.
   function eatFromTray(stateOrData) {
     const state = asState(stateOrData);
     const data = state.data;
@@ -1649,9 +1840,20 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     return handCapacityOf(asData(stateOrData));
   }
 
+  // Chocolates moved per merged left-click: the Peeler unwraps a whole 3x2 layer
+  // (6) in one action; the base flow takes/unwraps 1 per click (Tongs merge one
+  // take + one unwrap per click, docs/10 section 2.2).
   function takeSize(stateOrData) {
     const data = asData(stateOrData);
-    return hasNodeIn(data, "t1-peeler") ? 6 : hasNodeIn(data, "t1-tongs") ? 2 : 1;
+    return hasNodeIn(data, PEELER_NODE) ? 6 : 1;
+  }
+
+  function tongsMerge(stateOrData) {
+    return hasNodeIn(asData(stateOrData), TONGS_NODE);
+  }
+
+  function peelerMerge(stateOrData) {
+    return hasNodeIn(asData(stateOrData), PEELER_NODE);
   }
 
   GW.core.createState = createState;
@@ -1666,6 +1868,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   GW.core.nodeStatus = nodeStatus;
   GW.core.handCapacity = handCapacity;
   GW.core.trayCount = trayCount;
+  GW.core.padCount = padCount;
   GW.core.SAVE_VERSION = SAVE_VERSION;
   GW.core.STATE_FIELDS = Object.keys(freshData());
   GW.core.pile = {
@@ -1673,6 +1876,8 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     cellCenter,
     isExposed,
     exposedIndices,
+    openCrates,
+    isCrateOpen,
     openCrate,
     takeBox,
     freeSlot,
@@ -1680,12 +1885,17 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     pickupBox,
     openBox,
     takeChocolates,
+    unwrapFromPad,
+    takeAndUnwrap,
+    padCount,
     trayCount,
     recycleTray,
     eatFromTray,
     totalChocolates,
     handCapacity,
     takeSize,
+    tongsMerge,
+    peelerMerge,
     spawnGolden(state) {
       return typeof GW.core.spawnGolden === "function" ? !!GW.core.spawnGolden(state) : false;
     },
@@ -1699,6 +1909,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     boxesPerCrate: BOXES_PER_CRATE,
     chocolatesPerBox: CHOCOLATES_PER_BOX,
     trayCapacity: TRAY_CAPACITY,
+    padCapacity: PAD_CAPACITY,
   };
 })();
 
@@ -2092,14 +2303,14 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
 
 /* ---- src/core/save.js ---- */
-/* OWNER: rules-dev - localStorage save slot. Versioned (v2, reads v1), sanitised,
- * file:// safe. */
+/* OWNER: rules-dev - localStorage save slot. Versioned (v3, reads v1/v2),
+ * sanitised, file:// safe. */
 /* Pure rules: no THREE / DOM / browser globals. Attaches to globalThis.GW. */
 (() => {
   const GW = globalThis.GW;
   GW.core = GW.core || {};
   const KEY = "golden-wrapper-save";
-  const ACCEPTED_VERSIONS = [1, 2];
+  const ACCEPTED_VERSIONS = [1, 2, 3];
 
   // Accessing localStorage itself can throw (sandboxed file://, private modes,
   // storage disabled). Every operation degrades to "no save" instead of failing.
@@ -2729,6 +2940,78 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       ctx.strokeRect(0, 0, w, h);
     },
 
+    /* v0.7.1 wrapped single chocolate: silver foil body, burgundy/gold band,
+     * crimped ends. Visually distinct from the bare "chocolate" material. */
+    wrappedChocolate(ctx, w, h, rng) {
+      const foil = ctx.createLinearGradient(0, 0, w, h);
+      foil.addColorStop(0, "#98a1ae");
+      foil.addColorStop(0.28, "#e9eef5");
+      foil.addColorStop(0.52, "#c3cad4");
+      foil.addColorStop(0.76, "#f0f4f8");
+      foil.addColorStop(1, "#939ca9");
+      ctx.fillStyle = foil;
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 70; i += 1) {
+        const x = rng() * w;
+        const y = rng() * h;
+        const size = 3 + rng() * 14;
+        ctx.fillStyle = rng() > 0.5 ? "rgba(255,255,255,0.2)" : "rgba(56,66,80,0.16)";
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + size * (0.4 + rng()), y + size * rng() * 0.6);
+        ctx.lineTo(x + size * rng() * 0.5, y + size * (0.4 + rng() * 0.6));
+        ctx.closePath();
+        ctx.fill();
+      }
+      /* burgundy band with gold pinstripes */
+      const band = ctx.createLinearGradient(0, h * 0.26, 0, h * 0.74);
+      band.addColorStop(0, "#7b2f2a");
+      band.addColorStop(0.5, "#5e201d");
+      band.addColorStop(1, "#451614");
+      ctx.fillStyle = band;
+      ctx.fillRect(0, h * 0.26, w, h * 0.48);
+      ctx.fillStyle = "rgba(214,170,86,0.9)";
+      ctx.fillRect(0, h * 0.26, w, 2);
+      ctx.fillRect(0, h * 0.74 - 2, w, 2);
+      /* crimped foil ends */
+      for (const edge of [0, 1]) {
+        const x0 = edge === 0 ? 0 : w - 18;
+        for (let i = 0; i < 9; i += 1) {
+          ctx.strokeStyle = "rgba(60,70,84,0.5)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x0 + i * 2, 0);
+          ctx.lineTo(x0 + i * 2 + (edge === 0 ? 3 : -3), h);
+          ctx.stroke();
+          ctx.strokeStyle = "rgba(255,255,255,0.45)";
+          ctx.beginPath();
+          ctx.moveTo(x0 + i * 2 + 1, 0);
+          ctx.lineTo(x0 + i * 2 + 1 + (edge === 0 ? 2 : -2), h);
+          ctx.stroke();
+        }
+      }
+      ctx.fillStyle = "#f4e9cf";
+      ctx.textAlign = "center";
+      ctx.font = "700 13px Georgia, 'Times New Roman', serif";
+      ctx.fillText("WINTER", w / 2, h * 0.5);
+      ctx.font = "600 8px Georgia, 'Times New Roman', serif";
+      ctx.fillStyle = "rgba(244,233,207,0.75)";
+      ctx.fillText("CHOCOLATE", w / 2, h * 0.64);
+      /* diagonal foil sheen */
+      ctx.strokeStyle = "rgba(255,255,255,0.32)";
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 10; i += 1) {
+        const x = rng() * w;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x + h * 0.4, h);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = "rgba(0,0,0,0.22)";
+      ctx.strokeRect(0, 0, w, h);
+      grain(ctx, w, h, rng, 600, 0.06);
+    },
+
     /* Crinkled silver foil (wrapper halves and foil leftovers). */
     foil(ctx, w, h, rng) {
       const grad = ctx.createLinearGradient(0, 0, w, h);
@@ -3287,6 +3570,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     brick: [512, 512],
     concrete: [512, 512],
     wrapper: [256, 128],
+    wrappedChocolate: [128, 64],
     chocolate: [256, 128],
     foil: [256, 128],
     crateLabel: [256, 128],
@@ -3356,6 +3640,15 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     foil: () => lambert({ map: repeated("foil", 1, 1), color: 0xc8cfd9, emissive: 0x0b0e13 }),
     foilBright: () => lambert({ map: repeated("foil", 1, 1), color: 0xe8edf3, emissive: 0x1a1f26, side: THREE.DoubleSide }),
     chocolate: () => lambert({ map: repeated("chocolate", 1, 1), color: 0xffffff, emissive: 0x0a0301 }),
+    wrappedChocolate: () =>
+      lambert({
+        map: repeated("wrappedChocolate", 1, 1),
+        color: 0xffffff,
+        emissive: 0x17110b,
+        emissiveIntensity: 0.65,
+      }),
+    boxLiner: () => lambert({ map: repeated("paper", 1, 1), color: 0x8d7a5e, emissive: 0x0a0806 }),
+    padding: () => lambert({ color: 0x3a2c20 }),
     felt: () => lambert({ map: repeated("felt", 1, 1), color: 0xffffff }),
     lampShade: () => lambert({ color: 0x2c3a3c, emissive: 0x1a1206, side: THREE.DoubleSide }),
     bulb: () => basic({ color: 0xffe3ac }),
@@ -3641,6 +3934,15 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     TUNING_HAS_V07 && TUNING_LAYOUT.table && TUNING_LAYOUT.table.press
       ? { x: TUNING_LAYOUT.table.press.x, z: TUNING_LAYOUT.table.press.z }
       : { x: 3.8, z: 0.45 };
+  /* v0.7.1 independent tear pad station (docs/10 §2). */
+  const TEAR_PAD_POS =
+    TUNING_LAYOUT.table && TUNING_LAYOUT.table.tearPad
+      ? { x: TUNING_LAYOUT.table.tearPad.x, z: TUNING_LAYOUT.table.tearPad.z }
+      : { x: 2.45, z: 0.45 };
+  const TEAR_PAD_CAPACITY =
+    TUNING_LAYOUT.pad && typeof TUNING_LAYOUT.pad.capacity === "number"
+      ? TUNING_LAYOUT.pad.capacity
+      : 12;
 
   const TABLE_RECT = {
     minX: TABLE_CENTER.x - TABLE.length / 2,
@@ -3678,6 +3980,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     table: { x: TABLE_CENTER.x, z: TABLE_CENTER.z },
     tray: { x: TRAY_POS.x, z: TRAY_POS.z },
     press: { x: PRESS_POS.x, z: PRESS_POS.z },
+    tearPad: { x: TEAR_PAD_POS.x, z: TEAR_PAD_POS.z, capacity: TEAR_PAD_CAPACITY },
     pile: { x: -5.5, z: 0 },
   };
 
@@ -4413,6 +4716,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
         slots: TABLE_SLOTS.map((slot) => ({ x: slot.x, z: slot.z })),
         tray: { x: TRAY_POS.x, z: TRAY_POS.z },
         press: { x: PRESS_POS.x, z: PRESS_POS.z },
+        tearPad: { x: TEAR_PAD_POS.x, z: TEAR_PAD_POS.z, capacity: TEAR_PAD_CAPACITY },
       },
       spawn: { x: spawn.x, z: spawn.z, yaw: spawn.yaw, pitch: spawn.pitch },
       windows: [
@@ -4439,6 +4743,17 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
           rigState && typeof rigState.instancedCrateMeshes === "number" ? rigState.instancedCrateMeshes : 0,
         cells: rigState && typeof rigState.cells === "number" ? rigState.cells : 50,
         exposed,
+        /* v0.7.1 (docs/10 §5): multi-open crate rendering facts */
+        openCrates:
+          rigState && Array.isArray(rigState.openCrates) ? rigState.openCrates.slice() : [],
+        openCrateCount:
+          rigState && Array.isArray(rigState.openCrates) ? rigState.openCrates.length : 0,
+        openShellInstances:
+          rigState && typeof rigState.openShellInstances === "number" ? rigState.openShellInstances : 0,
+        openBoxInstances:
+          rigState && typeof rigState.openBoxInstances === "number" ? rigState.openBoxInstances : 0,
+        openShellCap: rigState && typeof rigState.openShellCap === "number" ? rigState.openShellCap : 50,
+        openBoxCap: rigState && typeof rigState.openBoxCap === "number" ? rigState.openBoxCap : 400,
       },
     };
   }
@@ -5347,6 +5662,10 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     takeBox: "takeBoxMs",
     placeBox: "placeBoxMs",
     openBox: "openBoxMs",
+    takeWrapped: "takeWrappedMs",
+    unwrap: "unwrapMs",
+    takeAndUnwrap: "takeAndUnwrapMs",
+    unwrapLayer: "unwrapLayerMs",
     takeChocolate: "takeChocolateMs",
     takeTwo: "takeTwoMs",
     takeLayer: "takeLayerMs",
@@ -5355,10 +5674,35 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     buy: "buyMs",
   };
 
+  /* ------------------------------------------------------------------ *
+   * v0.7.1 layout: independent tear pad, multi-open crate rendering caps
+   * ------------------------------------------------------------------ */
+
+  const LAYOUT = T.layout || {};
+  const TEAR_PAD = (() => {
+    const spot = (LAYOUT.table && LAYOUT.table.tearPad) || LAYOUT.tearPad || {};
+    const cap = (LAYOUT.pad && LAYOUT.pad.capacity) || spot.capacity || 12;
+    return {
+      x: typeof spot.x === "number" ? spot.x : 2.45,
+      z: typeof spot.z === "number" ? spot.z : 0.45,
+      capacity: Math.max(1, Math.floor(Number(cap) || 12)),
+    };
+  })();
+  const PAD = { w: 0.42, d: 0.34, h: 0.018 };
+  const PAD_COLS = 3;
+  const PAD_ROWS = 4;
+  const TRAY_CAPACITY = Math.max(1, Math.floor((LAYOUT.tray && LAYOUT.tray.capacity) || 24));
+  const TRAY_COLS = Math.min(6, Math.max(1, Math.ceil(Math.sqrt(TRAY_CAPACITY * 1.5))));
+  const TRAY_ROWS = Math.max(1, Math.ceil(TRAY_CAPACITY / TRAY_COLS));
+  const OPEN_SHELL_CAP = 50;
+  const OPEN_BOX_CAP = 400;
+  const PANEL_POOL = 6;
+  const PANEL_TOSS_MS = 1200;
+  const PANEL_FADE_MS = 400;
+
   const PRESS_STRIKE_DELAY = 350;
   const PRESS_STRIKE_MS = PRESS_STRIKE_DELAY + 180;
   const GHOST_MS = 800;
-  const PANEL_OPEN_ANGLE = 1.5;
   const PISTON_TRAVEL = 0.145;
 
   let built = false;
@@ -5375,15 +5719,20 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   let frontOf = [];
   let crateSize = { d: CRATE.d, h: CRATE.h, w: CRATE.w };
 
-  /* synced logical state */
+  /* synced logical state (v0.7.1: multiple open crates + tear pad) */
   let pile = new Array(PILE_CRATES).fill(8);
   let prevPile = pile.slice();
-  let openCrateIndex = -1;
+  let openCrates = [];
+  let openCrateSet = Object.create(null);
+  let openCrateIndex = -1; // legacy last-opened index (kept for API compat)
+  let panelTossed = Object.create(null);
   let tableData = [null, null, null, null, null];
   let openTableBoxIndex = -1;
   let handCount = 0;
   let trayTarget = 0;
   let trayShown = 0;
+  let padTarget = 0;
+  let padShown = 0;
   let challenge = 1;
   let huntGolden = 0;
   let nodes = [];
@@ -5392,14 +5741,24 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   let crateMesh = null;
   let crateLabelMesh = null;
   let pileShadow = null;
-  let openCrateGroup = null;
-  let openShell = null;
-  let panelPivot = null;
-  let openBoxes = [];
+  let openShellMesh = null;
+  let openShellMap = []; // instance -> crate index
+  let openBoxesMesh = null;
+  let openBoxCrateList = []; // instance -> crate index
+  let openBoxIndexList = []; // instance -> box index inside that crate
+  let openVisualDirty = true;
+  let panels = [];
   let tableBodies = [];
-  let openBoxLidPivot = null;
-  let tableBoxLid = null;
   let tableChocolates = [];
+  let boxInteriorLiner = null;
+  let boxInteriorRim = null;
+  let layerSprite = null;
+  let layerTexture = null;
+  let layerTextCache = "";
+  let tearPadGroup = null;
+  let tearPadBase = null;
+  let tearPadSurface = null;
+  let padChocolates = [];
   let trayGroup = null;
   let trayBase = null;
   let trayLiner = null;
@@ -5417,6 +5776,8 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   let ghostMesh = null;
   let ghostMaterial = null;
   let ghostBoxMaterial = null;
+  let heldGroup = null;
+  let heldMesh = null;
 
   /* runtime */
   const tweens = [];
@@ -5426,13 +5787,18 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   let crateDirty = true;
   let labelDirty = true;
   let lastOpenForInstance = -1;
-  let closedOpenCrate = -1;
   let pressState = "idle"; // idle | pressing | striking | returning
   let trayState = "idle"; // idle | pressing | returning
   let trayDragging = false;
   let autoStampLeft = 0;
   let highlightTargetKey = "";
   let goldenBurstFlash = 0;
+  let heldBobPhase = 0;
+  let tableOpenLidIndex = -1;
+  let lastLayerLabel = "";
+  let openShellInstances = 0;
+  let openBoxInstances = 0;
+  let panelActiveCount = 0;
 
   const dummy = new THREE.Object3D();
   const tmpStart = new THREE.Vector3();
@@ -5637,12 +6003,36 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
         pile[i] = value;
       }
     }
-    const coreOpen = Number.isInteger(data.openCrate) ? data.openCrate : -1;
-    if (closedOpenCrate >= 0 && coreOpen !== closedOpenCrate) closedOpenCrate = -1;
-    const nextOpen = closedOpenCrate >= 0 ? -1 : coreOpen;
-    const previousOpen = openCrateIndex;
-    openCrateIndex = nextOpen;
-    if (openCrateIndex !== previousOpen) crateDirty = true;
+    /* v0.7.1: openCrates[] (fallback to the v0.7 single openCrate for
+     * transitional builds / old saves restored through v2 migration). */
+    const nextOpen = [];
+    if (Array.isArray(data.openCrates)) {
+      for (const value of data.openCrates) {
+        const index = Math.floor(Number(value));
+        if (Number.isInteger(index) && index >= 0 && index < cells.length && nextOpen.indexOf(index) < 0) {
+          nextOpen.push(index);
+        }
+      }
+    } else if (Number.isInteger(data.openCrate) && data.openCrate >= 0) {
+      nextOpen.push(data.openCrate);
+    }
+    let openChanged = nextOpen.length !== openCrates.length;
+    if (!openChanged) {
+      for (let i = 0; i < nextOpen.length; i += 1) {
+        if (nextOpen[i] !== openCrates[i]) {
+          openChanged = true;
+          break;
+        }
+      }
+    }
+    if (openChanged) {
+      crateDirty = true;
+      openVisualDirty = true;
+    }
+    openCrates = nextOpen;
+    openCrateSet = Object.create(null);
+    for (const index of openCrates) openCrateSet[index] = true;
+    openCrateIndex = openCrates.length ? openCrates[openCrates.length - 1] : -1;
     if (Array.isArray(data.table)) {
       for (let slot = 0; slot < 5; slot += 1) {
         const entry = data.table[slot];
@@ -5655,6 +6045,10 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     openTableBoxIndex = Number.isInteger(data.openTableBox) ? data.openTableBox : -1;
     handCount = Array.isArray(data.hand) ? data.hand.length : 0;
     trayTarget = data.tray && typeof data.tray === "object" ? Math.max(0, Math.floor(Number(data.tray.chocolates) || 0)) : 0;
+    padTarget =
+      data.tearPad && typeof data.tearPad === "object"
+        ? Math.max(0, Math.floor(Number(data.tearPad.wrapped) || 0))
+        : 0;
     challenge = Number(data.challenge) || 1;
     huntGolden = data.huntGolden === 1 ? 1 : 0;
     nodes = Array.isArray(data.nodes) ? data.nodes : [];
@@ -5664,8 +6058,11 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   function applyDefaults() {
     pile = freshPile();
     prevPile = pile.slice();
+    openCrates = [];
+    openCrateSet = Object.create(null);
     openCrateIndex = -1;
-    closedOpenCrate = -1;
+    panelTossed = Object.create(null);
+    openVisualDirty = true;
     data = null;
     stateRef = null;
     tableData = [null, null, null, null, null];
@@ -5673,6 +6070,8 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     handCount = 0;
     trayTarget = 0;
     trayShown = 0;
+    padTarget = 0;
+    padShown = 0;
     challenge = 1;
     huntGolden = 0;
     nodes = [];
@@ -5753,9 +6152,10 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
   function flushCrateInstances() {
     for (let i = 0; i < cells.length; i += 1) {
-      /* the open crate is drawn by the open-crate group, so its closed-crate
-       * instance is hidden; empty crates are hidden once their ghost fades. */
-      if (pile[i] > 0 && !crateFadeByIndex[i] && i !== openCrateIndex) instanceMatrixForCrate(i);
+      /* closed-crate instances are hidden while their crate is open (docs/10
+       * §3.2: opened shells replace them and persist across save/load), and
+       * once a crate empties its instance stays hidden after the ghost fade. */
+      if (pile[i] > 0 && !crateFadeByIndex[i] && !openCrateSet[i]) instanceMatrixForCrate(i);
       else hideCrateInstance(i);
     }
     crateMesh.instanceMatrix.needsUpdate = true;
@@ -5804,90 +6204,280 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   /* ------------------------------------------------------------------ *
-   * build: open crate (shell + hinged panel + 8 chocolate boxes)
+   * build: multi-open crate visuals (docs/10 §3.2)
+   *   1 InstancedMesh closed crates (crateMesh above, hidden while open),
+   *   1 InstancedMesh open shells (<=50, 5 boards + dark inner lining),
+   *   1 InstancedMesh of all open-crate chocolate boxes (<=400) with
+   *   instanceId -> {crateIndex, boxIndex}, plus a small pooled set of
+   *   scripted ballistic side panels that fly off when a crate is opened.
    * ------------------------------------------------------------------ */
 
-  function buildOpenCrate() {
-    openCrateGroup = new THREE.Group();
-    openCrateGroup.name = "openCrate";
-    openCrateGroup.visible = false;
-
-    openShell = new THREE.InstancedMesh(MAT.box(1, 1, 1), MAT.get("wood"), 5);
-    openShell.frustumCulled = false;
-    openShell.raycast = () => {};
-    const d = crateSize.d;
-    const h = crateSize.h;
-    const w = crateSize.w;
-    const boards = [
-      { x: 0, y: -h / 2 + 0.015, z: 0, sx: d - 0.02, sy: 0.03, sz: w - 0.02 },
-      { x: 0, y: h / 2 - 0.015, z: 0, sx: d - 0.02, sy: 0.03, sz: w - 0.02 },
-      { x: -d / 2 + 0.015, y: 0, z: 0, sx: 0.03, sy: h, sz: w },
-      { x: 0, y: 0, z: -w / 2 + 0.015, sx: d, sy: h, sz: 0.03 },
-      { x: 0, y: 0, z: w / 2 - 0.015, sx: d, sy: h, sz: 0.03 },
+  function addQuad(target, a, b, c, d, normal, color) {
+    /* a,b,c,d = four corners in counter-clockwise order; non-indexed triangles
+     * keep the shell a single BufferGeometry for one InstancedMesh. */
+    const verts = [a, b, c, a, c, d];
+    const uvs = [
+      [0, 0],
+      [0, 1],
+      [1, 1],
+      [0, 0],
+      [1, 1],
+      [1, 0],
     ];
-    for (let i = 0; i < boards.length; i += 1) {
-      const board = boards[i];
-      dummy.position.set(board.x, board.y, board.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(board.sx, board.sy, board.sz);
-      dummy.updateMatrix();
-      openShell.setMatrixAt(i, dummy.matrix);
+    for (let i = 0; i < 6; i += 1) {
+      target.positions.push(verts[i][0], verts[i][1], verts[i][2]);
+      target.normals.push(normal[0], normal[1], normal[2]);
+      target.uvs.push(uvs[i][0], uvs[i][1]);
+      target.colors.push(color[0], color[1], color[2]);
     }
-    openShell.instanceMatrix.needsUpdate = true;
-    openCrateGroup.add(openShell);
+  }
 
-    /* hinged side panel: pried on its +z edge and swung out toward the room
-     * (+x/+z) so it never eclipses the boxes when the player stands at the pile
-     * front (+x side). */
-    panelPivot = new THREE.Group();
-    panelPivot.position.set(d / 2 - 0.02, 0, w / 2 - 0.02);
-    const panel = new THREE.Mesh(MAT.box(0.03, h - 0.06, w - 0.04), MAT.get("woodDark"));
-    panel.position.set(0, 0, -(w - 0.04) / 2);
-    panel.raycast = () => {};
-    panelPivot.add(panel);
-    openCrateGroup.add(panelPivot);
+  function buildOpenShellGeometry() {
+    const hx = crateSize.d / 2;
+    const hy = crateSize.h / 2;
+    const hz = crateSize.w / 2;
+    const t = 0.03;
+    const wood = [1, 1, 1];
+    const dark = [0.19, 0.14, 0.1];
+    const cut = [0.72, 0.6, 0.46];
+    const target = { positions: [], normals: [], uvs: [], colors: [] };
+    /* outer boards (no +x face: that is the pried-open front) */
+    addQuad(target, [-hx, -hy, -hz], [hx, -hy, -hz], [hx, -hy, hz], [-hx, -hy, hz], [0, -1, 0], wood);
+    addQuad(target, [-hx, hy, hz], [hx, hy, hz], [hx, hy, -hz], [-hx, hy, -hz], [0, 1, 0], wood);
+    addQuad(target, [-hx, -hy, hz], [-hx, hy, hz], [-hx, hy, -hz], [-hx, -hy, -hz], [-1, 0, 0], wood);
+    addQuad(target, [-hx, -hy, -hz], [-hx, hy, -hz], [hx, hy, -hz], [hx, -hy, -hz], [0, 0, -1], wood);
+    addQuad(target, [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz], [-hx, -hy, hz], [0, 0, 1], wood);
+    /* dark inner lining faces (normals point into the cavity) */
+    addQuad(target, [-hx + t, -hy + t, hz - t], [hx - t, -hy + t, hz - t], [hx - t, -hy + t, -hz + t], [-hx + t, -hy + t, -hz + t], [0, 1, 0], dark);
+    addQuad(target, [-hx + t, hy - t, -hz + t], [hx - t, hy - t, -hz + t], [hx - t, hy - t, hz - t], [-hx + t, hy - t, hz - t], [0, -1, 0], dark);
+    addQuad(target, [-hx + t, -hy + t, -hz + t], [-hx + t, hy - t, -hz + t], [-hx + t, hy - t, hz - t], [-hx + t, -hy + t, hz - t], [1, 0, 0], dark);
+    addQuad(target, [hx - t, -hy + t, -hz + t], [hx - t, hy - t, -hz + t], [hx - t, hy - t, hz - t], [hx - t, -hy + t, hz - t], [-1, 0, 0], dark);
+    /* thin cut edges around the open front */
+    addQuad(target, [hx, hy, -hz], [hx, hy, hz], [hx, hy - t, hz], [hx, hy - t, -hz], [1, 0, 0], cut);
+    addQuad(target, [hx, -hy + t, hz], [hx, -hy + t, -hz], [hx, -hy, -hz], [hx, -hy, hz], [1, 0, 0], cut);
+    addQuad(target, [hx, -hy + t, -hz], [hx, hy - t, -hz], [hx, hy, -hz], [hx, -hy, -hz], [1, 0, 0], cut);
+    addQuad(target, [hx, -hy, hz], [hx, hy, hz], [hx, hy - t, hz], [hx, -hy + t, hz], [1, 0, 0], cut);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(target.positions, 3));
+    geometry.setAttribute("normal", new THREE.Float32BufferAttribute(target.normals, 3));
+    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(target.uvs, 2));
+    geometry.setAttribute("color", new THREE.Float32BufferAttribute(target.colors, 3));
+    return geometry;
+  }
 
-    /* 8 chocolate boxes, 2 (x) x 2 (z) x 2 (y) */
-    const boxGeometry = MAT.box(BOX.d, BOX.h, BOX.w);
-    const boxMaterial = MAT.get("chocolateBox");
-    openBoxes = [];
-    for (let layer = 0; layer < 2; layer += 1) {
-      for (let bx = 0; bx < 2; bx += 1) {
-        for (let bz = 0; bz < 2; bz += 1) {
-          const boxIndex = layer * 4 + bx * 2 + bz;
-          const mesh = new THREE.Mesh(boxGeometry, boxMaterial);
-          mesh.position.set(
-            (bx === 0 ? -1 : 1) * (BOX.d / 2 + 0.005),
-            -h / 2 + 0.03 + BOX.h / 2 + layer * (BOX.h + 0.005),
-            (bz === 0 ? -1 : 1) * (BOX.w / 2 + 0.005)
-          );
-          mesh.userData.type = "crate-box";
-          mesh.userData.crateIndex = -1;
-          mesh.userData.boxIndex = boxIndex;
-          mesh.userData.index = boxIndex;
-          mesh.visible = false;
-          openCrateGroup.add(mesh);
-          openBoxes.push(mesh);
+  function openBoxLocalPosition(boxIndex, out) {
+    /* 8 chocolate boxes in a 2 (x) x 2 (z) x 2 (y) stack; boxIndex order is
+     * layer*4 + bx*2 + bz (the same order the v0.7 rig used). */
+    const layer = boxIndex >= 4 ? 1 : 0;
+    const rem = boxIndex % 4;
+    const bx = rem >= 2 ? 1 : 0;
+    const bz = rem % 2;
+    out.set(
+      (bx === 0 ? -1 : 1) * (BOX.d / 2 + 0.005),
+      -crateSize.h / 2 + 0.03 + BOX.h / 2 + layer * (BOX.h + 0.005),
+      (bz === 0 ? -1 : 1) * (BOX.w / 2 + 0.005)
+    );
+    return out;
+  }
+
+  function hideInstancedSlot(mesh, index) {
+    dummy.position.set(0, -80, 0);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(0.001, 0.001, 0.001);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(index, dummy.matrix);
+  }
+
+  function buildOpenVisuals() {
+    const shellGeometry = buildOpenShellGeometry();
+    const shellMaterial = new THREE.MeshLambertMaterial({
+      map: MAT.repeated("wood", 1, 1),
+      vertexColors: true,
+    });
+    openShellMesh = new THREE.InstancedMesh(shellGeometry, shellMaterial, OPEN_SHELL_CAP);
+    openShellMesh.name = "openCrateShells";
+    openShellMesh.frustumCulled = false;
+    openShellMesh.raycast = () => {};
+    openShellMesh.visible = false;
+    openShellMesh.count = 0;
+    scene.add(openShellMesh);
+
+    openBoxesMesh = new THREE.InstancedMesh(
+      MAT.box(BOX.d, BOX.h, BOX.w),
+      MAT.get("chocolateBox"),
+      OPEN_BOX_CAP
+    );
+    openBoxesMesh.name = "openCrateBoxes";
+    openBoxesMesh.userData.type = "crate-box";
+    openBoxesMesh.userData.instancedOpenBoxes = true;
+    openBoxesMesh.frustumCulled = false;
+    openBoxesMesh.visible = false;
+    openBoxesMesh.count = 0;
+    const color = new THREE.Color();
+    for (let i = 0; i < OPEN_BOX_CAP; i += 1) {
+      const shade = 0.88 + ((i * 29) % 13) / 100;
+      color.setRGB(shade, shade * 0.96, shade * 0.9);
+      openBoxesMesh.setColorAt(i, color);
+      hideInstancedSlot(openBoxesMesh, i);
+    }
+    openBoxesMesh.instanceMatrix.needsUpdate = true;
+    if (openBoxesMesh.instanceColor) openBoxesMesh.instanceColor.needsUpdate = true;
+    scene.add(openBoxesMesh);
+
+    /* pooled side panels: scripted ballistic toss + fade, never a physics engine */
+    panels = [];
+    const panelGeometry = MAT.box(0.03, crateSize.h - 0.06, crateSize.w - 0.04);
+    for (let i = 0; i < PANEL_POOL; i += 1) {
+      const material = MAT.clone("woodDark", { transparent: true, opacity: 1, depthWrite: false });
+      const mesh = new THREE.Mesh(panelGeometry, material);
+      mesh.name = "tossPanel" + i;
+      mesh.visible = false;
+      mesh.raycast = () => {};
+      mesh.renderOrder = 3;
+      scene.add(mesh);
+      panels.push({
+        mesh,
+        material,
+        active: false,
+        age: 0,
+        velocity: new THREE.Vector3(),
+        spin: new THREE.Vector3(),
+      });
+    }
+  }
+
+  function syncOpenVisuals() {
+    if (!openShellMesh || !openBoxesMesh) return;
+    let shellCount = 0;
+    openShellMap = [];
+    for (const index of openCrates) {
+      if (!(pile[index] > 0) || crateFadeByIndex[index]) continue;
+      if (shellCount >= OPEN_SHELL_CAP) break;
+      const center = centers[index];
+      dummy.position.set(center.x, center.y, center.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      openShellMesh.setMatrixAt(shellCount, dummy.matrix);
+      openShellMap[shellCount] = index;
+      shellCount += 1;
+    }
+    for (let i = shellCount; i < OPEN_SHELL_CAP; i += 1) hideInstancedSlot(openShellMesh, i);
+    openShellMesh.count = shellCount;
+    openShellMesh.visible = shellCount > 0;
+    openShellMesh.instanceMatrix.needsUpdate = true;
+    openShellInstances = shellCount;
+
+    let boxCount = 0;
+    openBoxCrateList = [];
+    openBoxIndexList = [];
+    for (const index of openCrates) {
+      const boxesLeft = Math.max(0, Math.min(8, pile[index] || 0));
+      if (boxesLeft <= 0) continue;
+      const center = centers[index];
+      for (let boxIndex = 0; boxIndex < boxesLeft && boxCount < OPEN_BOX_CAP; boxIndex += 1) {
+        openBoxLocalPosition(boxIndex, tmpVec);
+        dummy.position.set(center.x + tmpVec.x, center.y + tmpVec.y, center.z + tmpVec.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        openBoxesMesh.setMatrixAt(boxCount, dummy.matrix);
+        openBoxCrateList[boxCount] = index;
+        openBoxIndexList[boxCount] = boxIndex;
+        boxCount += 1;
+      }
+    }
+    for (let i = boxCount; i < OPEN_BOX_CAP; i += 1) hideInstancedSlot(openBoxesMesh, i);
+    openBoxesMesh.count = boxCount;
+    openBoxesMesh.visible = boxCount > 0;
+    openBoxesMesh.instanceMatrix.needsUpdate = true;
+    openBoxInstances = boxCount;
+    openVisualDirty = false;
+  }
+
+  /* Toss one pooled side panel for a crate that just opened. The motion is a
+   * scripted ballistic arc + rotation; later it fades and is recycled. */
+  function tossPanelsForOpen(index) {
+    if (!built || !Number.isInteger(index) || index < 0 || index >= cells.length) return false;
+    if (!(pile[index] > 0)) return false;
+    if (!panels.length) return false;
+    let panel = null;
+    for (const entry of panels) {
+      if (!entry.active) {
+        panel = entry;
+        break;
+      }
+    }
+    if (!panel) {
+      panel = panels[0];
+      let age = -1;
+      for (const entry of panels) {
+        if (entry.age > age && entry.active) {
+          age = entry.age;
+          panel = entry;
         }
       }
     }
-
-    scene.add(openCrateGroup);
-  }
-
-  function positionOpenCrate(index) {
+    if (!panel) return false;
     const center = centers[index];
-    openCrateGroup.position.set(center.x, center.y, center.z);
-    for (const mesh of openBoxes) mesh.userData.crateIndex = index;
+    panel.active = true;
+    panel.age = 0;
+    panel.mesh.visible = true;
+    panel.mesh.position.set(center.x + crateSize.d / 2 + 0.03, center.y + 0.02, center.z);
+    panel.mesh.rotation.set(0, 0, 0);
+    panel.velocity.set(1.2 + Math.random() * 0.9, 1.4 + Math.random() * 0.9, (Math.random() - 0.5) * 0.8);
+    panel.spin.set((Math.random() - 0.5) * 7, (Math.random() - 0.5) * 11, (Math.random() - 0.5) * 7);
+    panel.material.opacity = 1;
+    panelActiveCount += 1;
+    return true;
   }
 
-  function syncOpenCrateBoxes() {
-    const remaining = openCrateIndex >= 0 ? pile[openCrateIndex] || 0 : 0;
-    for (const mesh of openBoxes) {
-      if (mesh.userData.animating) continue;
-      const boxIndex = mesh.userData.boxIndex;
-      mesh.visible = openCrateIndex >= 0 && boxIndex < remaining;
+  function updatePanels(dt) {
+    if (!panels.length) return;
+    const tossSeconds = PANEL_TOSS_MS / 1000;
+    const fadeSeconds = PANEL_FADE_MS / 1000;
+    let active = 0;
+    for (const panel of panels) {
+      if (!panel.active) continue;
+      active += 1;
+      panel.age += dt;
+      const mesh = panel.mesh;
+      if (mesh.position.y > 0.032) {
+        panel.velocity.y -= 9.8 * dt;
+        mesh.position.addScaledVector(panel.velocity, dt);
+        mesh.rotation.x += panel.spin.x * dt;
+        mesh.rotation.y += panel.spin.y * dt;
+        mesh.rotation.z += panel.spin.z * dt;
+        if (mesh.position.y <= 0.032) {
+          mesh.position.y = 0.032;
+          panel.velocity.y = Math.abs(panel.velocity.y) * 0.26;
+          panel.velocity.x *= 0.45;
+          panel.velocity.z *= 0.45;
+          panel.spin.multiplyScalar(0.35);
+        }
+      } else {
+        panel.velocity.y -= 9.8 * dt;
+        panel.velocity.multiplyScalar(Math.max(0, 1 - dt * 5));
+        mesh.position.addScaledVector(panel.velocity, dt);
+        if (mesh.position.y < 0.032) {
+          mesh.position.y = 0.032;
+          panel.velocity.y = 0;
+          panel.velocity.x *= 0.8;
+          panel.velocity.z *= 0.8;
+        }
+        mesh.rotation.x += panel.spin.x * dt * 0.2;
+        mesh.rotation.z += panel.spin.z * dt * 0.2;
+      }
+      if (panel.age > tossSeconds) {
+        panel.material.opacity = Math.max(0, 1 - (panel.age - tossSeconds) / fadeSeconds);
+      }
+      if (panel.age >= tossSeconds + fadeSeconds) {
+        panel.active = false;
+        panel.mesh.visible = false;
+        panel.material.opacity = 1;
+      }
     }
+    panelActiveCount = active;
   }
 
   /* ------------------------------------------------------------------ *
@@ -5918,6 +6508,20 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       tableBodies.push(body);
     }
 
+    /* one reusable opened interior: paper liner + raised rim + dividers (docs/10
+     * §3.3) so the open box is a lined tray instead of a dark blob. */
+    boxInteriorLiner = new THREE.Mesh(MAT.box(BOX.w - 0.05, 0.012, BOX.d - 0.05), MAT.get("boxLiner"));
+    boxInteriorLiner.visible = false;
+    boxInteriorLiner.raycast = () => {};
+    scene.add(boxInteriorLiner);
+
+    boxInteriorRim = new THREE.InstancedMesh(MAT.box(1, 1, 1), MAT.get("padding"), 6);
+    boxInteriorRim.name = "tableBoxInterior";
+    boxInteriorRim.frustumCulled = false;
+    boxInteriorRim.raycast = () => {};
+    boxInteriorRim.visible = false;
+    scene.add(boxInteriorRim);
+
     /* one reusable opened lid, hinged on the far (+z) edge so it opens away
      * from the player and never covers the six top-layer chocolates */
     openBoxLidPivot = new THREE.Group();
@@ -5928,18 +6532,58 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     openBoxLidPivot.add(tableBoxLid);
     scene.add(openBoxLidPivot);
 
-    /* 6 chocolates of the open box's top layer (3 x 2) */
-    const chocoGeometry = MAT.box(CHOCO.w, CHOCO.h, CHOCO.d);
-    const chocoMaterial = MAT.get("chocolate");
+    /* top-layer indicator: a small billboard showing LAYER n/10 */
+    layerTexture = MAT.canvasTexture(256, 64, (ctx, w, h) => {
+      paintLayerLabel(ctx, w, h, "LAYER 1/10");
+    });
+    const layerMaterial = new THREE.SpriteMaterial({
+      map: layerTexture,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.95,
+    });
+    layerSprite = new THREE.Sprite(layerMaterial);
+    layerSprite.scale.set(0.54, 0.135, 1);
+    layerSprite.visible = false;
+    layerSprite.renderOrder = 5;
+    layerSprite.raycast = () => {};
+    scene.add(layerSprite);
+
+    /* 6 WRAPPED chocolates of the open box's top layer (3 x 2, docs/10 §3.3) */
+    const chocoGeometry = MAT.box(CHOCO.w * 1.12, CHOCO.h * 1.5, CHOCO.d * 1.12);
+    const chocoMaterial = MAT.get("wrappedChocolate");
     for (let i = 0; i < 6; i += 1) {
       const mesh = new THREE.Mesh(chocoGeometry, chocoMaterial);
       mesh.userData.type = "chocolate";
       mesh.userData.slot = -1;
       mesh.userData.index = i;
+      mesh.userData.wrapped = true;
       mesh.visible = false;
       scene.add(mesh);
       tableChocolates.push(mesh);
     }
+  }
+
+  function paintLayerLabel(ctx, w, h, text) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = "rgba(10,12,16,0.82)";
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "rgba(255,215,106,0.9)";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(3, 3, w - 6, h - 6);
+    ctx.fillStyle = "#ffd76a";
+    ctx.font = "700 30px 'Segoe UI', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, w / 2, h / 2 + 1);
+  }
+
+  function setLayerLabel(text) {
+    if (text === lastLayerLabel) return;
+    lastLayerLabel = text;
+    if (!layerTexture || !layerTexture.image || typeof layerTexture.image.getContext !== "function") return;
+    paintLayerLabel(layerTexture.image.getContext("2d"), layerTexture.image.width, layerTexture.image.height, text);
+    layerTexture.needsUpdate = true;
   }
 
   function layerVisibleCount(chocolates) {
@@ -5952,10 +6596,14 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     return 10 - Math.ceil(chocolates / 6);
   }
 
+  function tableBoxTop() {
+    return tableTop() + BOX.h;
+  }
+
   function positionTableChocolates(slot) {
     const body = tableBodies[slot];
     const entry = tableData[slot];
-    const top = tableTop() + BOX.h + 0.012;
+    const top = tableBoxTop() + 0.026;
     const visible = entry && openTableBoxIndex === slot ? layerVisibleCount(entry.chocolates) : 0;
     for (let i = 0; i < tableChocolates.length; i += 1) {
       const mesh = tableChocolates[i];
@@ -5966,11 +6614,38 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       const col = i % 3;
       const row = Math.floor(i / 3);
       mesh.position.set(
-        body.position.x + (col - 1) * (CHOCO.w + 0.004),
+        body.position.x + (col - 1) * (CHOCO.w + 0.006),
         top,
-        body.position.z + (row - 0.5) * (CHOCO.d + 0.008)
+        body.position.z + (row - 0.5) * (CHOCO.d + 0.01)
       );
       mesh.rotation.set(0, 0, 0);
+    }
+  }
+
+  function positionBoxInterior(slot) {
+    const body = tableBodies[slot];
+    const top = tableBoxTop();
+    if (boxInteriorLiner) {
+      boxInteriorLiner.position.set(body.position.x, top + 0.006, body.position.z);
+    }
+    if (boxInteriorRim) {
+      const specs = [
+        { x: body.position.x, z: body.position.z + BOX.d / 2 - 0.03, sx: BOX.w - 0.04, sz: 0.03, sy: 0.05 },
+        { x: body.position.x, z: body.position.z - BOX.d / 2 + 0.03, sx: BOX.w - 0.04, sz: 0.03, sy: 0.05 },
+        { x: body.position.x + BOX.w / 2 - 0.025, z: body.position.z, sx: 0.04, sz: BOX.d - 0.04, sy: 0.05 },
+        { x: body.position.x - BOX.w / 2 + 0.025, z: body.position.z, sx: 0.04, sz: BOX.d - 0.04, sy: 0.05 },
+        { x: body.position.x - BOX.w / 6, z: body.position.z, sx: 0.02, sz: BOX.d - 0.08, sy: 0.022 },
+        { x: body.position.x + BOX.w / 6, z: body.position.z, sx: 0.02, sz: BOX.d - 0.08, sy: 0.022 },
+      ];
+      for (let i = 0; i < specs.length; i += 1) {
+        const spec = specs[i];
+        dummy.position.set(spec.x, top + 0.026, spec.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(spec.sx, spec.sy, spec.sz);
+        dummy.updateMatrix();
+        boxInteriorRim.setMatrixAt(i, dummy.matrix);
+      }
+      boxInteriorRim.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -5988,13 +6663,26 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     const open = openTableBoxIndex;
     if (open >= 0 && tableData[open] && open < 5) {
       const body = tableBodies[open];
+      const entry = tableData[open];
+      positionBoxInterior(open);
+      if (boxInteriorLiner) boxInteriorLiner.visible = true;
+      if (boxInteriorRim) boxInteriorRim.visible = true;
       openBoxLidPivot.visible = true;
-      openBoxLidPivot.position.set(body.position.x, tableTop() + BOX.h + 0.002, body.position.z + BOX.d / 2);
+      openBoxLidPivot.position.set(body.position.x, tableBoxTop() + 0.002, body.position.z + BOX.d / 2);
       openBoxLidPivot.rotation.set(0, 0, 0);
       openBoxLidPivot.rotation.x = 1.8;
+      if (layerSprite) {
+        const layerNo = layerIndex(entry.chocolates) + 1;
+        setLayerLabel("LAYER " + Math.max(1, layerNo) + "/10");
+        layerSprite.visible = true;
+        layerSprite.position.set(body.position.x, tableBoxTop() + 0.34, body.position.z);
+      }
       positionTableChocolates(open);
     } else {
       openBoxLidPivot.visible = false;
+      if (boxInteriorLiner) boxInteriorLiner.visible = false;
+      if (boxInteriorRim) boxInteriorRim.visible = false;
+      if (layerSprite) layerSprite.visible = false;
       for (const mesh of tableChocolates) {
         mesh.visible = false;
         mesh.userData.slot = -1;
@@ -6053,12 +6741,12 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     trayChocoMesh = new THREE.InstancedMesh(
       MAT.box(CHOCO.w, CHOCO.h, CHOCO.d),
       MAT.get("chocolate"),
-      24
+      TRAY_CAPACITY
     );
     trayChocoMesh.name = "trayChocolates";
     trayChocoMesh.frustumCulled = false;
     trayChocoMesh.raycast = () => {};
-    for (let i = 0; i < 24; i += 1) {
+    for (let i = 0; i < TRAY_CAPACITY; i += 1) {
       dummy.position.set(0, -80, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
@@ -6069,18 +6757,21 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   function updateTrayChocolateInstances() {
+    const capacity = TRAY_CAPACITY;
     const shown = Math.round(trayShown);
-    for (let i = 0; i < 24; i += 1) {
-      const col = i % 6;
-      const row = Math.floor(i / 6);
+    const colStep = 0.108;
+    const rowStep = 0.1;
+    for (let i = 0; i < capacity; i += 1) {
+      const col = i % TRAY_COLS;
+      const row = Math.floor(i / TRAY_COLS);
       if (i >= shown) {
         dummy.position.set(0, -80, 0);
         dummy.scale.set(0.001, 0.001, 0.001);
       } else {
         dummy.position.set(
-          (col - 2.5) * 0.108,
+          (col - (TRAY_COLS - 1) / 2) * colStep,
           0.06,
-          (row - 1.5) * 0.1
+          (row - (TRAY_ROWS - 1) / 2) * rowStep
         );
         dummy.scale.set(1, 1, 1);
       }
@@ -6092,6 +6783,177 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     trayChocoMesh.visible = shown > 0;
     trayChocoMesh.position.set(trayGroup.position.x, trayGroup.position.y, trayGroup.position.z);
     trayChocoMesh.rotation.set(0, 0, 0);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * build: independent tear pad (docs/10 §2) - felt pad + upturned rim on the
+   * table with up to 12 WRAPPED chocolates (silver/multicolour) ready to
+   * unwrap. Targets: 'tear-pad' (body) and 'wrapped-chocolate' (each choco).
+   * ------------------------------------------------------------------ */
+
+  function buildTearPad() {
+    tearPadGroup = new THREE.Group();
+    tearPadGroup.name = "tearPad";
+    tearPadGroup.position.set(TEAR_PAD.x, tableTop(), TEAR_PAD.z);
+    tearPadGroup.userData.type = "tear-pad";
+
+    tearPadBase = new THREE.Mesh(MAT.box(PAD.w, PAD.h, PAD.d), MAT.get("felt"));
+    tearPadBase.position.y = PAD.h / 2;
+    tearPadBase.userData.type = "tear-pad";
+    tearPadBase.userData.id = "tear-pad";
+    tearPadGroup.add(tearPadBase);
+
+    tearPadSurface = new THREE.Mesh(MAT.box(PAD.w - 0.05, 0.006, PAD.d - 0.05), MAT.get("boxLiner"));
+    tearPadSurface.position.y = PAD.h + 0.003;
+    tearPadSurface.userData.type = "tear-pad";
+    tearPadSurface.raycast = () => {};
+    tearPadGroup.add(tearPadSurface);
+
+    /* low stitched rim so the pad reads as a tray to unwrap on */
+    const rim = new THREE.InstancedMesh(MAT.box(1, 1, 1), MAT.get("felt"), 4);
+    const rimSpecs = [
+      { x: 0, z: PAD.d / 2 - 0.012, sx: PAD.w, sz: 0.024, sy: 0.045 },
+      { x: 0, z: -PAD.d / 2 + 0.012, sx: PAD.w, sz: 0.024, sy: 0.045 },
+      { x: PAD.w / 2 - 0.012, z: 0, sx: 0.024, sz: PAD.d, sy: 0.045 },
+      { x: -PAD.w / 2 + 0.012, z: 0, sx: 0.024, sz: PAD.d, sy: 0.045 },
+    ];
+    for (let i = 0; i < rimSpecs.length; i += 1) {
+      const spec = rimSpecs[i];
+      dummy.position.set(spec.x, 0.028, spec.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(spec.sx, spec.sy, spec.sz);
+      dummy.updateMatrix();
+      rim.setMatrixAt(i, dummy.matrix);
+    }
+    rim.instanceMatrix.needsUpdate = true;
+    rim.raycast = () => {};
+    rim.userData.type = "tear-pad";
+    tearPadGroup.add(rim);
+
+    /* wardrobe of wrapped chocolates; each is an individual target carrying
+     * userData.slot/index as frozen for interaction (<= 12 visible) */
+    padChocolates = [];
+    const padChocoGeometry = MAT.box(CHOCO.w * 1.12, CHOCO.h * 1.5, CHOCO.d * 1.12);
+    const padChocoMaterial = MAT.get("wrappedChocolate");
+    for (let i = 0; i < TEAR_PAD.capacity; i += 1) {
+      const mesh = new THREE.Mesh(padChocoGeometry, padChocoMaterial);
+      const col = i % PAD_COLS;
+      const row = Math.floor(i / PAD_COLS);
+      mesh.position.set(
+        (col - (PAD_COLS - 1) / 2) * (CHOCO.w + 0.012),
+        PAD.h + 0.016,
+        (row - (PAD_ROWS - 1) / 2) * (CHOCO.d + 0.012)
+      );
+      mesh.rotation.y = (col % 2 === 0 ? 1 : -1) * 0.06;
+      mesh.userData.type = "wrapped-chocolate";
+      mesh.userData.slot = i;
+      mesh.userData.index = i;
+      mesh.visible = false;
+      tearPadGroup.add(mesh);
+      padChocolates.push(mesh);
+    }
+
+    scene.add(tearPadGroup);
+  }
+
+  function updatePadVisuals() {
+    const capacity = padChocolates.length;
+    const shown = clamp(Math.round(padShown), 0, Math.min(capacity, TEAR_PAD.capacity));
+    for (let i = 0; i < capacity; i += 1) {
+      const mesh = padChocolates[i];
+      mesh.visible = i < shown;
+      if (mesh.visible) {
+        mesh.userData.type = "wrapped-chocolate";
+        mesh.userData.slot = i;
+        mesh.userData.index = i;
+      } else {
+        mesh.userData.slot = -1;
+        mesh.userData.index = -1;
+      }
+    }
+  }
+
+  function setPadCount(n) {
+    padTarget = clamp(Math.floor(Number(n) || 0), 0, TEAR_PAD.capacity);
+    padShown = padTarget;
+    updatePadVisuals();
+    return true;
+  }
+
+  function getTearPadObject() {
+    return tearPadGroup;
+  }
+
+  function getTearPadPosition() {
+    if (!tearPadGroup) return null;
+    return { x: tearPadGroup.position.x, y: tearPadGroup.position.y, z: tearPadGroup.position.z };
+  }
+
+  /* ------------------------------------------------------------------ *
+   * build: held chocolate boxes (camera hint, no raycast, 0-3 stacked)
+   * ------------------------------------------------------------------ */
+
+  function buildHeldBoxes() {
+    heldGroup = new THREE.Group();
+    heldGroup.name = "heldBoxes";
+    heldGroup.visible = false;
+    const geometry = MAT.box(0.22, 0.14, 0.17);
+    const material = MAT.get("chocolateBox");
+    heldMesh = new THREE.InstancedMesh(geometry, material, 3);
+    heldMesh.name = "heldBoxesMesh";
+    heldMesh.frustumCulled = false;
+    heldMesh.raycast = () => {};
+    for (let i = 0; i < 3; i += 1) {
+      dummy.position.set(0, -i * 0.145, 0);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      heldMesh.setMatrixAt(i, dummy.matrix);
+    }
+    heldMesh.instanceMatrix.needsUpdate = true;
+    heldMesh.count = 0;
+    heldGroup.add(heldMesh);
+    if (GW.world.scene) GW.world.scene.add(heldGroup);
+    else if (scene) scene.add(heldGroup);
+  }
+
+  function setHandCount(n) {
+    handCount = clamp(Math.floor(Number(n) || 0), 0, 3);
+    if (heldMesh) heldMesh.count = handCount;
+    if (heldGroup) heldGroup.visible = handCount > 0;
+    return true;
+  }
+
+  function getHeldState() {
+    return {
+      count: handCount,
+      visible: !!(heldGroup && heldGroup.visible && handCount > 0),
+      capacity: (T.hand && T.hand.stackCapacity) || 3,
+      baseCapacity: (T.hand && T.hand.baseCapacity) || 1,
+    };
+  }
+
+  function updateHeldBoxes(dt) {
+    if (!heldGroup || !heldMesh) return;
+    const camera = GW.world.camera;
+    const count = clamp(handCount, 0, 3);
+    heldGroup.visible = count > 0;
+    heldMesh.count = count;
+    if (!camera || count <= 0) return;
+    heldBobPhase += dt;
+    const bob = Math.sin(heldBobPhase * 2.1) * 0.006;
+    camera.updateMatrixWorld();
+    tmpVec.set(0.17, -0.31 + bob, -0.52).applyQuaternion(camera.quaternion);
+    heldGroup.position.copy(camera.position).add(tmpVec);
+    heldGroup.quaternion.copy(camera.quaternion);
+    for (let i = 0; i < 3; i += 1) {
+      dummy.position.set(0.012 * (i % 2 === 0 ? 1 : -1), -i * 0.145 + (1 - i) * 0.004, i * 0.006);
+      dummy.rotation.set(0, (i - 1) * 0.06, i % 2 === 0 ? 0.035 : -0.03);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      heldMesh.setMatrixAt(i, dummy.matrix);
+    }
+    heldMesh.instanceMatrix.needsUpdate = true;
   }
 
   /* ------------------------------------------------------------------ *
@@ -6234,9 +7096,8 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     crateFadeByIndex[index] = true;
     crateFades.push({ index, age: 0, colliderRemoved: false });
     crateDirty = true;
-    if (openCrateGroup.visible && openCrateIndex === index) {
-      openCrateGroup.visible = false;
-    }
+    openVisualDirty = true;
+    delete panelTossed[index];
     if (GW.world.fx && GW.world.fx.burst) {
       const center = centers[index];
       GW.world.fx.burst("woodchips", new THREE.Vector3(center.x, center.y, center.z), 16, 0.02);
@@ -6244,111 +7105,91 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     return true;
   }
 
+  function addOpenCrateVisual(index) {
+    if (openCrateSet[index]) return false;
+    openCrates.push(index);
+    openCrateSet[index] = true;
+    openCrateIndex = index;
+    crateDirty = true;
+    openVisualDirty = true;
+    return true;
+  }
+
   function openCrate(index) {
     refreshFromState();
     if (!Number.isInteger(index) || index < 0 || index >= cells.length) return false;
     if (pile[index] <= 0) return false;
-    const wasOpen = openCrateIndex;
-    closedOpenCrate = -1;
+    const already = !!openCrateSet[index];
+    if (!already) addOpenCrateVisual(index);
     openCrateIndex = index;
-    crateDirty = true;
-    positionOpenCrate(index);
-    openCrateGroup.visible = true;
-    syncOpenCrateBoxes();
-    if (panelPivot) panelPivot.rotation.y = 0;
+    /* one scripted panel toss per opening action (docs/10 §3.2); restored
+     * saves show shells only and never re-toss panels */
+    if (!panelTossed[index]) {
+      panelTossed[index] = true;
+      tossPanelsForOpen(index);
+    }
     if (GW.world.fx && GW.world.fx.burst) {
       const center = centers[index];
-      GW.world.fx.burst("woodchips", new THREE.Vector3(center.x, center.y + crateSize.h / 2, center.z), 14, center.y - crateSize.h / 2 + 0.02);
+      GW.world.fx.burst(
+        "woodchips",
+        new THREE.Vector3(center.x + crateSize.d / 2, center.y + crateSize.h / 2, center.z),
+        12,
+        0.02
+      );
     }
-    if (wasOpen !== index && panelPivot) {
-      tween(scaled(getActionDuration("pry")), (k) => {
-        if (!panelPivot) return;
-        panelPivot.rotation.y = -PANEL_OPEN_ANGLE * k;
-        if (Math.random() < 0.08 && GW.world.fx && GW.world.fx.burst) {
-          const center = centers[index];
-          GW.world.fx.burst("woodchips", new THREE.Vector3(center.x + 0.4, center.y, center.z), 2, 0.02);
-        }
-      }, null, "outBack");
-    } else if (panelPivot) {
-      panelPivot.rotation.y = -PANEL_OPEN_ANGLE;
-    }
+    syncOpenVisuals();
     return true;
   }
 
-  function closeCrate() {
-    if (openCrateIndex < 0) return false;
-    closedOpenCrate = openCrateIndex;
-    openCrateIndex = -1;
-    crateDirty = true;
-    if (panelPivot && Math.abs(panelPivot.rotation.y) > 0.05) {
-      const from = panelPivot.rotation.y;
-      tween(scaled(220), (k) => {
-        if (panelPivot) panelPivot.rotation.y = from * (1 - k);
-      }, () => {
-        if (openCrateGroup && openCrateIndex < 0) openCrateGroup.visible = false;
-      }, "inCubic");
-    } else if (openCrateGroup) {
-      openCrateGroup.visible = false;
+  /* v0.7.1 has no close action (pried panels are gone for good); keep the old
+   * API as a visual-only helper so any stale caller cannot crash. */
+  function closeCrate(index) {
+    refreshFromState();
+    if (!openCrates.length) return false;
+    let removed = false;
+    if (Number.isInteger(index)) {
+      if (openCrateSet[index]) {
+        openCrates = openCrates.filter((value) => value !== index);
+        delete openCrateSet[index];
+        delete panelTossed[index];
+        removed = true;
+      }
+    } else {
+      openCrates = [];
+      openCrateSet = Object.create(null);
+      removed = true;
     }
-    return true;
+    if (removed) {
+      openCrateIndex = openCrates.length ? openCrates[openCrates.length - 1] : -1;
+      crateDirty = true;
+      openVisualDirty = true;
+      syncOpenVisuals();
+    }
+    return removed;
   }
 
   function takeBoxVisual(crateIndex, boxIndex) {
     refreshFromState();
-    if (!Number.isInteger(crateIndex) || crateIndex !== openCrateIndex) return false;
+    if (!Number.isInteger(crateIndex) || crateIndex < 0 || crateIndex >= cells.length) return false;
+    if (!openCrateSet[crateIndex]) return false;
     const remaining = pile[crateIndex] || 0;
-    let target = null;
-    /* Prefer the exact box the player hit; otherwise animate out the box that
-     * just left the logical count (highest now-removed index), even if the
-     * per-frame sync already hid it, so the visible removal matches the rule. */
-    if (Number.isInteger(boxIndex) && boxIndex >= 0) {
-      for (const mesh of openBoxes) {
-        if (mesh.userData.boxIndex === boxIndex && !mesh.userData.animating) {
-          target = mesh;
-          break;
-        }
-      }
-    }
-    if (!target) {
-      for (const mesh of openBoxes) {
-        if (mesh.userData.boxIndex === remaining && !mesh.userData.animating) {
-          target = mesh;
-          break;
-        }
-      }
-    }
-    if (!target) {
-      for (let i = openBoxes.length - 1; i >= 0; i -= 1) {
-        const mesh = openBoxes[i];
-        if (mesh.visible && !mesh.userData.animating) {
-          target = mesh;
-          break;
-        }
-      }
-    }
-    if (!target) return false;
-    target.userData.animating = true;
-    target.visible = true;
-    target.scale.setScalar(1);
+    /* the removed box is the highest local index that is no longer counted */
+    let localBox = Number.isInteger(boxIndex) && boxIndex >= 0 ? boxIndex : remaining;
+    localBox = Math.max(0, Math.min(7, localBox));
+    const center = centers[crateIndex];
+    openBoxLocalPosition(localBox, tmpVec);
     if (GW.world.fx && GW.world.fx.burst) {
-      const world = new THREE.Vector3();
-      target.getWorldPosition(world);
-      GW.world.fx.burst("sparkle", world, 4);
+      GW.world.fx.burst(
+        "sparkle",
+        new THREE.Vector3(center.x + tmpVec.x, center.y + tmpVec.y, center.z + tmpVec.z),
+        4
+      );
     }
-    const localStart = target.position.clone();
-    tween(scaled(getActionDuration("takeBox")), (k) => {
-      target.position.y = localStart.y + k * 0.12;
-      target.position.x = localStart.x + k * 0.18;
-      const s = Math.max(0.01, 1 - k * 0.85);
-      target.scale.setScalar(s);
-    }, () => {
-      target.visible = false;
-      target.userData.animating = false;
-      target.position.copy(localStart);
-      target.scale.setScalar(1);
-      syncOpenCrateBoxes();
-    }, "outCubic");
-    if (remaining <= 0) fadeEmptyCrate(crateIndex);
+    if (remaining <= 0) {
+      fadeEmptyCrate(crateIndex);
+    }
+    openVisualDirty = true;
+    syncOpenVisuals();
     return true;
   }
 
@@ -6618,15 +7459,35 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
         { x: crateSize.d + 0.06, y: crateSize.h + 0.06, z: crateSize.w + 0.06 }
       );
     } else if (type === "crate-box") {
-      object.getWorldPosition(tmpVec);
-      highlightTargetKey = "crate-box:" + userData.crateIndex + ":" + userData.boxIndex;
-      setHighlightBox(tmpVec, { x: BOX.d + 0.04, y: BOX.h + 0.04, z: BOX.w + 0.04 });
+      /* one InstancedMesh covers every open crate's boxes: use the hit's
+       * instanceId to place the highlight on the right box. */
+      let center = null;
+      const mapped = Number.isInteger(instanceId) ? boxFromOpenInstance(instanceId) : null;
+      if (mapped) {
+        const crateCenter = centers[mapped.crateIndex];
+        if (crateCenter) {
+          openBoxLocalPosition(mapped.boxIndex, tmpVec);
+          center = { x: crateCenter.x + tmpVec.x, y: crateCenter.y + tmpVec.y, z: crateCenter.z + tmpVec.z };
+        }
+      }
+      if (!center) {
+        object.getWorldPosition(tmpVec);
+        center = { x: tmpVec.x, y: tmpVec.y, z: tmpVec.z };
+      }
+      highlightTargetKey = "crate-box:" + (mapped ? mapped.crateIndex + ":" + mapped.boxIndex : instanceId);
+      setHighlightBox(center, { x: BOX.d + 0.04, y: BOX.h + 0.04, z: BOX.w + 0.04 });
     } else if (type === "table-box") {
       highlightTargetKey = "table-box:" + userData.slot;
       setHighlightBox(object.position, { x: BOX.w + 0.05, y: BOX.h + 0.05, z: BOX.d + 0.05 });
-    } else if (type === "chocolate") {
-      highlightTargetKey = "chocolate:" + userData.slot + ":" + userData.index;
-      setHighlightBox(object.position, { x: CHOCO.w * 1.5, y: CHOCO.h * 3.5, z: CHOCO.d * 1.5 });
+    } else if (type === "chocolate" || type === "wrapped-chocolate") {
+      highlightTargetKey = type + ":" + userData.slot + ":" + userData.index;
+      setHighlightBox(object.position, { x: CHOCO.w * 1.5, y: CHOCO.h * 4, z: CHOCO.d * 1.5 });
+    } else if (type === "tear-pad") {
+      highlightTargetKey = "tear-pad";
+      setHighlightBox(
+        { x: TEAR_PAD.x, y: tableTop() + PAD.h + 0.03, z: TEAR_PAD.z },
+        { x: PAD.w + 0.08, y: 0.16, z: PAD.d + 0.08 }
+      );
     } else if (type === "tray") {
       highlightTargetKey = "tray";
       setHighlightBox(
@@ -6740,9 +7601,9 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     if (!built) return [];
     const list = [];
     if (crateMesh) list.push(crateMesh);
-    if (openCrateGroup && openCrateGroup.visible) {
-      for (const mesh of openBoxes) if (mesh.visible) list.push(mesh);
-    }
+    /* ONE InstancedMesh carries every chocolate box inside every open crate;
+     * interaction maps hit.instanceId through rig.boxFromOpenInstance(). */
+    if (openBoxesMesh && openBoxesMesh.count > 0) list.push(openBoxesMesh);
     for (let slot = 0; slot < 5; slot += 1) {
       const body = tableBodies[slot];
       if (body && body.visible) list.push(body);
@@ -6750,6 +7611,8 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     if (openTableBoxIndex >= 0) {
       for (const mesh of tableChocolates) if (mesh.visible) list.push(mesh);
     }
+    if (tearPadBase) list.push(tearPadBase);
+    for (const mesh of padChocolates) if (mesh.visible) list.push(mesh);
     if (trayGroup) for (const mesh of trayHitObjects) list.push(mesh);
     if (pressGroup) for (const mesh of pressHitObjects) list.push(mesh);
     if (golden && golden.visible) list.push(golden);
@@ -6778,18 +7641,34 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     }
     let visibleCrates = 0;
     for (let i = 0; i < cells.length; i += 1) if (pile[i] > 0) visibleCrates += 1;
+    const held = getHeldState();
     return {
+      openCrates: openCrates.slice(),
+      openCrateCount: openCrates.length,
       openCrate: openCrateIndex,
+      openShellInstances,
+      openBoxInstances,
+      openShellCap: OPEN_SHELL_CAP,
+      openBoxCap: OPEN_BOX_CAP,
+      instancedCrateMeshes: 1,
       exposed,
       exposedCount: exposed.length,
       handCount,
+      held,
+      heldVisual: held,
       table,
       openTableBox: openTableBoxIndex,
       layer,
-      tray: { chocolates: trayTarget },
+      padCount: padTarget,
+      pad: { wrapped: padTarget, capacity: TEAR_PAD.capacity },
+      padVisible: padShown,
+      padCapacity: TEAR_PAD.capacity,
+      tray: { chocolates: trayTarget, capacity: TRAY_CAPACITY },
+      trayCount: trayTarget,
+      trayCapacity: TRAY_CAPACITY,
       golden: getGoldenState(),
       visibleCrates,
-      instancedCrateMeshes: 1,
+      closedCrateInstances: Math.max(0, visibleCrates - openShellInstances),
       cells: cells.length,
       pileRemainingBoxes: pile.reduce((sum, value) => sum + value, 0),
       challenge,
@@ -6799,6 +7678,8 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       pressState,
       trayState,
       trayDragging,
+      panels: { active: panelActiveCount, total: panels.length },
+      panelPool: PANEL_POOL,
       crateFades: crateFades.length,
       boxFades: boxFades.length,
       nodes: nodes.slice(),
@@ -6915,19 +7796,27 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   function syncFromData() {
-    if (openCrateIndex >= 0 && pile[openCrateIndex] > 0) {
-      if (!openCrateGroup.visible || openCrateGroup.position.x !== centers[openCrateIndex].x) {
-        positionOpenCrate(openCrateIndex);
-        openCrateGroup.visible = true;
+    /* multi-open shells + open-crate box instances (docs/10 §3.2) */
+    if (openVisualDirty) syncOpenVisuals();
+    /* state-driven openings (e.g. core openCrate without an explicit rig call)
+     * still toss exactly one scripted panel per crate and never on restore */
+    for (const index of openCrates) {
+      if (!panelTossed[index]) {
+        panelTossed[index] = true;
+        tossPanelsForOpen(index);
       }
-      syncOpenCrateBoxes();
-    } else if (openCrateIndex < 0 || pile[openCrateIndex] <= 0) {
-      if (openCrateGroup && openCrateGroup.visible && !tweens.length) openCrateGroup.visible = false;
     }
     syncTableBoxes();
     if (trayTarget !== trayShown) {
       trayShown = trayTarget;
       updateTrayChocolateInstances();
+    }
+    if (padTarget !== padShown) {
+      padShown = padTarget;
+      updatePadVisuals();
+    }
+    if (heldMesh && heldMesh.count !== clamp(handCount, 0, 3)) {
+      setHandCount(handCount);
     }
     /* table empty fades are normally triggered by interaction; detect too */
     for (let slot = 0; slot < 5; slot += 1) {
@@ -6957,9 +7846,11 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     }
     updateCrateFades(delta);
     updateBoxFades(delta);
+    updatePanels(delta);
     updateAutoStamp(delta);
     updateGolden(delta);
     updateHighlight(delta);
+    updateHeldBoxes(delta);
     syncFromData();
     /* tray visual position (lift 2 cm while dragging, sit on the table otherwise) */
     if (trayGroup) {
@@ -6980,18 +7871,30 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     for (const key of Object.keys(crateFadeByIndex)) delete crateFadeByIndex[key];
     autoStampLeft = 0;
     if (pressPiston) pressPiston.position.y = 0;
-    if (panelPivot) panelPivot.rotation.y = 0;
-    if (openCrateGroup) openCrateGroup.visible = false;
+    if (openShellMesh) {
+      openShellMesh.count = 0;
+      openShellMesh.visible = false;
+    }
+    if (openBoxesMesh) {
+      openBoxesMesh.count = 0;
+      openBoxesMesh.visible = false;
+    }
+    for (const panel of panels) {
+      panel.active = false;
+      panel.mesh.visible = false;
+      panel.material.opacity = 1;
+    }
+    panelActiveCount = 0;
+    openShellInstances = 0;
+    openBoxInstances = 0;
+    openVisualDirty = true;
     if (ghostMesh) ghostMesh.visible = false;
     for (const body of tableBodies) {
       body.userData.pickingUp = false;
       body.userData.animating = false;
       body.scale.setScalar(1);
     }
-    for (const mesh of openBoxes) {
-      mesh.userData.animating = false;
-      mesh.scale.setScalar(1);
-    }
+    setHandCount(0);
     clearHighlights();
     clearGolden();
     trayDragging = false;
@@ -7006,15 +7909,6 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     buildCrateColliders();
   }
 
-  function showOpenCrateInstant(index) {
-    openCrateIndex = index;
-    crateDirty = true;
-    positionOpenCrate(index);
-    openCrateGroup.visible = true;
-    if (panelPivot) panelPivot.rotation.y = -PANEL_OPEN_ANGLE;
-    syncOpenCrateBoxes();
-  }
-
   function reset(state) {
     if (!built) init(GW.world.scene || scene);
     if (!built) return false;
@@ -7022,16 +7916,20 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     if (state) readState(state);
     prevPile = pile.slice();
     resetVisuals();
+    /* restored saves show already-open shells only: never re-toss panels */
+    for (const index of openCrates) panelTossed[index] = true;
     rebuildColliders();
     crateDirty = true;
-    labelDirty = true;
+    openVisualDirty = true;
     flushCrateInstances();
+    syncOpenVisuals();
     trayShown = trayTarget;
+    padShown = padTarget;
     updateTrayChocolateInstances();
+    updatePadVisuals();
     syncTableBoxes();
-    if (openCrateIndex >= 0 && pile[openCrateIndex] > 0) {
-      showOpenCrateInstant(openCrateIndex);
-    }
+    setHandCount(handCount);
+    updateHeldBoxes(0);
     syncGoldenFromState();
     updateGolden(0);
     return true;
@@ -7046,20 +7944,27 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     if (!scene) return false;
     buildCells();
     buildCrates();
-    buildOpenCrate();
+    buildOpenVisuals();
     buildTableBoxes();
+    buildTearPad();
     buildTray();
     buildPress();
     buildGolden();
     buildHighlight();
     buildGhost();
+    buildHeldBoxes();
     applyDefaults();
     prevPile = pile.slice();
     crateDirty = true;
     labelDirty = true;
+    openVisualDirty = true;
     flushCrateInstances();
+    syncOpenVisuals();
     updateTrayChocolateInstances();
+    updatePadVisuals();
     syncTableBoxes();
+    setHandCount(0);
+    updateHeldBoxes(0);
     buildCrateColliders();
     built = true;
     return true;
@@ -7094,11 +7999,37 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   function getCrateObject() {
-    return openCrateGroup && openCrateGroup.visible ? openCrateGroup : crateMesh;
+    if (openShellInstances > 0 && openShellMesh) return openShellMesh;
+    return crateMesh;
   }
 
   function getPressObject() {
     return pressGroup;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * v0.7.1 mappings + API helpers (docs/10 §5)
+   * ------------------------------------------------------------------ */
+
+  function crateIndexFromOpenInstance(instanceId) {
+    if (!Number.isInteger(instanceId) || instanceId < 0 || instanceId >= openShellMap.length) return -1;
+    return Number.isInteger(openShellMap[instanceId]) ? openShellMap[instanceId] : -1;
+  }
+
+  function boxFromOpenInstance(instanceId) {
+    if (!Number.isInteger(instanceId) || instanceId < 0 || instanceId >= openBoxCrateList.length) return null;
+    const crateIndex = openBoxCrateList[instanceId];
+    const boxIndex = openBoxIndexList[instanceId];
+    if (!Number.isInteger(crateIndex) || !Number.isInteger(boxIndex)) return null;
+    return { crateIndex, boxIndex };
+  }
+
+  function getOpenCrates() {
+    return openCrates.slice();
+  }
+
+  function getPadState() {
+    return { wrapped: padTarget, capacity: TEAR_PAD.capacity, visible: padShown };
   }
 
   /* ------------------------------------------------------------------ *
@@ -7111,6 +8042,8 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     update,
     getInteractables,
     crateIndexFromInstance,
+    crateIndexFromOpenInstance,
+    boxFromOpenInstance,
     isCrateExposed,
     exposedIndices,
     getCrateCell,
@@ -7124,9 +8057,15 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     fadeEmptyTableBox,
     pickupBoxVisual,
     setTrayCount,
+    setPadCount,
+    getPadState,
+    setHandCount,
+    getHeldState,
     pressTray,
     getPressStrikeMs,
     eatFromTrayVisual,
+    tossPanelsForOpen,
+    updatePanels,
     spawnGolden,
     getGoldenState,
     getGolden,
@@ -7144,6 +8083,8 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     getPressPosition,
     getCrateObject,
     getPressObject,
+    getTearPadObject,
+    getTearPadPosition,
     getPressZone,
     setDragState,
     setHighlight,
@@ -7159,6 +8100,20 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       return built;
     },
   };
+  /* QA/frozen API: rig.openCrates is a function returning the current list. */
+  GW.world.rig.openCrates = getOpenCrates;
+  Object.defineProperty(GW.world.rig, "openShellMesh", {
+    get() {
+      return openShellMesh;
+    },
+    configurable: true,
+  });
+  Object.defineProperty(GW.world.rig, "openBoxesMesh", {
+    get() {
+      return openBoxesMesh;
+    },
+    configurable: true,
+  });
 })();
 
 
@@ -8157,20 +9112,24 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
 
 /* ---- src/world/interaction.js ---- */
-/* OWNER: interaction-dev — v0.7 player controller, crosshair raycast, manual flow.
+/* OWNER: interaction-dev 鈥?v0.7.1 player controller, crosshair raycast, manual flow.
  *
  * Rules live in GW.core.pile, visuals in GW.world.rig; this module only decides
- * which of them runs on a click and when the input lock releases:
+ * which of them runs on a click and when the input lock releases (docs/10):
  *
  *   LEFT  pry an exposed crate panel (crowbar also takes the first box)
- *         open a table box, take chocolates (peeler 6 / tongs 2 / hands 1),
- *         eat a tray chocolate, buy a board node, claim the golden wrapper.
- *   RIGHT take a chocolate box from the open crate into the hand (1/3 via
+ *         open a table box
+ *         take a WRAPPED chocolate from the open box top layer -> tear pad
+ *         unwrap a wrapped chocolate from the tear pad -> bare chocolate -> tray
+ *         eat a bare tray chocolate, buy a board node, claim the golden wrapper
+ *   RIGHT take a chocolate box from any open crate into the hand (1/3 via
  *         t1-stack), pick up a table box, place the carried box on a free
  *         tabletop slot (TABLE ONLY / TABLE FULL), drag the tray to the press.
  *
- * One open crate and one open chocolate box at a time (core-enforced).  No box
- * dragging in v0.7.  Prompt strings come from COPY.prompt only.
+ * Tools: t1-tongs takes+wraps 1 in one action, t1-peeler takes+unwraps a whole
+ * layer (6) in one action, both bypassing the tear pad.  Multiple crates can be
+ * open at once (core openCrates); no auto-close.  The press only converts bare
+ * tray chocolates (UNWRAP FIRST otherwise).  Prompt strings come from COPY.
  */
 (() => {
   const GW = window.GW;
@@ -8182,7 +9141,23 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   const CENTER = new THREE.Vector2(0, 0);
   const TABLE_SLOTS = 5;
   const TRAY_CAPACITY = (L.tray && L.tray.capacity) || 24;
+  const PAD_CAPACITY = (L.pad && L.pad.capacity) || 12;
   const TIMINGS = T.timings || {};
+  // Frozen v0.7.1 timing keys (Lead/rules-dev 2026-10-31).
+  const TIMING_KEYS = {
+    pry: "pryMs",
+    pryAndTake: "pryAndTakeMs",
+    takeBox: "takeBoxMs",
+    placeBox: "placeBoxMs",
+    openBox: "openBoxMs",
+    takeWrapped: "takeWrappedMs",
+    unwrap: "unwrapMs",
+    tongsMerge: "takeAndUnwrapMs",
+    peelerMerge: "unwrapLayerMs",
+    press: "pressMs",
+    eat: "eatMs",
+    buy: "buyMs",
+  };
 
   GW.world = GW.world || {};
   GW.interaction = {};
@@ -8206,6 +9181,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   let pressAwait = null;
   let lastBoardHover = null;
   let lastSpeedMult = -1;
+  let lastHeldCount = -1;
   let goldenClaimed = false;
   let phase = "idle";
 
@@ -8281,10 +9257,30 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     return typeof d.handCapacity === "number" ? d.handCapacity : L.hand.baseCapacity || 1;
   }
 
+  function trayCapacity() {
+    const d = derived();
+    return typeof d.trayCapacity === "number" ? d.trayCapacity : TRAY_CAPACITY;
+  }
+
+  function padCapacity() {
+    const d = derived();
+    return typeof d.padCapacity === "number" ? d.padCapacity : PAD_CAPACITY;
+  }
+
+  // Bare (unwrapped) chocolates in the tray.
   function trayCount() {
     const d = derived();
     if (typeof d.trayCount === "number") return d.trayCount;
     return call(pileApi(), "trayCount", state) || 0;
+  }
+
+  // Wrapped chocolates waiting on the tear pad.
+  function padCount() {
+    const d = derived();
+    if (typeof d.padCount === "number") return d.padCount;
+    const d2 = data();
+    if (d2 && d2.tearPad && typeof d2.tearPad.wrapped === "number") return d2.tearPad.wrapped;
+    return call(pileApi(), "padCount", state) || 0;
   }
 
   function tableCount() {
@@ -8292,14 +9288,47 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     return typeof d.tableCount === "number" ? d.tableCount : 0;
   }
 
-  function takeSize() {
+  function tongsMerge() {
     const d = derived();
-    return typeof d.takeSize === "number" ? d.takeSize : 1;
+    return typeof d.tongsMerge === "boolean" ? d.tongsMerge : hasNode("t1-tongs");
   }
 
-  function openCrateIndex() {
+  function peelerMerge() {
+    const d = derived();
+    return typeof d.peelerMerge === "boolean" ? d.peelerMerge : hasNode("t1-peeler");
+  }
+
+  // Base take size (6 with the peeler, otherwise 1); Tongs is an action merge.
+  function takeSize() {
+    const d = derived();
+    if (typeof d.takeSize === "number") return d.takeSize;
+    return hasNode("t1-peeler") ? 6 : 1;
+  }
+
+  // Multiple crates can be open at once (v0.7.1); fall back to the v0.7 single
+  // field only while the core layer is mid-landing.
+  function openCrateList() {
+    const pile = pileApi();
     const d = data();
-    return d && Number.isInteger(d.openCrate) ? d.openCrate : -1;
+    if (pile && typeof pile.openCrates === "function") {
+      const fromData = call(pile, "openCrates", d);
+      if (Array.isArray(fromData)) return fromData.slice();
+      const fromState = call(pile, "openCrates", state);
+      if (Array.isArray(fromState)) return fromState.slice();
+    }
+    if (d && Array.isArray(d.openCrates)) return d.openCrates.slice();
+    if (d && Number.isInteger(d.openCrate) && d.openCrate >= 0) return [d.openCrate];
+    return [];
+  }
+
+  function isCrateOpen(index) {
+    if (!Number.isInteger(index) || index < 0) return false;
+    const pile = pileApi();
+    if (pile && typeof pile.isCrateOpen === "function") {
+      const value = call(pile, "isCrateOpen", state, index);
+      if (typeof value === "boolean") return value;
+    }
+    return openCrateList().indexOf(index) >= 0;
   }
 
   function openTableBox() {
@@ -8334,14 +9363,15 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   // ---------------------------------------------------------------------------
-  // Action timing: raw names come from TUNING/rig, scale via core.actionDuration.
+  // Action timing: frozen T.timings keys, scaled by the core work-speed mult.
   // ---------------------------------------------------------------------------
 
   function actionDurationRaw(name) {
+    const key = TIMING_KEYS[name] || name + "Ms";
+    if (typeof TIMINGS[key] === "number") return TIMINGS[key];
     const value = call(rigApi(), "getActionDuration", name);
     if (typeof value === "number" && value > 0) return value;
-    const key = name + "Ms";
-    return typeof TIMINGS[key] === "number" ? TIMINGS[key] : 400;
+    return 400;
   }
 
   function scaledMs(baseMs, withLock) {
@@ -8368,6 +9398,14 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     call(rigApi(), "setActionSpeed", mult);
     const api = objectsApi();
     if (typeof api.setActionTimeScale === "function") call(api, "setActionTimeScale", mult);
+  }
+
+  // The held-box model is a rig overlay driven by the hand count (docs/10 搂4).
+  function syncHeldVisual() {
+    const count = handCount();
+    if (count === lastHeldCount) return;
+    lastHeldCount = count;
+    call(rigApi(), "setHandCount", count);
   }
 
   function getPressStrikeMs() {
@@ -8474,7 +9512,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   // ---------------------------------------------------------------------------
-  // Crosshair raycast + hover highlight
+  // Crosshair raycast + hover highlight (v0.7.1 target types, docs/10 搂2.3/搂5)
   // ---------------------------------------------------------------------------
 
   function interactables() {
@@ -8512,6 +9550,22 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
   function userDataOf(entry, info) {
     return (info && info.node && info.node.userData) || (entry.object && entry.object.userData) || {};
+  }
+
+  function openBoxMapping(instanceId, ud) {
+    // v0.7.1: one InstancedMesh holds the boxes of ALL open crates; map the hit
+    // instance back to {crateIndex, boxIndex}.  Per-mesh userData from v0.7 is
+    // kept as a fallback while the rig lands.
+    let crateIndex = Number.isInteger(ud.crateIndex) ? ud.crateIndex : -1;
+    let boxIndex = Number.isInteger(ud.boxIndex) ? ud.boxIndex : -1;
+    if (instanceId >= 0 && typeof rigApi().boxFromOpenInstance === "function") {
+      const mapped = call(rigApi(), "boxFromOpenInstance", instanceId);
+      if (mapped && Number.isInteger(mapped.crateIndex)) {
+        crateIndex = mapped.crateIndex;
+        if (Number.isInteger(mapped.boxIndex)) boxIndex = mapped.boxIndex;
+      }
+    }
+    return { crateIndex, boxIndex };
   }
 
   function raycastNow() {
@@ -8553,6 +9607,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
         slot: -1,
         nodeId: null,
         exposed: false,
+        crateOpen: false,
       };
       if (info.type === "tech-board") {
         foundHit.nodeId = call(boardApi(), "hitFromUV", entry.uv) || null;
@@ -8566,15 +9621,22 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
             typeof rigExposed === "boolean"
               ? rigExposed
               : !!call(pileApi(), "isExposed", state, index);
+          foundHit.crateOpen = isCrateOpen(index);
         }
       } else if (info.type === "crate-box") {
-        foundHit.crateIndex = Number.isInteger(ud.crateIndex) ? ud.crateIndex : openCrateIndex();
-        foundHit.boxIndex = Number.isInteger(ud.boxIndex) ? ud.boxIndex : -1;
+        const mapping = openBoxMapping(foundHit.instanceId, ud);
+        foundHit.crateIndex = mapping.crateIndex;
+        foundHit.boxIndex = mapping.boxIndex;
       } else if (info.type === "table-box") {
         foundHit.slot = Number.isInteger(ud.slot) ? ud.slot : -1;
       } else if (info.type === "chocolate") {
         foundHit.slot = Number.isInteger(ud.slot) ? ud.slot : -1;
         foundHit.index = Number.isInteger(ud.index) ? ud.index : -1;
+      } else if (info.type === "wrapped-chocolate") {
+        foundHit.slot = Number.isInteger(ud.slot) ? ud.slot : -1;
+        foundHit.index = Number.isInteger(ud.index) ? ud.index : -1;
+      } else if (info.type === "tear-pad") {
+        foundHit.slot = Number.isInteger(ud.slot) ? ud.slot : 0;
       }
       found = foundHit;
       break;
@@ -8601,6 +9663,12 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     call(boardApi(), "setHover", next);
   }
 
+  function hoverInstanceOf(found) {
+    if (!found) return -1;
+    if (found.type === "crate-pile" || found.type === "crate-box") return found.instanceId;
+    return -1;
+  }
+
   function applyHover() {
     const type = hit ? hit.type : "";
     if (type === "tech-board") {
@@ -8614,7 +9682,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     }
     syncBoardHover(null);
     const node = hit ? hit.node : null;
-    const instanceId = hit && hit.type === "crate-pile" ? hit.instanceId : -1;
+    const instanceId = hoverInstanceOf(hit);
     if (node === hovered && instanceId === hoveredInstance) return;
     if (hovered) setHighlight(hovered, false, hoveredInstance);
     hovered = node;
@@ -8688,8 +9756,6 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     }
   }
 
-  // After the press strike the rig animates the tray home; wait for it so the
-  // next prompt only appears when the station is usable again.
   function updatePressAwait(dtMs) {
     if (!pressAwait) return;
     pressAwait.leftMs -= dtMs;
@@ -8706,17 +9772,17 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     if (busy || dragging || !state) return false;
     const pile = pileApi();
     if (!pile) return false;
-    if (crateIndex === openCrateIndex()) return false;
+    if (isCrateOpen(crateIndex)) return false; // already open: no auto-close, no re-open
     const opened = call(pile, "openCrate", state, crateIndex);
     if (!opened || !opened.ok) return false;
     noteAction();
     call(rigApi(), "openCrate", crateIndex);
+    syncHeldVisual();
     const crowbar = hasNode("t1-crowbar");
     const duration = crowbar ? actionDurationRaw("pryAndTake") : actionDurationRaw("pry");
     if (crowbar && handCount() < handCapacity()) {
       const taken = call(pile, "takeBox", state, crateIndex);
       if (taken && taken.ok) {
-        // The box leaves the open crate after the panel swings open.
         const delay = Math.max(120, scaledMs(actionDurationRaw("pry"), false) + 40);
         schedule(delay, () => {
           const rig = rigApi();
@@ -8746,30 +9812,79 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     return true;
   }
 
-  function startTakeChocolates(slot) {
+  // Base flow: one wrapped chocolate from the box top layer -> tear pad.
+  function startTakeWrapped(slot) {
     if (busy || dragging || !state) return false;
-    const pile = pileApi();
-    if (!pile) return false;
-    if (trayCount() >= TRAY_CAPACITY) {
+    if (!Number.isInteger(slot) || slot < 0) return false;
+    if (padCount() >= padCapacity()) {
+      toast(COPY.prompt.padFull);
+      return false;
+    }
+    const result = call(pileApi(), "takeChocolates", state, slot, 1);
+    if (!result || !result.ok) {
+      if (result && result.reason === "padFull") toast(COPY.prompt.padFull);
+      return false;
+    }
+    noteAction();
+    const rig = rigApi();
+    call(rig, "takeChocolateVisual", slot, result.taken || 1);
+    call(rig, "setPadCount", typeof result.pad === "number" ? result.pad : padCount());
+    if (result.empty) {
+      call(rig, "syncTable", state);
+      call(rig, "fadeEmptyTableBox", slot);
+    }
+    beginAction("takeWrapped", actionDurationRaw("takeWrapped"), null, true);
+    forcedRay = true;
+    return true;
+  }
+
+  // Pad -> bare tray (hunt is counted by the core on unwrap).
+  function startUnwrap() {
+    if (busy || dragging || !state) return false;
+    if (padCount() <= 0) return false;
+    if (trayCount() >= trayCapacity()) {
       toast(COPY.prompt.trayFull);
       return false;
     }
-    const wanted = takeSize();
-    const result = call(pile, "takeChocolates", state, slot, wanted);
+    const result = call(pileApi(), "unwrapFromPad", state, 1);
     if (!result || !result.ok) {
       if (result && result.reason === "trayFull") toast(COPY.prompt.trayFull);
       return false;
     }
     noteAction();
     const rig = rigApi();
-    call(rig, "takeChocolateVisual", slot, result.taken);
-    call(rig, "setTrayCount", result.tray);
+    call(rig, "setPadCount", padCount());
+    call(rig, "setTrayCount", typeof result.tray === "number" ? result.tray : trayCount());
+    beginAction("unwrap", actionDurationRaw("unwrap"), null, true);
+    forcedRay = true;
+    return true;
+  }
+
+  // Tongs (1) / Peeler (one layer of 6): take + unwrap in one action.
+  function startTakeAndUnwrap(slot, size, kind) {
+    if (busy || dragging || !state) return false;
+    if (!Number.isInteger(slot) || slot < 0) return false;
+    if (trayCount() >= trayCapacity()) {
+      toast(COPY.prompt.trayFull);
+      return false;
+    }
+    const result = call(pileApi(), "takeAndUnwrap", state, slot, size);
+    if (!result || !result.ok) {
+      if (result && result.reason === "trayFull") toast(COPY.prompt.trayFull);
+      return false;
+    }
+    noteAction();
+    const rig = rigApi();
+    const taken = typeof result.taken === "number" ? result.taken
+      : typeof result.unwrapped === "number" ? result.unwrapped : size;
+    call(rig, "takeChocolateVisual", slot, taken);
+    call(rig, "setTrayCount", typeof result.tray === "number" ? result.tray : trayCount());
     if (result.empty) {
       call(rig, "syncTable", state);
       call(rig, "fadeEmptyTableBox", slot);
     }
-    const kind = wanted >= 6 ? "takeLayer" : wanted >= 2 ? "takeTwo" : "takeChocolate";
-    beginAction(kind, actionDurationRaw(kind), null, true);
+    const timingName = kind === "peelerMerge" ? "peelerMerge" : "tongsMerge";
+    beginAction(kind, actionDurationRaw(timingName), null, true);
     forcedRay = true;
     return true;
   }
@@ -8795,13 +9910,11 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
   function startPress() {
     if (busy || dragging || !state) return false;
-    if (trayCount() <= 0) return false;
+    if (trayCount() <= 0) return false; // the press only converts bare chocolates
     const rig = rigApi();
     if (call(rig, "pressTray") === false) return false;
     noteAction();
     phase = "pressing";
-    // The FOIL is awarded exactly on the piston strike (raw timing: gloves and
-    // Sugar Rush speed manual work, not the machine animation).
     beginAction(
       "press",
       getPressStrikeMs(),
@@ -8828,7 +9941,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     const result = call(core, "buyNode", state, nodeId);
     if (result && result.ok) {
       const label = COPY.nodes && COPY.nodes[nodeId] ? COPY.nodes[nodeId].label : nodeId;
-      flash(`${COPY.board.installed} · ${label}`);
+      flash(`${COPY.board.installed} 路 ${label}`);
       forcedRay = true;
       return true;
     }
@@ -8872,7 +9985,11 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     if (busy || dragging || !state) return false;
     const pile = pileApi();
     if (!pile) return false;
-    const crate = Number.isInteger(crateIndex) && crateIndex >= 0 ? crateIndex : openCrateIndex();
+    let crate = Number.isInteger(crateIndex) && crateIndex >= 0 ? crateIndex : -1;
+    if (crate < 0) {
+      const list = openCrateList();
+      crate = list.length ? list[0] : -1;
+    }
     if (crate < 0) return false;
     const result = call(pile, "takeBox", state, crate);
     if (!result || !result.ok) {
@@ -8880,6 +9997,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       return false;
     }
     noteAction();
+    syncHeldVisual();
     const rig = rigApi();
     call(rig, "takeBoxVisual", crate, -1);
     call(rig, "syncTable", state);
@@ -8915,6 +10033,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       return false;
     }
     noteAction();
+    syncHeldVisual();
     call(rigApi(), "syncTable", state);
     beginAction("placeBox", actionDurationRaw("placeBox"), null, true);
     forcedRay = true;
@@ -8930,6 +10049,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       return false;
     }
     noteAction();
+    syncHeldVisual();
     call(rigApi(), "pickupBoxVisual", slot);
     call(rigApi(), "syncTable", state);
     beginAction("takeBox", actionDurationRaw("takeBox"), null, true);
@@ -8938,7 +10058,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   // ---------------------------------------------------------------------------
-  // Tray drag (right mouse on the tray -> press zone)
+  // Tray drag (right mouse on the tray -> press; bare宸у厠erolates only)
   // ---------------------------------------------------------------------------
 
   function pressZone() {
@@ -8959,7 +10079,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
   function startDragTray() {
     if (busy || dragging || !state) return false;
-    if (trayCount() <= 0) return false; // nothing to press: keep the tray at its station
+    if (trayCount() <= 0) return false; // nothing bare to press
     const drag = GW.world && GW.world.drag;
     if (!drag || typeof drag.begin !== "function") return false;
     const tray = call(rigApi(), "getTrayObject");
@@ -8991,8 +10111,6 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       call(drag, "end");
       startPress();
     } else {
-      // Not the press (or an empty tray): snap back to the grabbed start
-      // position so the tray can never be stranded on the press station.
       call(drag, "cancel");
     }
     forcedRay = true;
@@ -9001,6 +10119,31 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   // ---------------------------------------------------------------------------
   // Prompt table (COPY only)
   // ---------------------------------------------------------------------------
+
+  function pressPrompt() {
+    if (trayCount() > 0) return COPY.prompt.dragTray;
+    if (padCount() > 0) return COPY.prompt.pressWrapped;
+    return "";
+  }
+
+  function chocolatePrompt() {
+    if (peelerMerge()) {
+      if (trayCount() >= trayCapacity()) return COPY.prompt.trayFull;
+      return COPY.prompt.unwrapLayer;
+    }
+    if (tongsMerge()) {
+      if (trayCount() >= trayCapacity()) return COPY.prompt.trayFull;
+      return COPY.prompt.takeAndUnwrap;
+    }
+    if (padCount() >= padCapacity()) return COPY.prompt.padFull;
+    return COPY.prompt.takeWrapped;
+  }
+
+  function unwrapPrompt() {
+    if (padCount() <= 0) return "";
+    if (trayCount() >= trayCapacity()) return COPY.prompt.trayFull;
+    return COPY.prompt.unwrap;
+  }
 
   function computePrompt() {
     if (busy || dragging || !state) return "";
@@ -9012,8 +10155,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       return goldenSpawned() ? COPY.prompt.claim : "";
     }
     if (type === "crate-pile") {
-      if (!hit.exposed || hit.crateIndex < 0) return "";
-      if (hit.crateIndex === openCrateIndex()) return "";
+      if (!hit.exposed || hit.crateIndex < 0 || hit.crateOpen) return "";
       if (hasNode("t1-crowbar") && handCount() < handCapacity()) return COPY.prompt.pryAndTake;
       return COPY.prompt.pryPanel;
     }
@@ -9027,18 +10169,14 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       if (!box) return "";
       return box.open ? "" : COPY.prompt.openBox;
     }
-    if (type === "chocolate") {
-      if (openTableBox() !== hit.slot) return "";
-      if (trayCount() >= TRAY_CAPACITY) return COPY.prompt.trayFull;
-      const size = takeSize();
-      return size >= 6 ? COPY.prompt.takeLayer : size >= 2 ? COPY.prompt.takeTwo : COPY.prompt.takeOne;
-    }
+    if (type === "chocolate") return chocolatePrompt();
+    if (type === "tear-pad" || type === "wrapped-chocolate") return unwrapPrompt();
     if (type === "tray") {
       if (sugarActive()) return COPY.prompt.eatBlocked;
       if (trayCount() > 0) return COPY.prompt.eat;
       return "";
     }
-    if (type === "press") return trayCount() > 0 ? COPY.prompt.dragTray : "";
+    if (type === "press") return pressPrompt();
     if (type === "table") {
       if (handCount() <= 0) return "";
       return freeSlot() === null ? COPY.prompt.tableFull : COPY.prompt.placeBox;
@@ -9059,6 +10197,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     forcedRay = true;
     prompt = "";
     lastSpeedMult = -1;
+    lastHeldCount = -1;
     timers.length = 0;
     goldenClaimed = false;
     phase = "idle";
@@ -9078,6 +10217,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     cycleReset();
     call(GW.world && GW.world.drag, "cancel");
     syncWorldSpeed();
+    syncHeldVisual();
     resetPlayer();
   };
 
@@ -9117,6 +10257,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     updateTimers(dtMs);
     updatePressAwait(dtMs);
     syncWorldSpeed();
+    syncHeldVisual();
 
     if (dragging) {
       call(GW.world.drag, "update", dt || 0);
@@ -9158,7 +10299,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       return;
     }
     if (type === "crate-pile") {
-      if (fresh.exposed && fresh.crateIndex >= 0) startPry(fresh.crateIndex);
+      if (fresh.exposed && !fresh.crateOpen && fresh.crateIndex >= 0) startPry(fresh.crateIndex);
       return;
     }
     if (type === "crate-box") return; // boxes are right-click targets
@@ -9167,7 +10308,14 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       return;
     }
     if (type === "chocolate") {
-      if (fresh.slot >= 0) startTakeChocolates(fresh.slot);
+      if (fresh.slot < 0) return;
+      if (peelerMerge()) startTakeAndUnwrap(fresh.slot, takeSize(), "peelerMerge");
+      else if (tongsMerge()) startTakeAndUnwrap(fresh.slot, 1, "tongsMerge");
+      else startTakeWrapped(fresh.slot);
+      return;
+    }
+    if (type === "tear-pad" || type === "wrapped-chocolate") {
+      startUnwrap();
       return;
     }
     if (type === "tray") {
@@ -9201,7 +10349,6 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
         return;
       }
     }
-    // Carrying a box but the crosshair is not on a valid placement target.
     if (handCount() > 0) toast(COPY.prompt.tableOnly);
   };
 
@@ -9238,6 +10385,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       slot: hit.slot,
       instanceId: hit.instanceId,
       exposed: hit.exposed,
+      crateOpen: hit.crateOpen,
       nodeId: hit.nodeId || null,
       distance: hit.distance,
       x: hit.point ? hit.point.x : 0,
@@ -9268,10 +10416,22 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     };
   }
 
-  // Compact QA snapshot for the v0.7 manual flow (docs/09 §4).
+  function heldVisual() {
+    const held = call(rigApi(), "getHeldState");
+    if (held && typeof held === "object") {
+      return {
+        count: typeof held.count === "number" ? held.count : handCount(),
+        visible: typeof held.visible === "boolean" ? held.visible : handCount() > 0,
+      };
+    }
+    return { count: handCount(), visible: handCount() > 0 };
+  }
+
+  // Compact QA snapshot for the v0.7.1 manual flow (docs/10 搂5).
   GW.interaction.getManualState = function getManualState() {
     const d = derived();
     const rigState = call(rigApi(), "getRigState") || {};
+    const openCrates = openCrateList();
     let table = [];
     if (Array.isArray(rigState.table)) {
       table = rigState.table;
@@ -9291,16 +10451,23 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       hand: handCount(),
       handCapacity: handCapacity(),
       handFree: Math.max(0, handCapacity() - handCount()),
+      heldVisual: heldVisual(),
+      openCrates: openCrates.slice(),
+      // Compatibility alias from v0.7 (first open crate; QA may still read it).
+      openCrate: openCrates.length ? openCrates[0] : -1,
       table,
+      pad: padCount(),
+      padCapacity: padCapacity(),
       tray: trayCount(),
-      trayCapacity: TRAY_CAPACITY,
-      openCrate: openCrateIndex(),
+      trayCapacity: trayCapacity(),
       openTableBox: openTableBox(),
       exposed: typeof rigState.exposedCount === "number" ? rigState.exposedCount : 0,
       busy: !!busy || worldBusy(),
       dragging,
       sugarActive: sugarActive(),
       takeSize: takeSize(),
+      tongsMerge: tongsMerge(),
+      peelerMerge: peelerMerge(),
       remainingBoxes: typeof d.pileRemainingBoxes === "number" ? d.pileRemainingBoxes : 0,
       remainingChocolates: typeof d.pileRemainingChocolates === "number" ? d.pileRemainingChocolates : 0,
       visibleCrates: typeof rigState.visibleCrates === "number" ? rigState.visibleCrates : -1,
@@ -9313,9 +10480,10 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     };
   };
 
-  // Kept for older QA helpers: interaction state + the v0.7 rig summary.
+  // Kept for older QA helpers: interaction state + the rig summary.
   GW.interaction.getRig = function getRig() {
     const rigState = call(rigApi(), "getRigState") || {};
+    const openCrates = openCrateList();
     return {
       phase: state && state.ended ? "ENDED" : dragging ? "DRAGGING" : busy ? busy.kind.toUpperCase() : "MANUAL",
       busy: busy ? busy.kind : "",
@@ -9329,6 +10497,9 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       goldenVisible: goldenVisible(),
       remainingChocolates: trayCount(),
       hand: handCount(),
+      pad: padCount(),
+      tray: trayCount(),
+      openCrates: openCrates.slice(),
       tableCount: tableCount(),
       exposed: typeof rigState.exposedCount === "number" ? rigState.exposedCount : 0,
       rig: rigState,
@@ -9344,6 +10515,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       hitType: hit ? hit.type : "",
       hitIndex: hit ? hit.index : -1,
       hitCrate: hit ? hit.crateIndex : -1,
+      hitBox: hit ? hit.boxIndex : -1,
       hitSlot: hit ? hit.slot : -1,
       hitNodeId: hit ? hit.nodeId || "" : "",
       boardHover: lastBoardHover,
@@ -9353,8 +10525,9 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       phase,
       prompt,
       hand: handCount(),
+      pad: padCount(),
       tray: trayCount(),
-      openCrate: openCrateIndex(),
+      openCrates: openCrateList(),
       openTableBox: openTableBox(),
       goldenVisible: goldenVisible(),
       goldenSpawned: goldenSpawned(),
@@ -9552,8 +10725,9 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 /* ---- src/world/hud.js ---- */
 /* OWNER: interaction-dev — text-only HUD. No clickable elements.
  *
- * v0.7 additions (docs/09 §4): "IN HAND n/max" and "TRAY n/24" text lines under
- * the FOIL counter, and a single-dot crosshair (the shell owns the dot CSS; this
+ * v0.7.1 additions (docs/10 §2.3): "PAD n/12" (wrapped chocolates on the tear
+ * pad), "IN HAND n/max" and "TRAY n/24" (bare chocolates) text lines under the
+ * FOIL counter, and a single-dot crosshair (the shell owns the dot CSS; this
  * module only toggles .hit and the subtle focus pulse).
  */
 (() => {
@@ -9562,6 +10736,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   const COPY = GW.COPY;
   const T = GW.TUNING;
   const TRAY_CAPACITY = (T.layout && T.layout.tray && T.layout.tray.capacity) || 24;
+  const PAD_CAPACITY = (T.layout && T.layout.pad && T.layout.pad.capacity) || 12;
 
   let elements = null;
   let last = {};
@@ -9639,6 +10814,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       foil: el("hud-foil-value"),
       rate: el("hud-rate"),
       hand: el("hud-hand"),
+      pad: el("hud-pad"),
       tray: el("hud-tray"),
       challengeTitle: el("hud-challenge-title"),
       challengeProgress: el("hud-challenge-progress"),
@@ -9708,6 +10884,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
   function updateHandAndTray(state, derived) {
     const hand = elements.hand;
+    const pad = elements.pad;
     const tray = elements.tray;
     const data = state.data;
     const handCount =
@@ -9718,13 +10895,25 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
           : 0;
     const handMax = typeof derived.handCapacity === "number" ? derived.handCapacity : 1;
     const trayCount = typeof derived.trayCount === "number" ? derived.trayCount : 0;
+    const trayMax = typeof derived.trayCapacity === "number" ? derived.trayCapacity : TRAY_CAPACITY;
+    const padCount =
+      typeof derived.padCount === "number"
+        ? derived.padCount
+        : data.tearPad && typeof data.tearPad.wrapped === "number"
+          ? data.tearPad.wrapped
+          : 0;
+    const padMax = typeof derived.padCapacity === "number" ? derived.padCapacity : PAD_CAPACITY;
     if (hand) {
       hand.hidden = false;
       setText(hand, COPY.hud.hand.replace("{n}", String(handCount)).replace("{max}", String(handMax)));
     }
+    if (pad) {
+      pad.hidden = false;
+      setText(pad, COPY.hud.pad.replace("{n}", String(padCount)).replace("{max}", String(padMax)));
+    }
     if (tray) {
       tray.hidden = false;
-      setText(tray, COPY.hud.tray.replace("{n}", String(trayCount)).replace("{max}", String(TRAY_CAPACITY)));
+      setText(tray, COPY.hud.tray.replace("{n}", String(trayCount)).replace("{max}", String(trayMax)));
     }
   }
 

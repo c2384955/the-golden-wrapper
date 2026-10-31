@@ -29,13 +29,13 @@
 
 ## 3. 当前实施进度（以实际文件/构建为准）
 
-- 文档：docs/03 v0.5.0、docs/06 最终决策、docs/08 诊断、docs/09 合同、docs/01/02/04/README 已更新；docs/05 为历史；docs/07 为本文件。
+- 文档：docs/03 v0.5.1、docs/06 最终决策、docs/08 诊断、docs/09 合同、docs/10 v0.7.1 增补、docs/01/02/04/README 已更新；docs/05 为历史；docs/07 为本文件。
 - 构建：`tools/build_game.py` 已把 `world/pile.js` 加到 objects 后、fx 前；`game/the-golden-wrapper.html` 在每次集成时重建（最终 size/sha 以构建输出为准，勿沿用 M3 `623dd026…`）。
-- core：rules-dev 完成 state v2 / pile API / hunt 块单位 / save v2 + v1 迁移 / tuning v2；core_test **397/0**；balance_sim **PASS**（normal p50 3:35 / p95 3:39；slow p95 4:49；fast p50 3:01）。
-- world：scene 14×10×5/单窗/无门玻璃/anchors/getSceneQA 已绿；`pile.js`（GW.world.rig）完成，Node stub 测试 135/135；objects 自动化-only；M3 HEAD 117 meshes → v0.7 97 meshes。
-- interaction：input.js raw/隐藏光标/grace/settle/startup/noise/瞬态重试/getDiag；interaction.js/drag.js/hud.js 新流程已集成到当前快照；`node --check`、COPY/rig API 静态扫描通过。**浏览器冒烟待授权**。
-- QA：`tools/e2e_v07.py` 已有 `--static-only`；当前快照 static 24/0；完整 Chrome+Edge 运行 **HELD**；旧 `tools/e2e_test.py` 保留为 M1–M3 历史 harness；M4 五连跑不纳入 v0.7 验收。
-- 当前集成 build：`game/the-golden-wrapper.html` 1,041,141 B / sha256 `08af8e56…`（static 24/0、core 397/0、balance PASS、world Node 158/158、interaction Node 73+22+57=152；**浏览器 HELD**）。
+- core：rules-dev 完成 state v3 / wrapped+tear pad+unwrap / 多开箱 / save v3 + v1/v2 迁移 / tuning v3；core_test **435/0**；balance_sim **PASS**（normal p50 3:37/p95 3:45；slow p95 4:52；fast p50 2:51）。
+- world：scene 14×10×5/单窗/无门玻璃/anchors/getSceneQA；rig v0.7.1（多开实例化、面板掀飞、拆纸垫、包装/裸巧克力、手模、盒内优化），Node 238/238；objects 自动化-only。
+- interaction：input.js raw/隐藏光标/grace/settle/startup/noise/瞬态重试/getDiag；interaction/drag/hud v0.7.1（拆纸垫/多开/工具合并/手模 HUD），Node 186/186；`node --check`/COPY/rig API 静态扫描通过。**浏览器冒烟待授权**。
+- QA：`tools/e2e_v07.py` static-only 已升级 v0.7.1（save v3/openCrates/tearPad/实例上限）；当前 build static **27/0**；完整 Chrome+Edge 运行 **HELD**；旧 `e2e_test.py` 保留历史；M4 五连跑不纳入。
+- 当前集成 build：`game/the-golden-wrapper.html` 1,087,135 B / sha256 `96277dde…`（**浏览器 HELD**）。
 
 ## 4. 剩余任务（按顺序）
 

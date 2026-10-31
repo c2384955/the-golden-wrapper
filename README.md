@@ -13,7 +13,7 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 | 形式 | Individual（个人独立完成） |
 | 演出信息 | 12 月 11 日 · Grand Theater（学校） |
 | 主题 | Charlie and the Chocolate Factory |
-| 当前阶段 | M3 已完成（tag `v0.6-inspection`）；M4 暂停；v0.7 实施中，见 [docs/06](docs/06-v0.7-revision-backlog.md) / [docs/09](docs/09-v0.7-interface-contract.md) |
+| 当前阶段 | M3 已完成（tag `v0.6-inspection`）；M4 暂停；v0.7.1 代码/静态完成、Chrome/Edge 验收 HELD，见 [docs/06](docs/06-v0.7-revision-backlog.md) / [docs/10](docs/10-v0.7.1-acceptance-changes.md) |
 
 ## 文档
 
@@ -28,6 +28,7 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 | [docs/07-next-conversation-prompt.md](docs/07-next-conversation-prompt.md) | 下一轮启动提示词（入口） |
 | [docs/08-mouse-diagnosis.md](docs/08-mouse-diagnosis.md) | 鼠标复现记录、工程加固、用户环境待验证 |
 | [docs/09-v0.7-interface-contract.md](docs/09-v0.7-interface-contract.md) | v0.7 冻结接口/数据/API/写作用域 |
+| [docs/10-v0.7.1-acceptance-changes.md](docs/10-v0.7.1-acceptance-changes.md) | v0.7.1 验收修改：带糖纸/拆纸垫、多开箱、掀板、盒内渲染、拿箱手模、save v3 |
 
 ## 课程要求交付 4 项
 
@@ -102,7 +103,7 @@ EAP Project/
 
 - **3D 是硬性交付内容**：没有 2D 降级方案；遇到问题靠分级降载（像素比/粒子/箱子数/雾）与真机反复调试保帧率，不裁场景与玩法。
 - **3D 引擎**：three.js **r158**（MIT 许可），构建时由 `tools/vendor_three.py` 校验并 **内联**进 HTML；运行时无任何网络请求。
-- three.js `build/three.min.js` 实测 651,651 字节（SHA-256 `3b3a1c97...`）；M3 冻结验收 build 为 959,069 字节 / sha256 `623dd026…`；v0.7 当前集成 build 为 1,041,141 字节 / sha256 `08af8e56…`（浏览器验收 **HELD**，最终 build/hash 待回填）。
+- three.js `build/three.min.js` 实测 651,651 字节（SHA-256 `3b3a1c97...`）；M3 冻结验收 build 为 959,069 字节 / sha256 `623dd026…`；v0.7.1 当前集成 build 为 1,087,135 字节 / sha256 `96277dde…`（浏览器验收 **HELD**，最终 build/hash 待回填）。
 - three.js r158 的 UMD 构建自带一条弃用 `console.warn`；`vendor_three.py` 只移除这一条（保留 MIT 许可头），确保控制台干净。
 - **不使用物理引擎**：碰撞是矩形边界夹取 + AABB 推出，无重力、无跳跃；箱堆空箱移除碰撞。
 - 无图片 / 音频 / 字体文件：场景全部为几何体 + Canvas 程序纹理；字体用系统字体；窗外景深用分层 Canvas + 预模糊 + 雾 + 视差，不用后处理。
@@ -128,7 +129,7 @@ EAP Project/
 - [x] 科技板与三层挑战（M2：13 节点、C1/C2、Sugar Rush、存档/DEMO；Chrome/Edge 232/232；tag `v0.5-tech-tree`）
 - [x] 检查模式与金色糖纸（M3：C1→C2→C3、金券、结局、PLAY AGAIN、DEMO；Chrome/Edge 280/280；tag `v0.6-inspection`）
 - [~] M4：1920/DPR/长时/离线部分通过；QA 五连跑 WIP 失败已初步证明是 harness 时序问题；**暂停，未完成**
-- [~] v0.7 大仓库/箱堆/箱中箱/拾取放置/单窗纵深/单点准星/鼠标加固：**代码/静态完成，Chrome/Edge 运行验收 HELD**（需求 docs/06，合同 docs/09，鼠标 docs/08；当前 build 1,041,141 B / `08af8e56…`；最终 build/hash 待浏览器验收后回填）
+- [~] v0.7.1 大仓库/箱堆/带糖纸+拆纸垫/多开箱/单窗纵深/单点准星/拿箱手模/鼠标加固：**代码/静态完成，Chrome/Edge 运行验收 HELD**（需求 docs/06，增补 docs/10，合同 docs/09，鼠标 docs/08；当前 build 1,087,135 B / `96277dde…`；最终 build/hash 待浏览器验收后回填）
 - [ ] Chrome/Edge v0.7 运行验收（用户账号安全事件后暂停；等待用户明确授权或自行运行）
 - [ ] 真人 5 局计时与教室 fps（当前无法测，未验证）
 - [ ] Prompt log 手工修改 M1/M2（用户稍后做）与最终整理
