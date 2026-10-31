@@ -1,11 +1,11 @@
-/* OWNER: interaction-dev — right-button tabletop drag, clamp, drop targets.
+/* OWNER: interaction-dev — right-button tabletop drag for the v0.7 tray.
  *
- * The grab point is the crosshair ray intersected with the tabletop plane
- * (y = tableTopY).  The object keeps its initial offset from that point, so it
- * feels grabbed rather than teleported.  X/Z are clamped to the tabletop rect
- * inset by TUNING.layout.interact.dragInset, so an object can never be dragged
- * off the table.  Y and rotation stay world-owned (world lifts the prop 2cm and
- * moves follower meshes while dragging).
+ * Only the tray is draggable in v0.7 (boxes are carried with clicks).  The grab
+ * point is the crosshair ray intersected with the tabletop plane
+ * (y = GW.world.tableTopY); the object keeps its initial offset from that
+ * point.  X/Z are clamped to GW.world.tableRect (absolute world coords, inset
+ * by TUNING.layout.interact.dragInset) so the tray can never leave the table.
+ * Y and rotation stay world-owned; the rig lifts the tray 2cm while dragging.
  */
 (() => {
   const GW = window.GW;
@@ -28,11 +28,14 @@
     const world = GW.world || {};
     if (world.tableRect) return world.tableRect;
     const table = L.table;
+    const station = (world.stations && world.stations.table) || {};
+    const centerX = typeof station.x === "number" ? station.x : 0.9;
+    const centerZ = typeof station.z === "number" ? station.z : 0.5;
     return {
-      minX: -table.length / 2,
-      maxX: table.length / 2,
-      minZ: -table.width / 2,
-      maxZ: table.width / 2,
+      minX: centerX - table.length / 2,
+      maxX: centerX + table.length / 2,
+      minZ: centerZ - table.width / 2,
+      maxZ: centerZ + table.width / 2,
     };
   }
 
@@ -76,7 +79,17 @@
     lastPlane = next;
   }
 
+  // The rig owns the visual drag state (lift + highlight); keep the old
+  // objects hook as a defensive fallback only.
   function setDraggingFlag(value) {
+    const rig = GW.world && GW.world.rig;
+    if (rig && typeof rig.setDragState === "function") {
+      try {
+        if (rig.setDragState(target, value) !== false) return;
+      } catch (error) {
+        // fall through to the legacy hook
+      }
+    }
     const api = GW.world.objects;
     if (api && typeof api.setDragState === "function") {
       try {
@@ -101,7 +114,7 @@
     begin(obj, dragKind) {
       if (target || !obj || !obj.position) return false;
       target = obj;
-      kind = dragKind || (obj.userData && obj.userData.type) || "crate";
+      kind = dragKind || (obj.userData && obj.userData.type) || "tray";
       start = { x: obj.position.x, y: obj.position.y, z: obj.position.z };
       const hit = planePoint();
       if (hit) {
@@ -124,7 +137,7 @@
       applyPosition(hit.x + offset.x, hit.z + offset.z);
     },
 
-    // Returns {kind, x, z, moved}; the caller decides snap/recycle/stay.
+    // Returns {kind, target, x, z, moved}; the caller decides snap/press/stay.
     end() {
       if (!target) return null;
       const result = {

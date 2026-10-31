@@ -8,8 +8,11 @@ Checks:
   * required credits tokens are present
   * one inline <script>, no external scripts/stylesheets, no runtime fetch
   * no console.log / debugger / source-map comment
+  * no browser code that positions, warps or clamps the OS cursor (the game may
+    only hide it with CSS while pointer-locked and read movementX/Y)
   * file size is within the single-file budget
   * copy.json does not invent show time/price/line-up fields
+  * v0.7 tuning contract: 14 nodes, 50 crates x 8 boxes x 60 chocolates, save v2
 
 Only Python's standard library is used.
 """
@@ -56,6 +59,25 @@ FORBIDDEN_HTML = [
     (r"\bimport\s*\(", "runtime dynamic import"),
 ]
 
+# The user requirement is explicit: the game must not move or clamp the system
+# cursor itself.  Pointer Lock may hide/manage the cursor, and the game reads
+# movementX/Y, but there must be no absolute-cursor/warp code in the product.
+# Comments are stripped before this scan so documentation of the old bug is OK.
+FORBIDDEN_CURSOR_CONTROL = [
+    (r"\bscreenX\b", "screenX cursor positioning"),
+    (r"\bscreenY\b", "screenY cursor positioning"),
+    (r"\bpageX\b", "pageX cursor positioning"),
+    (r"\bpageY\b", "pageY cursor positioning"),
+    (r"\bclientX\b", "clientX cursor positioning"),
+    (r"\bclientY\b", "clientY cursor positioning"),
+    (r"\boffsetX\b", "offsetX cursor positioning"),
+    (r"\boffsetY\b", "offsetY cursor positioning"),
+    (r"\bSetCursorPos\b", "Win32 cursor positioning"),
+    (r"\bmouse_event\b", "Win32 mouse_event"),
+    (r"\bwarpCursor\b", "cursor warp helper"),
+    (r"\bmoveCursor\b", "cursor move helper"),
+]
+
 # Only deterministic, confirmed facts may be displayed.  These patterns catch
 # the most common ways an AI might invent show details; they are intentionally
 # conservative and are backed by manual review of copy.json.
@@ -69,6 +91,16 @@ INVENTED_DETAIL_PATTERNS = [
 def fail(message: str) -> None:
     print(f"[copy] ERROR: {message}", file=sys.stderr)
     raise SystemExit(1)
+
+
+def strip_js_comments(text: str) -> str:
+    """Remove JS block/line comments before the cursor-control scan.
+
+    The source deliberately documents the old warp bug in comments; the guard
+    must only inspect executable code.
+    """
+    without_blocks = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+    return re.sub(r"//[^\n]*", "", without_blocks)
 
 
 def main() -> int:
@@ -106,6 +138,10 @@ def main() -> int:
     for pattern, label in FORBIDDEN_HTML:
         if re.search(pattern, audited, re.IGNORECASE):
             fail(f"{label} found in built HTML")
+    cursor_scan = strip_js_comments(audited)
+    for pattern, label in FORBIDDEN_CURSOR_CONTROL:
+        if re.search(pattern, cursor_scan):
+            fail(f"{label} found in built HTML; the game must not move or clamp the cursor")
 
     if html.count("<script") != 1 or html.count("</script>") != 1:
         fail("expected exactly one inline <script> in final HTML")
@@ -118,12 +154,33 @@ def main() -> int:
     size = len(html.encode("utf-8"))
     if size > 1_100_000:
         fail(f"built HTML is too large for the single-file target: {size:,} bytes")
-    if len(tuning.get("nodes", [])) != 13:
-        fail(f"tuning.json must define exactly 13 tech nodes, found {len(tuning.get('nodes', []))}")
+
+    # v0.7 frozen tuning contract (docs/09).  Values that are deliberately
+    # calibrated (timings) are not asserted here; the structural ones are.
+    nodes = tuning.get("nodes", [])
+    if len(nodes) != 14:
+        fail(f"tuning.json must define exactly 14 v0.7 tech nodes, found {len(nodes)}")
+    node_ids = {node.get("id"): node for node in nodes}
+    stack = node_ids.get("t1-stack")
+    if not stack or stack.get("cost") != 18 or stack.get("column") != "tools" or stack.get("requires") != ["t1-crowbar"]:
+        fail("tuning.json t1-stack must be tools/cost 18/requires t1-crowbar")
+    pile = tuning.get("pile", {})
+    if pile.get("crates") != 50 or pile.get("boxesPerCrate") != 8 or pile.get("chocolatesPerBox") != 60:
+        fail("tuning.json pile must be 50 x 8 x 60")
+    if pile.get("grid") != [3, 2, 10]:
+        fail("tuning.json pile.grid must be [3,2,10]")
+    if tuning.get("save", {}).get("version") != 2:
+        fail("tuning.json save.version must be 2")
+    look = tuning.get("layout", {}).get("look", {})
+    if look.get("lockGraceMs") != 400:
+        fail(f"tuning.json lockGraceMs must be 400, found {look.get('lockGraceMs')!r}")
+    for key in ("lockSettleQuietMs", "lockSettleCapMs", "startupLookBudgetMs", "startupLookBudgetRad", "noiseIdleMs", "noisePx"):
+        if key not in look:
+            fail(f"tuning.json layout.look missing {key}")
 
     print(f"[copy] OK: {target.relative_to(ROOT) if target.is_relative_to(ROOT) else target}")
-    print(f"[copy] {size:,} bytes; 1 inline <script>; facts=5; credits tokens={len(CREDIT_TOKENS)}")
-    print(f"[copy] nodes={len(tuning['nodes'])}; copy keys={len(copy)}")
+    print(f"[copy] {size:,} bytes; 1 inline <script>; facts=5; credits tokens={len(CREDIT_TOKENS)}; cursor-control guards={len(FORBIDDEN_CURSOR_CONTROL)}")
+    print(f"[copy] nodes={len(nodes)}; pile=50x8x60; save v2; copy keys={len(copy)}")
     return 0
 
 

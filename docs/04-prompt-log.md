@@ -39,8 +39,17 @@
 | 16 | 测试 | 10-31 | DeepSeek Harness Agent Teams → qa-dev | "M4 GO. M3 tagged `v0.6-inspection` ... Claim task-16: performance/layout at 1280×720 and 1920×1080 with DPR 1/1.5/2, title/game/end fit and pixel-ratio cap, long-run stability/repeated demo-save-continue cycles, five scripted full UI runs (label them QA-scripted, not human), offline/network, and full M1–M3 regression. Do not edit src/game/docs. Report actual counts, FPS, timings, hashes, screenshots. M4 does not require code changes unless you find a real defect; report such defects with exact repro." | qa-dev：1920/DPR 6 组合 51 PASS；长时/重复 DEMO/离线 23 PASS；balance 300 局 normal p50 3:28；five-run 脚本 run1 在 C1 后报“crate cycle 2 pry did not open the lid”，独立 6 连续 cycles + 3 crowbar cycles 不可复现，判定为 harness 时序问题；修复未验证；Edge M4 未跑。 | 不把 five-run 失败判成游戏 bug；不声称 M4 完成。 | 用户要求暂停并改为 v0.7 大改版；QA harness WIP 留档，下一轮重测。 |
 | 17 | 需求变更 | 10-31 | 用户 → DeepSeek Harness Lead | （原文节选，完整清单见 docs/06）"先做阶段性保存进度，别定型收尾……更新文档，然后讨论一下以下几个调整和修复点，准备留到下一个对话开始，因此也给我附一份下个对话的开始提示词：调整：1.场景做大，空旷一点，在仓库里。2.箱子的来源不再是自然刷新，而是场景一侧由板条箱堆积而成的墙壁，可以一共堆50个板条箱……每个板条箱里放8个巧克力箱子，每个巧克力箱子里放3*2*10（长宽高）个巧克力……3.流程可以改为 掀开板条箱侧面木板>拿出箱子……点按右键拾取，只能在桌子上点按右键放下……4.准星改为只显示一个点。5.窗外的景色做出景深，不要复用这个素材，留一个窗户就行，门上面不要。修复：1.鼠标总是闪烁到某个位置，或被限制在某个范围不能往某方向移动。改为只支持鼠标移动视角，优化手感，不要动或限制玩家的鼠标。" | Lead 停止 M4 QA/收尾；重建检查点 build 959,063B/`c38fd3df…`（仅 credits 名 Chace）；新增 `docs/06-v0.7-revision-backlog.md`（原话+影响+待确认）与 `docs/07-next-conversation-prompt.md`；更新 README/01/02/03/04。未实现 v0.7 功能，未碰 M3 稳定代码。 | 接受用户要求：本轮只做阶段保存与文档，不定型收尾；新需求量级（24,000 巧克力/新交互）必须重设计后再写代码。 | 下一对话按 docs/07 启动；先复现鼠标问题、确认数量/流程/经济，再开 M5/v0.7。 |
 | 18 | 需求确认 | 10-31 | 用户 → DeepSeek Harness Lead | "2.2.1：只渲染可见的部分。2.2.2：经济不受影响，数量冗余但效率不冗余，闲的没事开24000块巧克力，早就大大超出通关和游玩时间了。2.2.3：就是慢慢处理，不用管那个时间限制。2.2.4：按照你推荐的办。2.3：左键负责掀板/开箱/拆巧克力，右键管箱子拾取/放下/拖拽非箱子的可拖拽物品。其他的按照你推荐的来，可以更新计划和提示词。" | Lead 更新 docs/06 的“已确认决策”、docs/03 §20（经济不重算/只渲染可见部分/左键右键职责/堆叠节点建议）、docs/07 启动提示词与待确认项；未改游戏代码。 | 按用户确认锁定：经济不重算、可见实例化、左键动作/右键箱子、空箱虚化、单点准星/单窗；堆叠节点/自动化映射留下一轮定稿。 | 下一对话直接读 docs/07 开始；先诊断鼠标问题。 |
+| 19 | 设计/决策 | 10-31 | 用户 → DeepSeek Harness Lead | 用户在计划模式确认：鼠标在 Chrome + 外接鼠标/触控板都出现，但本轮无法做真实环境诊断 → "这轮没时间测，按工程加固并如实标注未验证"；堆叠选"新增第 14 个 T1 节点，成本 18 FOIL"；箱堆布局自定义："还是不用堆成墙了，直接堆一堆吧，墙就用仓库的正常的墙"；自动化自定义："自动化先别管，保留，那个需要整体重新设计，动画不连贯合理，目前传送带在转就给钱..."；真人 5 局/教室 fps "仍不能，如实留白"。 | Lead 更新 docs/03 v0.5.0、docs/06 最终决策、docs/08 鼠标诊断、docs/09 接口合同、docs/01/02/README；M5.0–M5.4 实施中。 | 接受用户改版：箱堆+正常墙（不是箱墙）；自动化保留旧行为/不扣库存/不映射新分层；stack 18；鼠标只工程加固；人工项留白。 | 按 M5.0→M5.4 实施；先鼠标加固与场景，后箱堆/流程/平衡/QA。 |
+| 20 | 诊断 | 10-31 | DeepSeek Harness Lead → 本机 headed Chrome/Edge + Win32 物理输入 | "先只读探索并复现问题，给我可执行计划"（用户任务提示词）；Lead 用 CDP 注入 + `SendInput`/`GetCursorInfo` 复现 | 锁 canvas 成功、光标隐藏、lock 稳定；默认模式 40→约 106 movementX（加速），raw 40→40；首事件尖峰 410；后台 tab `WrongDocumentError`；Chrome/Edge 一致；用户可视光标闪烁未能复现 | 不把“自动测试正常”当用户环境结论；按 raw/隐藏光标/尖峰/瞬态重试加固；用户环境待验证 | docs/08 记录；实现 `?diag=1`；不声称已修复。 |
+| 21 | 分工 | 10-31 | DeepSeek Harness Lead → rules-dev | "You are rules-dev on the v0.7 revision… Read docs/09… task-1 … GW.core.pile API … save v2 … hunt chocolates … balance_sim … core_test…"（完整初始 prompt 存于共享任务 task-1 description） | rules-dev 认领 task-1，开始 state/hunt/challenges/tuning；tuning v2（14 节点、stack 18、24000、raw 灵敏度、金券块单位）。 | 接受数据/经济方案；要求尽早发 API 报告给 world/interaction。 | 等 core API + 单测 + balance 结果；Lead 集成。 |
+| 22 | 分工 | 10-31 | DeepSeek Harness Lead → world-dev | "You are world-dev… task-2 scene … task-3 manual rig … 14×10×5 … one north window … 50-crate stepped pile … getSceneQA …"（完整 prompt 存于 task-2/3 description） | world-dev 认领 task-2；计划 scene/materials/fx/objects + pile；已改 materials.js（新窗纹理）。 | 接受箱索引 canonical order t→r→c；同意 automation 保留、golden 走 rig、autoPressStamp 可选。 | 等 scene/rig 报告；Lead 集成并跑 QA。 |
+| 23 | 分工 | 10-31 | DeepSeek Harness Lead → interaction-dev | "You are interaction-dev… task-4 mouse … task-5 manual flow … raw/单锁/隐藏光标/尖峰/重试 … 左键/右键新流程 …"（完整 prompt 存于 task-4/5 description） | interaction-dev 认领 task-4；input.js 已改为 raw/grace/spike/transient retry/getDiag；准备 headed Chrome/Edge 探针。 | 接受 input 设计；boot 暂停层在 fallback 时只恢复键盘、不在 fallback 无限重试；要求 headed 真实数据。 | 继续 task-4 验证，然后 task-5 新流程。 |
+| 24 | 分工 | 10-31 | DeepSeek Harness Lead → qa-dev | "You are qa-dev… task-6 … create tools/e2e_v07.py … static/scene/input/flow/economy/save/layout/offline … do not modify e2e_test.py …"（完整 prompt 存于 task-6 description） | qa-dev 认领 task-6；搭建 e2e_v07 框架；向 Lead 要 scene QA hook、input 字段、golden pause 信号。 | 补齐 `GW.world.getSceneQA()`；input requestCount 语义明确；golden 以 objects.getInspectionState 为准；size budget 1.1MB；M4 五连跑不纳入。 | 等 Lead v0.7 快照；先 static/pointer-lock 脚手架。 |
+| 25 | 测试 | 10-31 | DeepSeek Harness Lead（无浏览器） | 用户："继续按计划推进"（此前："确保没有代码主动移动鼠标…不用继续排查这个了"） | Lead 运行 browser-free 验证：build 1,039,860 B / `7af3f044…`；`node --check` 全绿；`core_test` 397/0；`balance_sim` PASS（normal p50 3:35/p95 3:39，slow p95 4:49，fast p50 3:01）；`check_copy` 14 节点 / 50×8×60 / save v2 / **12 cursor-control guards PASS**；`e2e_v07 --static-only` 24 PASS/0 FAIL。用户账号安全事件后 Chrome/Edge 运行验收 HELD。 | 接受浏览器无关结果；不把 static/Node 当 Chrome/Edge 验收；鼠标只审计“不主动移动/夹取”并停止进一步排查。 | 代码/静态继续；完整 Chrome/Edge 验收等待用户明确授权或用户自行运行。 |
 
-阶段取值建议：`垂直切片` / `交互` / `手感` / `数值` / `内容` / `修复` / `测试`。
+**v0.7 状态说明**：第 19–25 条为真实发生中的条目；实现/静态测试有结果，但 **Chrome/Edge 运行验收 HELD**，不预填浏览器 PASS 数字。M1/M2 手工修改仍未发生（M1/M2 行保持“待用户手改”）。
+
+阶段取值建议：`垂直切片` / `交互` / `手感` / `数值` / `内容` / `修复` / `测试` / `需求变更` / `需求确认` / `设计/决策` / `诊断` / `分工`。
 
 ## 2. 迭代记录（必须 ≥ 3 条）
 
@@ -51,6 +60,7 @@
 | 04 | R1 | 初始世界实现把 pallet 放在 x=-2.25，最近 crate 面距 spawn 眼 2.45–2.48m，超出 2.4m 交互范围；同时 PRY ZONE 地面贴图镜像。 | 改成明确坐标与验收：pallet -1.65 / pry -0.55 / trayWork 0.30 / tearPad 0.95，最近面 ≤2.4m；横向贴图旋转 180° 并在 spawn 侧截图确认。 | 最近 crate face 2.036m；PRY ZONE/PRESS 正向；qa 130/130。 |
 | 03 | R2 | 初始 TUNING 下 `balance_sim.py` normal p50 12:53，远超 3:20–3:40；原因是 543 FOIL 的 C2 成本墙。 | 要求先跑 `--sweep` 给具体建议，再由 Lead 只改 `src/tuning.json`：T2 14/24/35/51/77、pBase 0.0007、guard 220/170；同步 GDD 6.4/8.2/9.3/附录 B/C。 | 1000 局×3 seeds：normal p50 3:31/p95 3:38，slow p95 4:47，fast p50 2:52，GDD 5 项 PASS。 |
 | 02 + 07 | R3 | 早期 QA 的 pointer lock/WASD/pitch 检查出现假阴性（headless 页面未聚焦、输入方式不对），不能据此判 bug。 | 在 QA prompt 中明确 `Page.bringToFront`、可信 CDP 输入、冻结 build hash；交互层也把锁定目标改为 canvas 并处理首次 mousemove。 | Chrome/Edge 130/130，pointer lock 在 CANVAS 成功，fallback 与六动作均可用。 |
+| 20 + 23 | R4（v0.7，用户已要求停止排查） | 直接按猜测改鼠标/直接调灵敏度：M3 使用默认 pointer lock + `ignoreNextMove`，未验证 Windows 鼠标加速与首事件尖峰，用户环境仍报“闪烁/受限”。 | 先做 headed Chrome/Edge + Win32 物理输入复现；改为单一 canvas、raw `unadjustedMovement` 优先、raw 灵敏度、400ms 忽略 + settle + 启动视角预算 + 尖峰/噪声过滤、CSS 隐藏光标、瞬态失败 CLICK TO LOOK 重试、Q/E/R/F 仅真实失败；用户已明确“不用继续排查这个”，只保留工程加固与“不主动移动/夹取光标”的静态守卫。 | 本机 headed 数据：raw 40→40、默认 40→106；首尖峰 410；曾见 22 个小事件/334° 锁定后跳变；Chrome/Edge 锁 canvas/隐藏光标；用户可视症状未复现；不声称修复；`check_copy` 12 cursor-control guards PASS。 |
 
 ## 3. 手工修改记录（必须 ≥ 2 条）
 
@@ -61,8 +71,8 @@
 
 ## 4. 提交前自检
 
-- [x] 主表 ≥ 8 条，实际目标 10–12 条（当前 17 条）
-- [x] 迭代记录 ≥ 3 条（R1–R3），且主表里能找到对应原文
+- [x] 主表 ≥ 8 条，实际目标 10–12 条（当前 24 条，v0.7 条目 19–24 为进行中）
+- [x] 迭代记录 ≥ 3 条（R1–R4；R4 为用户环境未验证的工程迭代）
 - [ ] 手工修改 ≥ 2 条（M1–M2）——**待用户亲手做**，当前未完成
-- [x] 所有 prompt 均为原文，没有事后补写（节选处标注原文节选）
-- [ ] 与最终代码对得上（当前 M3 已实现；v0.7 改版后需重新核对）
+- [x] 所有 prompt 均为原文，没有事后补写（节选处标注原文节选/任务板 description 引用）
+- [ ] 与最终代码对得上（v0.7 实施中；完成时重新核对）

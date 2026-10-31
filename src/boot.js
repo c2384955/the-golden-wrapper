@@ -15,6 +15,8 @@
   let lastDprCheck = 0;
   let fpsFrames = 0;
   let fpsTime = 0;
+  let diagEnabled = false;
+  let diagLastAt = 0;
 
   function setText(id, value) {
     const node = $(id);
@@ -48,6 +50,10 @@
     setText("credit-art", COPY.credits.art);
     setText("credit-no-copyright", COPY.credits.noCopyright);
     setText("credit-fonts", COPY.credits.fonts);
+    if (COPY.diag) {
+      setText("diag-title", COPY.diag.title);
+      setText("diag-hint", COPY.diag.hint);
+    }
   }
 
   function applyPixelRatio() {
@@ -93,7 +99,9 @@
     paused = false;
     ended = false;
     saveAccumulator = 0;
+    document.body.classList.remove("is-locked");
     GW.world.reset(state);
+    if (GW.world.rig && typeof GW.world.rig.reset === "function") GW.world.rig.reset(state);
     GW.interaction.reset(state);
     if (GW.world.objects && GW.world.objects.reset) GW.world.objects.reset(state);
     if (GW.world.objects && GW.world.objects.setAutomation) GW.world.objects.setAutomation(state);
@@ -104,6 +112,8 @@
     $("title-screen").hidden = true;
     $("end-screen").hidden = true;
     $("pause-screen").hidden = true;
+    const diag = $("diag-panel");
+    if (diag) diag.hidden = !diagEnabled;
     const canvas = $("game-canvas");
     GW.input.enterGame(canvas);
     state.lastSaveAt = performance.now();
@@ -128,6 +138,7 @@
     playing = false;
     paused = false;
     GW.input.leaveGame();
+    document.body.classList.remove("is-locked");
     GW.hud.setVisible(false);
     $("pause-screen").hidden = true;
     $("hud").hidden = true;
@@ -158,7 +169,11 @@
       } else if (event.type === "sugarStart") {
         if (GW.world.fx) GW.world.fx.sugarFlash();
       } else if (event.type === "goldenSpawn") {
-        if (GW.world.objects) GW.world.objects.spawnGolden(state);
+        if (GW.world.rig && typeof GW.world.rig.spawnGolden === "function") {
+          GW.world.rig.spawnGolden(state);
+        } else if (GW.world.objects) {
+          GW.world.objects.spawnGolden(state);
+        }
         if (GW.world.fx) GW.world.fx.goldenBeam();
       } else if (event.type === "goldenClaimed") {
         showEnd();
@@ -166,6 +181,39 @@
         saveNow();
       }
     }
+  }
+
+  function updateDiag(now) {
+    if (!diagEnabled || !playing || ended) return;
+    if (now - diagLastAt < 250) return;
+    diagLastAt = now;
+    const panel = $("diag-panel");
+    const body = $("diag-body");
+    if (!panel || !body || panel.hidden) return;
+    const labels = COPY.diag || {};
+    let info = {};
+    try {
+      info = (GW.input.getDiag && GW.input.getDiag()) || {};
+    } catch (error) {
+      info = {};
+    }
+    const stateInfo = (GW.input.getLockState && GW.input.getLockState()) || {};
+    const locked = !!stateInfo.locked;
+    const first = Array.isArray(info.firstDeltas) ? info.firstDeltas.slice(0, 6) : [];
+    const lines = [
+      `${labels.target || "LOCK TARGET"}: ${info.targetId || stateInfo.targetId || "game-canvas"}`,
+      `${labels.raw || "RAW INPUT"}: ${info.rawMode ? "yes" : "no"}`,
+      `${labels.requests || "REQUESTS"}: ${info.requestCount != null ? info.requestCount : stateInfo.requestCount || 0}`,
+      `${labels.losses || "LOCK LOSSES"}: ${info.lockLossCount != null ? info.lockLossCount : stateInfo.lockLossCount || 0}`,
+      `${labels.spikes || "SPIKES FILTERED"}: ${info.spikeDrops != null ? info.spikeDrops : stateInfo.spikeDrops || 0}`,
+      `${labels.moves || "MOVEMENTS"}: ${info.moveCount != null ? info.moveCount : 0}`,
+      `${labels.deltas || "FIRST DELTAS"}: ${first.length ? JSON.stringify(first) : "—"}`,
+      `${labels.focus || "FOCUS"}: ${info.focusCount != null ? info.focusCount : 0} / ${info.blurCount != null ? info.blurCount : 0}`,
+      `${labels.visibility || "VISIBILITY"}: ${document.hidden ? "hidden" : "visible"}`,
+      `${labels.cursor || "CURSOR HIDDEN"}: ${locked ? "yes" : "no"}`,
+      `${labels.error || "LAST ERROR"}: ${info.lastError || "—"}`
+    ];
+    body.textContent = lines.join("\n");
   }
 
   function loop(now) {
@@ -190,6 +238,8 @@
     } else if (renderer && GW.world.scene && GW.world.camera) {
       renderer.render(GW.world.scene, GW.world.camera);
     }
+
+    updateDiag(now);
 
     // Lightweight FPS governor: lower the pixel ratio only when sustainedly slow.
     if (playing && !paused && !ended) {
@@ -217,6 +267,7 @@
   function init() {
     fillStaticCopy();
     updateContinueButton();
+    diagEnabled = location.search.indexOf("diag=1") >= 0;
     const canvas = $("game-canvas");
     try {
       renderer = new THREE.WebGLRenderer({
@@ -235,6 +286,14 @@
     applyPixelRatio();
 
     GW.world.init(renderer, null);
+    if (GW.world.rig && typeof GW.world.rig.init === "function") {
+      try {
+        GW.world.rig.init(GW.world.scene);
+      } catch (error) {
+        // A rig failure must not prevent the title screen from loading; the
+        // v0.7 integration tests cover the real API.
+      }
+    }
     GW.world.resize(window.innerWidth, window.innerHeight);
     if (GW.world.board) GW.world.board.init(GW.world.scene);
     if (GW.world.fx) GW.world.fx.init(GW.world.scene);
@@ -255,10 +314,12 @@
       onHint: (message) => GW.hud.toast(message, 4200),
       onPointerLockLost: () => {
         if (!playing || ended) return;
+        document.body.classList.remove("is-locked");
         paused = true;
         $("pause-screen").hidden = false;
       },
       onPointerLockGained: () => {
+        document.body.classList.add("is-locked");
         paused = false;
         $("pause-screen").hidden = true;
       },
@@ -270,10 +331,15 @@
     $("btn-demo").addEventListener("click", () => start("demo"));
     $("btn-again").addEventListener("click", () => start("new"));
     $("pause-screen").addEventListener("click", () => {
-      if (!playing) return;
+      if (!playing || ended) return;
       paused = false;
       $("pause-screen").hidden = true;
-      if (!GW.input.isFallback()) GW.input.enterGame(canvas);
+      // In genuine keyboard fallback a click just resumes the keyboard mode;
+      // requesting the lock on every fallback click would loop.  A retry is only
+      // attempted while the input layer is waiting for a gesture (transient
+      // failure) or after a normal Esc release.
+      if (GW.input.isFallback()) return;
+      GW.input.enterGame(canvas);
     });
 
     window.addEventListener("resize", () => {

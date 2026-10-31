@@ -1,6 +1,6 @@
 # 规范文档 — 写作 / 代码 / 交互 / 素材 / Prompt / Git / 测试
 
-版本 v0.4.2（M3 检查点）· 2026-10-31
+版本 v0.5.0（v0.7 实施中）· 2026-10-31
 
 本文件是所有产出的"写法规矩"。它只服务一个目的：**让交付物满足课程要求、不踩评分表的坑，并且不会因为技术选择而返工。**
 
@@ -39,14 +39,16 @@ src/copy.json                  # 所有游戏内文案（游戏与检查工具�
 src/tuning.json                # 所有数值（游戏与模拟器共用，唯一事实来源）
 src/boot.js                    # 启动、菜单/存档、主循环、性能治理
 src/core/*.js                  # 规则层：state/economy/challenges/hunt/save
-src/world/*.js                 # 表现层：scene/objects/interaction/drag/board/hud/fx/materials
-src/input/input.js             # 指针锁定、键盘、降级转向
+src/world/*.js                 # 表现层：scene/objects/pile/interaction/drag/board/hud/fx/materials
+src/input/input.js             # 指针锁定、raw、键盘、降级转向
 tools/vendor_three.py          # 下载/校验/清理 three.min.js 并写入 .tmp
 tools/build_game.py            # 合并 src + three → game/the-golden-wrapper.html
 tools/balance_sim.py           # 数值模拟（仅标准库）
+tools/core_test.py             # core 纯规则测试（Python 入口 + 本机 Node）
 tools/check_copy.py            # 检查事实/文案/版权/外部资源/单脚本/体积
-tools/e2e_test.py              # 浏览器验收（仅标准库 + CDP）
-docs/0N-*.md                   # 文档
+tools/e2e_test.py              # M1–M3 历史浏览器验收（保留，不改）
+tools/e2e_v07.py               # v0.7 浏览器验收（新）
+docs/0N-*.md                   # 文档（08 鼠标诊断，09 v0.7 接口合同）
 ```
 
 - 文件名全小写 + 连字符，只用 ASCII；不建空文件夹。
@@ -82,17 +84,19 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 
 ### 4.3 3D 与交互实现规则
 
-- 碰撞：只用矩形边界夹取 + AABB 推出，**不写重力、不做跳跃**。
-- 指针锁定：必须在用户点击后调用 `requestPointerLock()`；失败时自动进入键盘转向模式（`Q/E` 转向、`R/F` 抬低头）。
+- 碰撞：只用矩形边界夹取 + AABB 推出，**不写重力、不做跳跃**；箱堆每个非空板条箱一个 AABB，空箱移除碰撞。
+- 指针锁定：必须在用户点击后调用 `requestPointerLock()`；单一锁定元素 `#game-canvas`；优先 `unadjustedMovement:true`，失败回退普通；锁定后 400ms 内忽略 movement，再用 settle 安静守卫 + 启动视角预算 + 尖峰/小噪声过滤；**不 warp/夹取/模拟光标**；锁定时用 CSS 隐藏光标；瞬态失败显示 CLICK TO LOOK 并重试，只有真实失败才进入键盘转向（`Q/E` 转、`R/F` 抬低头）。
 - 全局阻止右键菜单（`contextmenu.preventDefault()`）。
-- 拖动：位置必须夹在桌面矩形内缩 0.06m 的范围内；松手后物体回正。
-- 射线检测：每 2 帧一次；命中目标缓存；只对可交互层（`interactable`）检测。
+- 拖动：只拖非箱子可拖拽物（托盘）；位置夹在桌面矩形内缩 0.06m；松手在压机区结算，否则回位；**箱子拾取/放下不用拖拽，只允许桌面放下**。
+- 射线检测：每 2 帧一次；命中目标缓存；只对可交互层（exposed crate / 打开箱 / 桌面箱 / 顶层巧克力 / 托盘 / 压机 / 桌 / 板 / 金券）检测。
 - 渲染：像素比 `min(devicePixelRatio, 1.5)`；低于 30fps 时自动降到 1.0。
 - 禁止：实时阴影、后处理、PBR 材质、骨骼动画、物理引擎、多场景加载。
+- 可见实例：50 箱用 InstancedMesh；同时只打开 1 个板条箱/1 个巧克力箱；只显示打开箱顶层 6 块、托盘 ≤24；隐藏 24,000 块只存数据；空箱/空巧克力箱淡出。
 - 几何与材质复用：同类物体共享 `BufferGeometry` / `Material`；圆形/方形粒子用对象池。
-- 纹理只用 Canvas 2D 程序生成（标签、科技板、事实板），不引入图片文件。
+- 纹理只用 Canvas 2D 程序生成（标签、科技板、事实板、新窗外层），不引入图片文件；窗景用预模糊 + 雾 + 视差，不用后处理。
 - 计时：`requestAnimationFrame` + `dt`（上限 100ms）；不用 `setInterval`。
 - 文本更新：HUD 只在值变化时改 `textContent`。
+- 自动化：v0.7 保留 M2/M3 成本/autoRates/视觉/被动产出；**不扣减箱堆库存、不做新分层映射**；这是已知临时限制，不得写成“已完成自动化整合”。
 
 ### 4.4 允许的例外
 
@@ -115,18 +119,23 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 
 | 中文 | 英文（UI） | 备注 |
 |---|---|---|
-| 木箱 | crate | 不写 box |
-| 托盘 | tray | |
-| 带糖纸的巧克力 | bar | 未拆的单块 |
-| 拆开的巧克力（物品） | chocolate | 可吃、可回收 |
+| 板条箱 | crate | 不写 box |
+| 板条箱堆 | crate pile | 场景里 50 箱堆；不写 wall |
+| 巧克力箱 | chocolate box | 箱中箱；UI 可用 box |
+| 巧克力 | chocolate | 单块；1 块 = 1 FOIL |
+| 托盘 | tray | 可右键拖动 |
+| 压机 | press | 托盘拖入换 FOIL |
 | 糖纸（货币） | foil | 唯一货币，HUD 大写 `FOIL` |
 | 金色糖纸 | golden wrapper | 通关目标，全小写 w |
-| 回收压机 | recycling press | 拖过去换糖纸 |
+| 金券 | golden wrapper / ticket | 玩法上称 golden wrapper |
 | 科技板 | tech board / schematic | 墙上那块 |
-| 准星 | crosshair | |
-| 拖动 | drag | 右键长按 |
+| 手上堆叠 | box stack | 新 T1 节点；容量 3 |
+| 准星 | crosshair | 只一个点 |
+| 拖动 | drag | 仅托盘；箱子用右键拾取/放下 |
 | 检查模式 | inspection mode | 金券阶段 |
-| Sugar Rush | Sugar Rush | 吃巧克力的加速状态：120 秒，期间不能再吃；不加引号 |
+| Sugar Rush | Sugar Rush | 120 秒，期间不能再吃 |
+| 第一班 | First Shift | 挑战 1 |
+| 自动化产线 | the line | 保留旧行为 |
 
 ### 5.2 演出信息标准写法（引用必须一字不差）
 
@@ -177,34 +186,39 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 
 ### A. 基础功能
 
-- [ ] Edge 双击打开能玩，控制台无 error/warning
-- [ ] 指针锁定成功；失败时键盘转向可用
-- [ ] WASD 不穿墙、不穿桌、无跳跃
-- [ ] 右键拖动限制在桌面内，松手稳定
-- [ ] 六道动作全部可用，动作数与 GDD §4.2 一致
-- [ ] 吃巧克力 → Sugar Rush 120 秒倒计时；buff 期间不能再吃；结束后可再吃
-- [ ] 科技板 13 节点可买、买不起与前置未满足有反馈
-- [ ] 三个挑战可完成，挑战 2 为 3 台机器
-- [ ] 金券可被准星命中并夺取，进入结局页
+- [ ] Edge/Chrome 双击打开能玩，控制台无 error/warning
+- [ ] 指针锁定成功在 `#game-canvas`；raw/普通模式；锁定时光标隐藏；失败时键盘转向可用
+- [ ] WASD 不穿墙、不穿桌、不穿箱堆、无跳跃
+- [ ] 箱堆：50 箱、暴露规则、空箱淡出/移除碰撞与 raycast
+- [ ] 左键：掀板/开巧克力箱/拿 1/2/6 块/吃/买/夺金券
+- [ ] 右键：拿巧克力箱、只桌面放下、桌面满/手上满提示；托盘拖拽到压机
+- [ ] 手 1/3（Box Stack）、桌面 5 槽、托盘 24、只能打开 1 个板条箱/巧克力箱
+- [ ] 1 巧克力 = 1 FOIL；Sugar Rush 120 秒；期间不能再吃
+- [ ] 科技板 14 节点可买、买不起/前置未满足有反馈
+- [ ] 三个挑战可完成，挑战 2 为 3 台机器；金券可被准星命中并夺取
 - [ ] 结局页 4 条事实 + 指路句 + credits 完整
-- [ ] CONTINUE / DEMO 都能载入，且互不覆盖
+- [ ] CONTINUE / DEMO 都能载入，且互不覆盖；v1 存档可迁移
 
 ### B. 规格与演示
 
 - [ ] 断网完整玩一局
 - [ ] 1280×720 无滚动条；1920×1080 正常
 - [ ] Chrome 与 Edge 各玩 1 局
-- [ ] 连续 5 局记录通关时间：普通档中位数 3:20–3:40，全部 ≤ 5:00
-- [ ] 教室机器实测：能进游戏、fps ≥ 30
+- [ ] 连续 5 局记录通关时间：普通档中位数 3:20–3:40，全部 ≤ 5:00（**本轮未做，不声称**）
+- [ ] 教室机器实测：能进游戏、fps ≥ 30（**本轮未做，不声称**）
 - [ ] 截图 / 60 秒录屏备份已准备
 
 ### C. 3D 专项
 
 - [ ] 视角上下限正常（±80°），不翻转
 - [ ] 摄像机高度固定，无抖动/无穿地
-- [ ] 拖动时准星射线与物体位置一致（无偏移）
+- [ ] 单主窗、无门玻璃/门上方窗；窗外 3 层景 + 视差/雾，无后处理
+- [ ] 准星只有一个点
+- [ ] 箱堆/箱/巧克力可见实例上限；无 24,000 个 mesh
+- [ ] 拖动时准星射线与托盘位置一致（无偏移）
 - [ ] 快速转视角时射线命中正确（不误选）
 - [ ] 低帧率下降级策略生效（像素比降低）
+- [ ] 鼠标：单次请求、raw/灵敏度、首尖峰过滤、暂停恢复；**用户环境未验证**
 
 测试记录写在 §11 测试记录表。
 
@@ -226,7 +240,8 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
   ```
 
 - 一次提交只做一件事；提交前 `git status`；不提交临时文件与构建中间物。
-- 里程碑打 tag：`v0.3-prep`（设计文档）、`v0.4-vertical-slice`、`v0.5-tech-tree`、`v0.6-inspection`、`v0.7-balance`、`v0.9-content-freeze`、`v1.0-submit`。
+- 里程碑打 tag：`v0.3-prep`（设计文档）、`v0.4-vertical-slice`、`v0.5-tech-tree`、`v0.6-inspection`、`v0.7-warehouse`（v0.7 检查点）、`v0.7-balance`（后续 M4）、`v0.9-content-freeze`、`v1.0-submit`。
+- v0.7 轮不要新增 `v1.0`；M4 未完成前不把 `v0.7-warehouse` 当最终验收。
 - 仓库在 OneDrive 同步目录：大改前先 commit。
 
 ---
@@ -256,14 +271,18 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 | 2026-10-31 | Edge 156.0.4314.56 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 115.2 / play 190.9 | PASS 232 / FAIL 0 / SKIP 0 | — | 同上；M2 门禁完成 |
 | 2026-10-31 | Chrome 156.0.8078.48 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 83.2 / play 132.7 | PASS 280 / FAIL 0 / SKIP 0 | — | M3 build 959,069 B sha256 `623dd026…`；真实 C1→C2→C3、金券 spawn/beam/claim、结局 facts/credits/no-scroll/PLAY AGAIN、DEMO、pending-golden、M2/M1 回归；0 console/network |
 | 2026-10-31 | Edge 156.0.4314.56 | 1280×720 | headless ANGLE/D3D11 Intel UHD：title 118.0 / play 192.9 | PASS 280 / FAIL 0 / SKIP 0 | — | 同上；M3 门禁完成 |
+| 2026-10-31 | Chrome / Edge（v0.7） | 1280×720 / 1920×1080 | 浏览器运行 **HELD**（用户账号安全事件后暂停） | **未跑** | — | v0.7 浏览器验收尚未执行；不得预填 |
+| 2026-10-31 | 静态 / Node / Python（无浏览器） | — | — | core 397/0；balance PASS；static 24/0 | — | 当前集成 build `game/the-golden-wrapper.html` 1,039,939 B / sha256 `ebedefd3…`；`node --check` 全绿；`check_copy` 14 节点/50×8×60/save v2/cursor-control 12 guards PASS；`e2e_v07 --static-only` 24 PASS；balance normal p50 3:35/p95 3:39、slow p95 4:49、fast p50 3:01；**不是 Chrome/Edge 运行验收** |
 
-### 11.1 当前检查点（2026-10-31，M4 暂停，不是最终验收）
+### 11.1 当前检查点（2026-10-31，v0.7 实施中，不是最终验收）
 
 - **M1–M3 自动验收**：见上表；M3 冻结 build 959,069 B / `623dd026…`，Chrome/Edge 各 280 PASS。
 - **M4 部分证据（Chrome）**：1280×720 与 1920×1080、DPR 1/1.5/2 共 6 组合布局 **51 PASS**；重复 CONTINUE→DEMO→金券→ending、600s engine-time soak、离线 file:// **23 PASS**；`balance_sim.py --runs 300` normal p50 3:28 / p95 3:38 / max 3:41。Edge M4 未跑。
 - **M4 未完成**：QA five-run 脚本仍有 1 次“crate cycle 2 pry 失败”；独立 6 连续 cycles + 3 crowbar cycles 已证明不可复现为玩法 bug，但 harness 修复未验证。**不要把它写成游戏 bug 或 M4 PASS。**
-- **人工项未完成**：普通玩家真人 5 局计时、教室机器 fps；用户明确“暂时都不能测”。Prompt log 的 M1/M2 手工修改用户表示稍后再做。**不得代填/伪造。**
-- 下一轮 v0.7 大改版需求见 [docs/06-v0.7-revision-backlog.md](06-v0.7-revision-backlog.md)；启动提示词见 [docs/07-next-conversation-prompt.md](07-next-conversation-prompt.md)。
+- **v0.7 当前集成 build**：`game/the-golden-wrapper.html` 1,039,939 B / `ebedefd3…`（core v2 + scene 14×10×5 + rig + new interaction + input settle；浏览器未跑）。core 397/0、balance PASS、static 24/0；**Chrome/Edge 运行验收 HELD**，不得当成完成。
+- **鼠标**：工程加固 + `?diag=1`；用户真实环境**未验证**；用户已明确不继续排查，代码审计确认不主动移动/夹取光标（`check_copy` 12 条 cursor-control guard PASS）。不得写“已修复”。
+- **自动化**：保留旧行为/视觉/速率；不扣库存、不映射新分层；已知临时限制。
+- **人工项未完成**：普通玩家真人 5 局计时、教室机器 fps；Prompt log 的 M1/M2 手工修改用户表示稍后再做。**不得代填/伪造。**
 
 ## 12. 版本记录
 
@@ -274,3 +293,4 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 | v0.3 | 2026-10-31 | 确认 3D 不可降级（分层只为做稳，不是退路）；Sugar Rush 120 秒且期间不能再吃；测试项同步 |
 | v0.4 | 2026-10-31 | 实现合同：`src/` + 单文件构建、单 `<script>`、vendor 去 r158 构建 warning、唯一数值/文案来源、工具与 tag 更新 |
 | v0.4.2 | 2026-10-31 | M3 检查点：记录 M4 暂停/未完成证据、五连跑待复现、人工测试与手工修改未完成；v0.7 改版入口 docs/06–07 |
+| v0.5.0 | 2026-10-31 | v0.7 实施：新文件 pile.js/e2e_v07/core_test；pointer lock raw/隐藏光标/无夹取；箱堆/箱中箱/左右键/手/托盘规则；14 节点；测试项与 tag v0.7-warehouse；M4/人工项仍未完成 |

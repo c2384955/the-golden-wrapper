@@ -1,4 +1,4 @@
-/* OWNER: rules-dev - authoritative clock, auto production, FOIL economy,
+/* OWNER: rules-dev - authoritative clock, automatic production, FOIL economy,
  * Sugar Rush, node purchases and the golden-wrapper claim. */
 /* Pure rules: no THREE / DOM / browser globals. Attaches to globalThis.GW. */
 (() => {
@@ -22,33 +22,25 @@
     return Math.min(value, MAX_STEP_MS);
   }
 
-  // Auto production pays FOIL directly (1 chocolate = 1 FOIL). Crates opened
-  // are tracked from the same stream so the end-screen "Crates" figure always
-  // matches the recycled chocolates for a clean line.
-  function addCratesOpened(state, crates) {
-    if (crates > 0) state.data.cratesOpened += crates;
-  }
-
+  // Passive production outside inspection mode keeps the old smooth fractional
+  // accumulation (1 chocolate = 1 FOIL). It deliberately does NOT consume the
+  // crate pile and does NOT increment cratesOpened - the v0.7 automation->pile
+  // mapping is a documented deferred limitation (contract 1.3).
   function produceBars(state, bars) {
     if (!(bars > 0)) return 0;
     state.data.foil += bars;
     state.data.chocolatesRecycled += bars;
-    state.autoBarRemainder += bars;
-    const whole = Math.floor(state.autoBarRemainder / T.crateBars);
-    if (whole > 0) {
-      state.autoBarRemainder -= whole * T.crateBars;
-      addCratesOpened(state, whole);
-    }
-    return whole;
+    return bars;
   }
 
-  function produceCrates(state, crates) {
-    if (!(crates > 0)) return 0;
-    const bars = crates * T.crateBars;
-    state.data.foil += bars;
-    state.data.chocolatesRecycled += bars;
-    addCratesOpened(state, crates);
-    return crates;
+  // Inspection mode (challenge 3): the automatic line is capped at
+  // checkPiecesPerSec (6, or 10.5 with the Foil Magnet) and every produced
+  // chocolate piece is one hunt unit (contract 1.3 / 2.2).
+  function producePieces(state, pieces) {
+    if (!(pieces > 0)) return 0;
+    state.data.foil += pieces;
+    state.data.chocolatesRecycled += pieces;
+    return pieces;
   }
 
   // The clock only runs after the shift's first successful action (GDD 12.3).
@@ -57,6 +49,17 @@
     if (state.data.started) return false;
     state.data.started = true;
     return true;
+  }
+
+  function spawnGoldenIfSafe(state, data) {
+    if (data.huntGolden || !GW.core.spawnGolden) return false;
+    const guard = typeof GW.core.goldenGuard === "function" ? GW.core.goldenGuard(state) : 660;
+    let stockEmpty = false;
+    if (GW.core.pile && typeof GW.core.pile.totalChocolates === "function") {
+      stockEmpty = GW.core.pile.totalChocolates(state) <= 0;
+    }
+    if (data.huntPieces >= guard || stockEmpty) return !!GW.core.spawnGolden(state);
+    return false;
   }
 
   function tick(state, dtMs) {
@@ -78,24 +81,29 @@
       // A CONTINUE load can restore a golden wrapper that had already spawned
       // (huntGolden=1). The presentation layer is stateless across reloads, so
       // re-announce it once on the first tick after the load (GDD 12.1: the
-      // golden wrapper must reappear on a safe tray instead of being lost).
+      // golden wrapper must reappear instead of being lost).
       if (data.challenge === 3 && data.huntGolden === 1 && !state.goldenNotified) {
         state.goldenNotified = true;
-        emit(state, { type: "goldenSpawn", crates: data.huntCrates, restored: true });
+        emit(state, { type: "goldenSpawn", pieces: data.huntPieces, restored: true });
       }
 
       const info = GW.core.derived(state);
       const seconds = dt / 1000;
       if (info.challenge === 3) {
-        // Inspection mode: the line runs on crates, not on raw bars, so every
-        // processed crate can be checked for the golden wrapper (GDD 8.2).
-        state.checkCrateRemainder += info.cratesPerSecond * seconds;
-        const crates = Math.floor(state.checkCrateRemainder);
-        if (crates > 0) {
-          state.checkCrateRemainder -= crates;
-          produceCrates(state, crates);
-          if (GW.core.huntTick) GW.core.huntTick(state, crates);
+        // Inspection mode: the automatic line produces chocolate pieces at the
+        // capped rate; each piece is one hunt unit.
+        const rate = info.autoRateEffective;
+        if (rate > 0) {
+          state.checkPieceRemainder = (state.checkPieceRemainder || 0) + rate * seconds;
+          const pieces = Math.floor(state.checkPieceRemainder);
+          if (pieces > 0) {
+            state.checkPieceRemainder -= pieces;
+            producePieces(state, pieces);
+            if (GW.core.huntTick) GW.core.huntTick(state, pieces);
+          }
         }
+        // Safety: the guard (or an empty world) always resolves the hunt.
+        if (!data.huntGolden) spawnGoldenIfSafe(state, data);
       } else if (info.autoRate > 0) {
         produceBars(state, info.autoRate * seconds);
       }
@@ -115,12 +123,9 @@
     return events;
   }
 
-  // GW.core.recycle(state, count, opts)
-  //   count : number of chocolates going into the press (each is +1 FOIL).
-  //   opts  : { fullTray: true } marks the crate as fully processed and bumps
-  //           cratesOpened by one even if a chocolate was eaten (+2 bars).
-  // Back-compat behaviour: a plain recycle(state, crateBars) is treated as a
-  // clean full tray, so older callers still count crates correctly.
+  // GW.core.recycle(state, count) - legacy generic FOIL credit, kept only for
+  // compatibility. It never increments cratesOpened in v0.7: manual crates are
+  // counted when the last box is taken (GW.core.pile.takeBox), not per tray.
   function recycle(state, countOrOptions, maybeOptions) {
     if (!state || !state.data) return { ok: false, reason: "noState" };
     if (state.ended) return { ok: false, reason: "ended" };
@@ -134,44 +139,33 @@
     const amount = Math.floor(Number(count));
     if (!Number.isFinite(amount) || amount <= 0) return { ok: false, reason: "count" };
     const data = state.data;
-    let crates = 0;
-    if (options.fullTray === true || options.trayComplete === true || options.crate === true) {
-      crates = 1;
-    } else if (options.crates) {
-      crates = Math.max(0, Math.floor(Number(options.crates) || 0));
-    } else if (amount === T.crateBars) {
-      crates = 1;
-    }
     data.foil += amount;
     data.chocolatesRecycled += amount;
-    data.cratesOpened += crates;
     data.started = true;
     const completed = GW.core.evaluateChallenges ? GW.core.evaluateChallenges(state) : [];
-    emit(state, { type: "recycle", count: amount, crates, totalFoil: data.foil, completed });
+    emit(state, { type: "recycle", count: amount, crates: 0, totalFoil: data.foil, completed });
     return {
       ok: true,
       count: amount,
-      crates,
+      crates: 0,
       completed,
       foil: data.foil,
       challenge: data.challenge,
     };
   }
 
-  function recycleTray(state, count) {
-    const amount = count === undefined ? T.crateBars : count;
-    return recycle(state, amount, { fullTray: true });
+  function recycleTray(state) {
+    if (!GW.core.pile || typeof GW.core.pile.recycleTray !== "function") {
+      return { ok: false, reason: "unavailable" };
+    }
+    return GW.core.pile.recycleTray(state);
   }
 
   function eat(state) {
-    if (!state || !state.data) return { ok: false, reason: "noState" };
-    if (state.ended) return { ok: false, reason: "ended" };
-    const data = state.data;
-    if (data.sugarRushMsLeft > 0) return { ok: false, reason: "sugarActive" };
-    data.sugarRushMsLeft = T.sugarRushMs;
-    data.started = true;
-    emit(state, { type: "sugarStart", durationMs: T.sugarRushMs });
-    return { ok: true, durationMs: T.sugarRushMs };
+    if (!GW.core.pile || typeof GW.core.pile.eatFromTray !== "function") {
+      return { ok: false, reason: "unavailable" };
+    }
+    return GW.core.pile.eatFromTray(state);
   }
 
   function buyNode(state, id) {
@@ -211,6 +205,7 @@
       elapsedMs: data.elapsedMs,
       chocolates: Math.floor(data.chocolatesRecycled),
       crates: Math.floor(data.cratesOpened),
+      pieces: Math.floor(data.huntPieces),
     };
   }
 
@@ -221,8 +216,7 @@
   GW.core.eat = eat;
   GW.core.buyNode = buyNode;
   GW.core.claimGolden = claimGolden;
-  // Namespaced aliases: task-2 expected GW.core.economy.recycle historically;
-  // both spellings stay identical forever.
+  // Namespaced aliases: both spellings stay identical forever.
   GW.core.economy = {
     tick,
     noteAction,
@@ -232,6 +226,6 @@
     buyNode,
     claimGolden,
     produceBars,
-    produceCrates,
+    producePieces,
   };
 })();

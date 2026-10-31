@@ -1,68 +1,76 @@
-# 下一对话开始提示词 — v0.7 大仓库改版
+# v0.7 实施/收尾交接提示词 — 大仓库 / 箱堆 / 箱中箱 / 鼠标加固
 
-用法：新对话 → 计划模式 → 把下面「提示词正文」整段复制发送。当前稳定实现是 M3（tag `v0.6-inspection`）；M4 已暂停，**不要**把当前版本当最终提交。
+版本 v0.5.0 · 2026-10-31 · 状态：v0.7 **实施中**（计划已批准）；稳定可玩历史为 M3 / tag `v0.6-inspection`；M4 暂停且未完成
 
----
+> 用法：新对话 → 计划/执行模式 → 先读本文件与 docs/03、06、08、09；不要重新讨论已冻结的方向，按剩余任务继续实现/验收。
+> 如果本文件被读取时 v0.7 已完成并 tagged，`git log` / `git tag` 与 docs/02 最终测试记录优先于本文的“进行中”措辞。
 
-## 提示词正文（从这里开始复制）
+## 1. 先看什么
 
-# 任务：EAP AI Foundations《The Golden Wrapper》v0.7 大仓库改版与鼠标修复
+1. `git status` / `git log --oneline -10` / `git tag`；
+2. `docs/03-gdd.md` v0.5.0（当前设计：14×10×5、50 箱堆、箱中箱、左右键、14 节点、金券块单位、save v2、鼠标）；
+3. `docs/06-v0.7-revision-backlog.md`（最终决策/已知限制）；
+4. `docs/09-v0.7-interface-contract.md`（**接口合同，实现与测试的唯一依据**）；
+5. `docs/08-mouse-diagnosis.md`（鼠标：工程加固 + 用户环境未验证）；
+6. `src/` 与 `tools/`（构建、balance_sim、core_test、e2e_v07）。
 
-你是这个项目的 Lead 工程师。工作目录：`C:\Users\Chace IV\OneDrive\桌面\EAP Project`（Windows，OneDrive）。仓库为 `main` 分支；当前稳定 tag `v0.6-inspection`（M3 完成：检查模式/金色糖纸/结局/DEMO）。先只读探索并复现问题，给我一份可执行计划；我批准后再改代码。
+## 2. 已冻结、不要重开
 
-## 必读（先全文读）
+- 3D 第一人称、单文件 HTML、three.js r158 内联、运行时零网络、无物理/跳跃/实时阴影/后处理/外部素材/CDN、英式拼写。
+- 场景 14×10×5；**箱堆不是箱墙**，50 箱靠正常仓库墙阶梯堆放；50×8×60 = 24,000 块；只渲染可见实例；空箱虚化消失。
+- 经济不按总量重算：1 巧克力 = 1 FOIL；T1/T2/T3 现有成本/前置/autoRates 保留；24,000 是冗余库存；不要求清空。
+- **自动化本轮保留旧行为/视觉/速率**：不扣箱堆库存、不做新分层映射；这是已知临时限制，后续重做。
+- 左键掀板/开箱/拆巧克力；右键拾取/放下巧克力箱（只桌面）+ 拖拽托盘；拿箱不用拖拽。
+- 第 14 个 T1 节点 `t1-stack`：容量 3，成本 18 FOIL，前置 crowbar。
+- 单主窗、门外/门上方无窗；窗外 3 层 Canvas + 视差/模糊/雾假景深；准星只一个点。
+- 鼠标：单一 canvas lock、raw 优先、隐藏光标、锁后 grace/settle/尖峰过滤、瞬态 CLICK TO LOOK 重试、Q/E/R/F 仅真实失败；**用户真实环境未验证**，不得声称已修复。
+- F1–F5 演出信息一字不改；不编时间/价格/阵容。
+- M1–M3 tag 保留；M4 不声称完成；人工 5 局/教室 fps/M1-M2 手工修改不代填。
 
-1. `docs/06-v0.7-revision-backlog.md` —— **本轮需求的唯一入口**，含原话、影响与待确认问题
-2. `docs/03-gdd.md` —— 当前已实现设计（M1–M3）；注意它与 v0.7 新需求冲突处以后续确认的新版本为准
-3. `docs/01-project.md`、`docs/02-standards.md`、`docs/04-prompt-log.md`
-4. `docs/07-next-conversation-prompt.md`（本文件）
-5. 当前 `game/the-golden-wrapper.html` 检查点 build 与 `src/` 结构
+## 3. 当前实施进度（以实际文件/构建为准）
 
-## 本轮必须完成的产品调整
+- 文档：docs/03 v0.5.0、docs/06 最终决策、docs/08 诊断、docs/09 合同、docs/01/02/04/README 已更新；docs/05 为历史；docs/07 为本文件。
+- 构建：`tools/build_game.py` 已把 `world/pile.js` 加到 objects 后、fx 前；`game/the-golden-wrapper.html` 在每次集成时重建（最终 size/sha 以构建输出为准，勿沿用 M3 `623dd026…`）。
+- core：rules-dev 完成 state v2 / pile API / hunt 块单位 / save v2 + v1 迁移 / tuning v2；core_test **397/0**；balance_sim **PASS**（normal p50 3:35 / p95 3:39；slow p95 4:49；fast p50 3:01）。
+- world：scene 14×10×5/单窗/无门玻璃/anchors/getSceneQA 已绿；`pile.js`（GW.world.rig）完成，Node stub 测试 135/135；objects 自动化-only；M3 HEAD 117 meshes → v0.7 97 meshes。
+- interaction：input.js raw/隐藏光标/grace/settle/startup/noise/瞬态重试/getDiag；interaction.js/drag.js/hud.js 新流程已集成到当前快照；`node --check`、COPY/rig API 静态扫描通过。**浏览器冒烟待授权**。
+- QA：`tools/e2e_v07.py` 已有 `--static-only`；当前快照 static 24/0；完整 Chrome+Edge 运行 **HELD**；旧 `tools/e2e_test.py` 保留为 M1–M3 历史 harness；M4 五连跑不纳入 v0.7 验收。
+- 当前集成 build：`game/the-golden-wrapper.html` 1,039,939 B / sha256 `ebedefd3…`（static 24/0、core 397/0、balance PASS；**浏览器 HELD**）。旧快照 `.tmp/build/lead-v07-current.html` 1,039,860 B / `7af3f044…`。
 
-1. **场景做大、空旷**：仍是仓库；建议约 14×10×5m，先画平面图/相机构图再实现。保留长桌、板条箱墙、科技板、事实板；不要变成多房间或 2D。
-2. **板条箱墙替代自然刷新**：场景一侧用板条箱堆成墙，总数约 50（可按实际情况定，但要“非常多”）。每个板条箱装 8 个巧克力箱；每个巧克力箱按 3×2×10（长×宽×高）装巧克力。板条箱不刷新，数量冗余不阻塞进度；空板条箱虚化消失。**只渲染可见部分**：逻辑数量 + 可见实例/堆叠/池化，不能真建 24,000 个可点击 mesh。**经济数值不按总量重算**：保持 1 巧克力 = 1 FOIL、现有 T1/T2/T3 成本/autoRates；24,000 是冗余库存，正常通关只处理其中一小部分，全部开完是可选的慢玩；效率/自动化仍然重要。课程 3–5 分钟只针对正常通关必要流程，最终以真人实测为准，不要求 3–5 分钟内清空全部库存。
-3. **流程改为**：掀开板条箱侧面木板 → 拿出巧克力箱（初始一次一个；科技树支持手上堆叠）→ 放到桌上 → 打开箱子 → 拿出巧克力（初始一次一个）。拿箱子**不用拖拽**；**左键**负责掀板/开箱/拆巧克力，**右键**负责箱子拾取/放下（只在桌面放下）和拖拽非箱子的可拖拽物品（托盘等）。科技树堆叠能力建议新增一个 T1 节点（容量 3，前置 crowbar，成本下一轮按现有经济校准；节点数 13→14，或经确认改为 C1 自动解锁）。需要下一轮定稿：堆叠节点、自动化接管点、旧托盘/压机保留范围。
-4. **准星只显示一个点**（去掉横竖线）。
-5. **窗户只留一个**：窗外景色做出纵深/景深，不要复用同一素材；门上/门上方不要窗。不得引入实时后处理；用分层 Canvas 纹理、视差、雾、模糊贴图等假景深实现。
-6. **鼠标修复（最高优先级）**：当前出现“鼠标总是闪烁到某个位置，或被限制在某个范围不能往某方向移动”。目标是**只支持鼠标移动视角，优化手感，不要动或限制玩家的鼠标**。先在真实浏览器/真实鼠标上复现并记录 `pointerlockchange/error`、`pointerLockElement`、`movementX/Y`、焦点、是否重复请求/重试；再决定修法（稳定单一 pointer-lock 元素、隐藏光标、评估 `unadjustedMovement`、去掉任何光标夹取/模拟逻辑；键盘 Q/E/R/F 只作为真正被拒绝时的降级）。不能靠猜测直接改。
+## 4. 剩余任务（按顺序）
 
-## 已确认决策（不需要再问）
+1. **P0 鼠标收尾**：interaction-dev 加长 grace/startup budget/小噪声过滤；headed Chrome+Edge 5–8 次重复 lock 无 warp 跳变；物理输入可用；`?qa=1&mouse=plain` 供 CDP 视线测试；用户环境仍留白。
+2. **P2/P3 rig + flow**：world-dev 完成 `GW.world.rig`（50 箱 InstancedMesh、暴露规则、1 打开板条箱/8 箱、1 打开巧克力箱/顶层 6 块、5 桌面槽、托盘 24、压机、金券、空箱淡出、per-crate collider、getInteractables/getRigState）；interaction-dev 完成左右键状态机/HUD/getManualState；Lead 集成 boot/board/copy。
+3. **P4 经济/金券/存档/平衡**：rules-dev 完成 balance_sim 校准与 core_test；确认 C1→C2→C3、save v2/v1、DEMO、无软锁、24,000 数据/可见上限。
+4. **P5 QA/文档/收尾**：qa-dev 跑 e2e_v07 Chrome+Edge、1280×720/1920×1080/DPR、离线、console、fps、截图；Lead 修集成、跑 build/check_copy/core_test/balance/e2e、记录最终 size/sha、更新 docs/02 测试表/README/04 真实行、提交并 tag `v0.7-warehouse`（**不是最终提交**）。
+5. **人工项**：真人 5 局、教室 fps、M1/M2 手工修改、用户真实鼠标验证 —— 谁都不能代填；做不到就留白。
 
-- 只渲染可见部分；隐藏板条箱/箱子/巧克力只存数据。
-- 经济不因总量重算；1 巧克力 = 1 FOIL、现有成本/autoRates 保留；24,000 是冗余库存；正常通关只处理一小部分；效率/自动化仍重要；不要求 3–5 分钟清空全部。
-- 左键：掀板/开箱/拆巧克力；右键：箱子拾取/放下（只在桌面）及拖拽非箱子可拖拽物。
-- 空板条箱虚化消失。
-- 单点准星；单主窗；门外/门上方无窗；窗外假景深不复用旧素材。
+## 5. 构建/测试命令
 
-## 已知状态与约束
+```text
+python tools/build_game.py
+python tools/check_copy.py --build game/the-golden-wrapper.html
+python tools/core_test.py
+python tools/balance_sim.py --runs 1000
+python tools/e2e_v07.py --browsers chrome,edge --build game/the-golden-wrapper.html
+```
 
-- M1–M3 已完成并通过 Chrome/Edge 自动验收（M1 130/130、M2 232/232、M3 280/280）；tag 保留，不要回退稳定历史。
-- M4 暂停：1920/DPR/长时/离线部分 pass；QA 五连跑脚本的“crate cycle 2 pry 失败”已被独立 6 连续 cycles 验证为不可复现的 harness 时序问题，修复未验证；**M4 尚未完成**。
-- 用户目前“暂时都不能测”真人 5 局和教室 fps；Prompt log 的 M1/M2 手工修改用户表示稍后做。**不得代填、不得声称已验证**。
-- 设计者 credits 名字已确认为 `Chace`（不是 `Chace IV`）。
-- 单文件 HTML；three.js r158 构建时内联；运行时零外部请求；3D 是硬性要求，**没有 2D 降级**；无物理引擎/跳跃/实时阴影/后处理/外部素材/CDN；英式拼写；演出事实仅 `11 December`、`Grand Theater, our school`、`Winter Concert`、`Charlie and the Chocolate Factory`、`Tickets: ask the concert committee`，不得编造时间/价格/阵容。
-- 使用 Agent Teams，写作用域不重叠；Lead 负责构建、集成、测试、git、文档、prompt log。文档先同步再改代码。
-- 当前检查点 build：959,063 B，sha256 `c38fd3df…`，tag `v0.6-inspection` 的 M3 冻结 build 为 959,069 B / `623dd026…`。下一轮会重算数值与场景，最终 hash 重新记录。
+- 快照放 `.tmp/build/`，报告/截图放 `.tmp/qa/`；不提交 `.tmp`。
+- 每步集成 build 必须真机可玩、Chrome+Edge、console 无 error/warning、断网、1280×720 无滚动。
+- 不要用 M4 五连跑失败当游戏 bug；不要把 headless FPS 当教室 fps。
 
-## 先回答/探索的问题
+## 6. 验收措辞
 
-1. 鼠标问题的复现步骤、浏览器/设备、pointer lock 事件日志；能否在用户的真实环境稳定复现。先诊断，不要先改视觉。
-2. 板条箱/巧克力箱/巧克力的尺寸、可见层数、实例化/池化方案；空箱虚化与碰撞/raycast 如何移除。
-3. 堆叠科技节点最终方案（新增第 14 个 T1 节点容量 3，或 C1 自动解锁）与自动化映射（传送带/缠绕机/回收槽接管新流程哪一段）。
-4. 仓库平面图、桌子/箱墙/单窗/门口位置；窗外假景深的分层方案与性能预算。
-5. 何时能做 M1/M2 手工修改、真人 5 局计时和教室 fps；做不了就如实标记未完成。
+- 可写：“自动验收 X PASS / 0 FAIL / 0 SKIP；build … B / sha …；Chrome/Edge；console 干净；离线。” 必须附真实数字。
+- 不可写：“鼠标已修复”“最终验收通过”“M4 完成”“真人 5 局达标”“教室 fps 达标”。
+- 用户真实环境鼠标：`?diag=1` 截图/录屏后另行确认；在那之前只写“工程加固，真实环境未验证”。
+- 自动化：写“保留 M2/M3 行为，未接新分层/未扣库存”，不要写成“自动化已整合”。
 
-## 交付要求
+## 7. 关键文件
 
-先计划、经我批准后执行；每个里程碑要真机可玩、Chrome+Edge 验证、console 无 error/warning、断网、1280×720 无滚动条；数值用 `tools/balance_sim.py` 校准；不得编造 prompt/测试/演出信息；不得代写 Design rationale 或演讲稿正文。完成后保留 M1–M3 tag，新增版本 tag，最终单文件可提交。
-
-## 明确不要做
-
-- 不要重谈“3D 第一人称/单文件/无按钮/单货币/Sugar Rush”这些已定方向；新需求只改上述 5 项调整与鼠标修复。
-- 不要把 2D 作为退路，不要砍玩法/场景规模换性能。
-- 不要把半成品 M4 harness 的五连跑结果当成游戏 bug 结论；先复现再判断。
-- 不要提交 `.tmp/`、临时截图/报告/构建缓存。
-- 不要在人工测试缺失时声称验收通过。
+- 设计：`docs/03-gdd.md`；决策：`docs/06`；接口：`docs/09`；鼠标：`docs/08`。
+- 代码：`src/core/{state,economy,hunt,challenges,save}.js`、`src/world/{scene,materials,objects,pile,fx,board,interaction,drag,hud}.js`、`src/input/input.js`、`src/boot.js`、`src/tuning.json`、`src/copy.json`、`src/shell.html`。
+- 工具：`tools/{build_game,check_copy,core_test,balance_sim,e2e_v07,e2e_test}.py`。
+- 不含 `.tmp` 的任何产物。
 
 （提示词正文结束）

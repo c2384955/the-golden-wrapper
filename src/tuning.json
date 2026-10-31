@@ -1,6 +1,5 @@
 {
-  "version": 1,
-  "crateBars": 3,
+  "version": 2,
   "challenge1Bars": 15,
   "challenge1UnlockChallenge": 2,
   "challenge2UnlockChallenge": 3,
@@ -16,14 +15,14 @@
     "t2-pulley": 2.0,
     "t2-secondline": 1.5
   },
-  "checkCratesPerSec": 2.0,
-  "magnetCheckCratesPerSec": 3.5,
+  "checkPiecesPerSec": 6.0,
+  "magnetCheckPiecesPerSec": 10.5,
   "golden": {
-    "pBase": 0.0007,
-    "growthDivisor": 40,
+    "pBase": 0.000233,
+    "growthDivisor": 120,
     "cap": 0.35,
-    "guard": 220,
-    "goldenTongsGuard": 170,
+    "guard": 660,
+    "goldenTongsGuard": 510,
     "xrayMult": 2,
     "ratchetGrowthMult": 1.5
   },
@@ -33,6 +32,7 @@
     {"id": "t1-tongs", "column": "tools", "cost": 26, "requires": ["t1-crowbar"], "unlockChallenge": 2},
     {"id": "t1-peeler", "column": "tools", "cost": 45, "requires": ["t1-tongs"], "unlockChallenge": 2},
     {"id": "t1-gloves", "column": "tools", "cost": 60, "requires": ["t1-crowbar"], "unlockChallenge": 2},
+    {"id": "t1-stack", "column": "tools", "cost": 18, "requires": ["t1-crowbar"], "unlockChallenge": 2},
     {"id": "t2-conveyor", "column": "machines", "cost": 14, "requires": ["t1-crowbar"], "unlockChallenge": 1},
     {"id": "t2-winder", "column": "machines", "cost": 24, "requires": ["t1-peeler"], "unlockChallenge": 1},
     {"id": "t2-chute", "column": "machines", "cost": 35, "requires": ["t2-winder"], "unlockChallenge": 1},
@@ -44,27 +44,76 @@
     {"id": "t3-goldentongs", "column": "detectors", "cost": 240, "requires": ["t3-xray"], "unlockChallenge": 3}
   ],
   "layout": {
-    "room": {"width": 8.0, "depth": 6.0, "height": 4.0},
-    "table": {"length": 5.6, "width": 1.1, "topY": 0.95, "legHeight": 0.9},
+    "room": {"width": 14.0, "depth": 10.0, "height": 5.0},
+    "table": {
+      "length": 6.4,
+      "width": 1.2,
+      "topY": 0.95,
+      "legHeight": 0.9,
+      "boxSlots": [
+        {"x": -1.5, "z": 0.45},
+        {"x": -0.6, "z": 0.45},
+        {"x": 0.3, "z": 0.45},
+        {"x": 1.2, "z": 0.45},
+        {"x": 2.1, "z": 0.45}
+      ],
+      "tray": {"x": 2.8, "z": 0.45},
+      "press": {"x": 3.8, "z": 0.45}
+    },
     "player": {"eyeY": 1.6, "speed": 3.0, "radius": 0.3, "boundsInset": 0.35},
-    "look": {"fov": 70, "sensitivity": 0.0022, "pitchLimitDeg": 80, "fallbackYawRate": 1.8, "fallbackPitchRate": 1.2},
-    "interact": {"range": 2.4, "raycastEveryNFrames": 2, "dragInset": 0.06}
+    "look": {
+      "fov": 70,
+      "sensitivity": 0.0022,
+      "rawSensitivity": 0.0055,
+      "pitchLimitDeg": 80,
+      "lockGraceMs": 400,
+      "lockSettleQuietMs": 140,
+      "lockSettleCapMs": 500,
+      "startupLookBudgetMs": 900,
+      "startupLookBudgetRad": 0.6,
+      "noiseIdleMs": 100,
+      "noisePx": 4,
+      "spikePx": 400,
+      "fallbackYawRate": 1.8,
+      "fallbackPitchRate": 1.2
+    },
+    "interact": {"range": 2.4, "raycastEveryNFrames": 2, "dragInset": 0.06},
+    "hand": {"baseCapacity": 1, "stackCapacity": 3},
+    "tray": {"capacity": 24}
+  },
+  "crate": {"w": 0.84, "h": 0.56, "d": 0.62},
+  "chocolateBox": {"w": 0.38, "h": 0.24, "d": 0.28},
+  "chocolate": {"w": 0.11, "h": 0.018, "d": 0.09},
+  "pile": {
+    "crates": 50,
+    "boxesPerCrate": 8,
+    "chocolatesPerBox": 60,
+    "grid": [3, 2, 10],
+    "tiers": [
+      {"rows": [0, 3], "cols": [0, 5]},
+      {"rows": [1, 3], "cols": [0, 4]},
+      {"rows": [2, 3], "cols": [0, 3]},
+      {"rows": [3, 3], "cols": [0, 2]}
+    ]
   },
   "timings": {
-    "pryMs": 420,
-    "liftMs": 420,
-    "pickMs": 300,
-    "tearMs": 520,
-    "peelMs": 650,
-    "pressMs": 700,
-    "eatMs": 500,
-    "buyMs": 250,
+    "pryMs": 930,
+    "pryAndTakeMs": 1140,
+    "takeBoxMs": 630,
+    "placeBoxMs": 660,
+    "openBoxMs": 810,
+    "takeChocolateMs": 360,
+    "takeTwoMs": 540,
+    "takeLayerMs": 810,
+    "pressMs": 1050,
+    "eatMs": 750,
+    "buyMs": 375,
     "actionLockMs": 120,
     "glovesMult": 0.6
   },
   "save": {
     "intervalMs": 3000,
-    "version": 1
+    "version": 2
   },
   "render": {
     "pixelRatioCap": 1.5,
@@ -75,21 +124,44 @@
   "demo": {
     "goldenAfterMs": 6000,
     "state": {
-      "version": 1,
+      "version": 2,
       "started": true,
       "foil": 80,
       "chocolatesRecycled": 96,
-      "cratesOpened": 32,
+      "cratesOpened": 3,
       "nodes": [
-        "t1-crowbar", "t1-tongs", "t1-peeler", "t1-gloves",
-        "t2-conveyor", "t2-winder", "t2-chute",
-        "t3-magnet", "t3-ratchet"
+        "t1-crowbar", "t1-tongs", "t1-peeler", "t1-gloves", "t1-stack",
+        "t2-conveyor", "t2-winder", "t2-chute", "t2-pulley", "t2-secondline",
+        "t3-magnet", "t3-ratchet", "t3-xray", "t3-goldentongs"
       ],
       "challenge": 3,
-      "huntCrates": 160,
+      "huntPieces": 420,
       "huntGolden": 0,
       "elapsedMs": 154000,
-      "sugarRushMsLeft": 0
+      "sugarRushMsLeft": 0,
+      "pile": [
+        0, 0, 0, 4, 8, 6,
+        8, 8, 8, 8, 8, 8,
+        8, 8, 8, 8, 8, 8,
+        8, 8, 8, 8, 8, 8,
+        2, 5, 8, 8, 8,
+        8, 8, 8, 8, 8,
+        8, 8, 8, 8, 8,
+        8, 8, 8, 8,
+        8, 8, 8, 8,
+        8, 8, 8
+      ],
+      "openCrate": 4,
+      "hand": [],
+      "table": [
+        null,
+        null,
+        {"chocolates": 42, "open": true},
+        null,
+        null
+      ],
+      "openTableBox": 2,
+      "tray": {"chocolates": 18}
     }
   },
   "sim": {

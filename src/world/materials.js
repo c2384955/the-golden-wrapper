@@ -60,6 +60,25 @@
     return texture;
   }
 
+  /* Pre-baked blur pass: the scene is painted sharp into an offscreen canvas,
+   * then composited once through ctx.filter. This is a one-time texture bake
+   * (not runtime post-processing); the blur is stored in the canvas texture. */
+  function blurredPass(ctx, w, h, blurPx, draw) {
+    const offscreen = document.createElement("canvas");
+    offscreen.width = w;
+    offscreen.height = h;
+    const off = offscreen.getContext("2d");
+    draw(off, w, h);
+    try {
+      ctx.save();
+      ctx.filter = "blur(" + blurPx + "px)";
+      ctx.drawImage(offscreen, 0, 0);
+      ctx.restore();
+    } catch (error) {
+      ctx.drawImage(offscreen, 0, 0);
+    }
+  }
+
   /* Rounded-ish rectangle helper for labels and plates. */
   function roundRect(ctx, x, y, w, h, r) {
     const radius = Math.min(r, w / 2, h / 2);
@@ -601,131 +620,243 @@
       grain(ctx, w, h, rng, 1200, 0.07);
     },
 
-    /* Winter night seen through the window: moon, roofs, snow, frost. */
-    windowNight(ctx, w, h, rng) {
-      const sky = ctx.createLinearGradient(0, 0, 0, h);
-      sky.addColorStop(0, "#0a1224");
-      sky.addColorStop(0.42, "#122036");
-      sky.addColorStop(0.68, "#1b2b42");
-      sky.addColorStop(1, "#26364a");
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 60; i += 1) {
-        const x = rng() * w;
-        const y = rng() * h * 0.55;
-        ctx.fillStyle = rgba(230, 240, 255, 0.25 + rng() * 0.5);
-        ctx.fillRect(x, y, rng() > 0.9 ? 2 : 1, 1);
-      }
-      /* moon with halo */
-      const mx = w * 0.74;
-      const my = h * 0.2;
-      const halo = ctx.createRadialGradient(mx, my, 4, mx, my, 90);
-      halo.addColorStop(0, "rgba(214,228,250,0.5)");
-      halo.addColorStop(0.4, "rgba(170,196,236,0.16)");
-      halo.addColorStop(1, "rgba(120,150,200,0)");
-      ctx.fillStyle = halo;
-      ctx.fillRect(mx - 100, my - 100, 200, 200);
-      ctx.fillStyle = "#e6ecf6";
-      ctx.beginPath();
-      ctx.arc(mx, my, 26, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "rgba(160,178,204,0.5)";
-      ctx.beginPath();
-      ctx.arc(mx - 8, my + 4, 5, 0, Math.PI * 2);
-      ctx.arc(mx + 7, my - 7, 4, 0, Math.PI * 2);
-      ctx.fill();
-      /* snowy rooftops and a distant neighbour with warm windows */
-      ctx.fillStyle = "#0c1522";
-      ctx.beginPath();
-      ctx.moveTo(0, h * 0.78);
-      ctx.lineTo(w * 0.12, h * 0.68);
-      ctx.lineTo(w * 0.24, h * 0.78);
-      ctx.lineTo(w * 0.38, h * 0.72);
-      ctx.lineTo(w * 0.52, h * 0.8);
-      ctx.lineTo(w * 0.68, h * 0.71);
-      ctx.lineTo(w * 0.84, h * 0.79);
-      ctx.lineTo(w, h * 0.73);
-      ctx.lineTo(w, h);
-      ctx.lineTo(0, h);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = "rgba(214,228,246,0.55)";
-      for (let i = 0; i < 9; i += 1) {
-        const x = rng() * w;
-        const y = h * (0.68 + rng() * 0.12);
-        ctx.beginPath();
-        ctx.ellipse(x, y, 16 + rng() * 26, 3 + rng() * 3, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      const bx = w * 0.12;
-      const by = h * 0.6;
-      ctx.fillStyle = "#0a121d";
-      ctx.fillRect(bx, by, 62, h * 0.2);
-      for (let i = 0; i < 4; i += 1) {
-        for (let j = 0; j < 3; j += 1) {
-          if (rng() > 0.45) continue;
-          ctx.fillStyle = rgba(242, 178, 92, 0.65);
-          ctx.fillRect(bx + 8 + i * 13, by + 10 + j * 14, 6, 6);
+    /* v0.7 fake-depth window, FAR layer: deep sky, moon, distant skyline, haze.
+     * Blur is baked into the CanvasTexture (offscreen composite), never a
+     * runtime post-processing pass. */
+    windowFar(ctx, w, h, rng) {
+      blurredPass(ctx, w, h, 1.3, (c) => {
+        const sky = c.createLinearGradient(0, 0, 0, h);
+        sky.addColorStop(0, "#050a14");
+        sky.addColorStop(0.3, "#0a1428");
+        sky.addColorStop(0.58, "#12233c");
+        sky.addColorStop(0.82, "#1c314c");
+        sky.addColorStop(1, "#2a405b");
+        c.fillStyle = sky;
+        c.fillRect(0, 0, w, h);
+        for (let i = 0; i < 220; i += 1) {
+          const x = rng() * w;
+          const y = rng() * h * 0.68;
+          const size = rng() > 0.94 ? 2 : 1;
+          c.fillStyle = rgba(206, 224, 250, 0.12 + rng() * 0.55);
+          c.fillRect(x, y, size, size);
         }
-      }
-      /* street lamp glow at the bottom left */
-      const lampGlow = ctx.createRadialGradient(w * 0.2, h * 0.86, 2, w * 0.2, h * 0.86, 50);
-      lampGlow.addColorStop(0, "rgba(255,198,120,0.55)");
-      lampGlow.addColorStop(1, "rgba(255,198,120,0)");
-      ctx.fillStyle = lampGlow;
-      ctx.fillRect(w * 0.2 - 60, h * 0.86 - 60, 120, 120);
-      /* falling snow */
-      for (let i = 0; i < 150; i += 1) {
-        const x = rng() * w;
-        const y = rng() * h;
-        ctx.fillStyle = rgba(240, 246, 255, 0.3 + rng() * 0.6);
-        const size = rng() > 0.85 ? 2 : 1;
-        ctx.fillRect(x, y, size, size);
-      }
-      /* glass reflections */
-      ctx.fillStyle = "rgba(190,214,246,0.05)";
-      ctx.beginPath();
-      ctx.moveTo(w * 0.05, 0);
-      ctx.lineTo(w * 0.22, 0);
-      ctx.lineTo(w * 0.05, h * 0.55);
-      ctx.closePath();
-      ctx.fill();
-      /* frost creeping in from the corners */
-      for (const corner of [[0, 0, 1, 1], [w, 0, -1, 1], [0, h, 1, -1], [w, h, -1, -1]]) {
-        const cg = ctx.createRadialGradient(corner[0], corner[1], 4, corner[0], corner[1], 120);
-        cg.addColorStop(0, "rgba(226,238,255,0.4)");
-        cg.addColorStop(0.6, "rgba(200,220,248,0.1)");
-        cg.addColorStop(1, "rgba(200,220,248,0)");
-        ctx.fillStyle = cg;
-        ctx.fillRect(0, 0, w, h);
-        ctx.strokeStyle = "rgba(226,240,255,0.22)";
-        ctx.lineWidth = 1;
-        for (let i = 0; i < 12; i += 1) {
-          const len = 20 + rng() * 90;
-          const a = rng() * Math.PI * 0.5;
-          ctx.beginPath();
-          ctx.moveTo(corner[0], corner[1]);
-          ctx.lineTo(
-            corner[0] + Math.cos(a) * len * corner[2],
-            corner[1] + Math.sin(a) * len * corner[3]
-          );
-          ctx.stroke();
+        const mx = w * 0.72;
+        const my = h * 0.24;
+        const mr = Math.max(8, Math.min(w, h) * 0.055);
+        const halo = c.createRadialGradient(mx, my, mr * 0.5, mx, my, mr * 7);
+        halo.addColorStop(0, "rgba(206,226,252,0.42)");
+        halo.addColorStop(0.35, "rgba(150,182,228,0.11)");
+        halo.addColorStop(1, "rgba(104,138,190,0)");
+        c.fillStyle = halo;
+        c.fillRect(mx - mr * 7.2, my - mr * 7.2, mr * 14.4, mr * 14.4);
+        c.fillStyle = "#e6edf8";
+        c.beginPath();
+        c.arc(mx, my, mr, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = "rgba(160,180,208,0.42)";
+        c.beginPath();
+        c.arc(mx - mr * 0.34, my + mr * 0.22, mr * 0.19, 0, Math.PI * 2);
+        c.arc(mx + mr * 0.32, my - mr * 0.3, mr * 0.12, 0, Math.PI * 2);
+        c.fill();
+        /* three depth bands of distant towers: back (lightest) to front */
+        const bands = [
+          { color: "#17293f", cap: 0.2, horizon: 0.79, minH: 0.05, maxH: 0.15, step: 0.022 },
+          { color: "#101f33", cap: 0.24, horizon: 0.82, minH: 0.07, maxH: 0.2, step: 0.03 },
+          { color: "#0a1626", cap: 0.28, horizon: 0.86, minH: 0.09, maxH: 0.26, step: 0.042 },
+        ];
+        for (const band of bands) {
+          let x = -w * 0.02;
+          while (x < w + 8) {
+            const bw = w * (0.018 + rng() * band.step);
+            const bh = h * (band.minH + rng() * (band.maxH - band.minH));
+            const y = h * band.horizon - bh;
+            c.fillStyle = band.color;
+            c.fillRect(x, y, bw, h - y);
+            c.fillStyle = "rgba(196,216,240," + band.cap + ")";
+            c.fillRect(x, y, bw, 1.2);
+            const lights = Math.floor(rng() * 3);
+            for (let i = 0; i < lights; i += 1) {
+              if (rng() < 0.4) {
+                c.fillStyle = rgba(238, 190, 118, 0.28 + rng() * 0.26);
+                c.fillRect(x + 1 + rng() * Math.max(1, bw - 3), y + 3 + rng() * Math.max(2, bh - 6), 1.5, 2);
+              }
+            }
+            x += bw + 1 + rng() * 4;
+          }
         }
-      }
+        const haze = c.createLinearGradient(0, h * 0.7, 0, h);
+        haze.addColorStop(0, "rgba(120,150,190,0)");
+        haze.addColorStop(1, "rgba(150,176,208,0.3)");
+        c.fillStyle = haze;
+        c.fillRect(0, h * 0.7, w, h);
+      });
     },
 
-    /* Transparent snow overlay that slowly drifts across the window. */
-    snowDrift(ctx, w, h, rng) {
+    /* v0.7 fake-depth window, MID layer: warehouse roofs, chimneys, lamps. */
+    windowMid(ctx, w, h, rng) {
       ctx.clearRect(0, 0, w, h);
-      for (let i = 0; i < 130; i += 1) {
-        const x = rng() * w;
-        const y = rng() * h;
-        const size = rng() > 0.88 ? 2.5 : 1;
-        ctx.fillStyle = rgba(240, 246, 255, 0.35 + rng() * 0.5);
-        ctx.beginPath();
-        ctx.arc(x, y, size, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      blurredPass(ctx, w, h, 2.6, (c) => {
+        c.clearRect(0, 0, w, h);
+        const roofs = [
+          { x: -0.06, y: 0.62, w: 0.36 },
+          { x: 0.3, y: 0.55, w: 0.3 },
+          { x: 0.58, y: 0.66, w: 0.28 },
+          { x: 0.86, y: 0.6, w: 0.28 },
+        ];
+        for (const roof of roofs) {
+          const x = roof.x * w;
+          const y = roof.y * h;
+          const rw = roof.w * w;
+          c.fillStyle = "#080f18";
+          c.fillRect(x, y, rw, h - y + 20);
+          c.fillStyle = "rgba(198,216,240,0.42)";
+          c.fillRect(x - 2, y - 3, rw + 4, 3.5);
+          c.fillStyle = "rgba(150,172,204,0.18)";
+          c.fillRect(x, y + 3.5, rw, 2);
+          const cx = x + rw * (0.2 + rng() * 0.55);
+          c.fillStyle = "#060b13";
+          c.fillRect(cx, y - h * 0.085, rw * 0.1, h * 0.09);
+          c.fillStyle = "rgba(206,224,248,0.55)";
+          c.fillRect(cx - 1.5, y - h * 0.085, rw * 0.1 + 3, 2.5);
+          if (rng() > 0.3) {
+            c.fillStyle = "rgba(248,192,110,0.55)";
+            c.fillRect(x + rw * (0.15 + rng() * 0.6), y + h * 0.06, 6, 8);
+            c.fillStyle = "rgba(255,206,136,0.12)";
+            c.beginPath();
+            c.arc(x + rw * 0.5, y + h * 0.08, 15, 0, Math.PI * 2);
+            c.fill();
+          }
+        }
+        /* dark gutter strip at the bottom + thin street lamp bloom */
+        c.fillStyle = "rgba(6,9,14,0.85)";
+        c.fillRect(0, h * 0.9, w, h * 0.1);
+        const lamp = c.createRadialGradient(w * 0.16, h * 0.84, 2, w * 0.16, h * 0.84, w * 0.1);
+        lamp.addColorStop(0, "rgba(255,192,110,0.38)");
+        lamp.addColorStop(1, "rgba(255,192,110,0)");
+        c.fillStyle = lamp;
+        c.fillRect(0, h * 0.6, w, h * 0.4);
+        const haze = c.createLinearGradient(0, h * 0.72, 0, h);
+        haze.addColorStop(0, "rgba(120,148,184,0)");
+        haze.addColorStop(1, "rgba(140,168,200,0.26)");
+        c.fillStyle = haze;
+        c.fillRect(0, h * 0.72, w, h);
+      });
+    },
+
+    /* v0.7 fake-depth window, NEAR layer: foreground rooftops + railing. */
+    windowNear(ctx, w, h, rng) {
+      ctx.clearRect(0, 0, w, h);
+      blurredPass(ctx, w, h, 5.2, (c) => {
+        c.clearRect(0, 0, w, h);
+        /* foreground roofs stay low in frame so the mid/far city reads through */
+        c.fillStyle = "#04070b";
+        c.beginPath();
+        c.moveTo(0, h * 0.84);
+        c.lineTo(w * 0.2, h * 0.76);
+        c.lineTo(w * 0.42, h * 0.83);
+        c.lineTo(w * 0.64, h * 0.72);
+        c.lineTo(w * 0.84, h * 0.8);
+        c.lineTo(w, h * 0.74);
+        c.lineTo(w, h);
+        c.lineTo(0, h);
+        c.closePath();
+        c.fill();
+        /* thin snow light along the near ridge */
+        c.strokeStyle = "rgba(214,232,252,0.5)";
+        c.lineWidth = Math.max(1.5, w * 0.0026);
+        c.beginPath();
+        c.moveTo(0, h * 0.84);
+        c.lineTo(w * 0.2, h * 0.76);
+        c.lineTo(w * 0.42, h * 0.83);
+        c.lineTo(w * 0.64, h * 0.72);
+        c.lineTo(w * 0.84, h * 0.8);
+        c.lineTo(w, h * 0.74);
+        c.stroke();
+        /* near chimney */
+        c.fillStyle = "#03060a";
+        c.fillRect(w * 0.68, h * 0.6, w * 0.045, h * 0.14);
+        c.fillStyle = "rgba(214,232,252,0.34)";
+        c.fillRect(w * 0.678, h * 0.6, w * 0.05, 2);
+        /* foreground fire-escape railing on the left */
+        c.strokeStyle = "rgba(4,7,11,0.95)";
+        c.lineWidth = Math.max(2, w * 0.0044);
+        c.beginPath();
+        c.moveTo(w * 0.035, 0);
+        c.lineTo(w * 0.035, h * 0.56);
+        c.moveTo(w * 0.035, h * 0.2);
+        c.lineTo(w * 0.2, h * 0.22);
+        c.moveTo(w * 0.035, h * 0.4);
+        c.lineTo(w * 0.2, h * 0.42);
+        c.stroke();
+        c.lineWidth = Math.max(1.3, w * 0.0026);
+        for (let i = 0; i < 4; i += 1) {
+          const x = w * (0.06 + i * 0.037);
+          c.beginPath();
+          c.moveTo(x, h * 0.2);
+          c.lineTo(x, h * 0.42);
+          c.stroke();
+        }
+        /* a faint near snow haze so the edge melts into the glass */
+        c.fillStyle = "rgba(220,236,255,0.07)";
+        c.fillRect(0, h * 0.7, w, h * 0.3);
+      });
+    },
+
+    /* Soft haze sheet layered between/near the window depth planes. */
+    windowHaze(ctx, w, h) {
+      ctx.clearRect(0, 0, w, h);
+      const vertical = ctx.createLinearGradient(0, 0, 0, h);
+      vertical.addColorStop(0, "rgba(150,180,220,0.06)");
+      vertical.addColorStop(0.55, "rgba(168,196,232,0.17)");
+      vertical.addColorStop(1, "rgba(196,214,240,0.34)");
+      ctx.fillStyle = vertical;
+      ctx.fillRect(0, 0, w, h);
+      const bloom = ctx.createRadialGradient(w * 0.66, h * 0.3, 8, w * 0.66, h * 0.3, w * 0.5);
+      bloom.addColorStop(0, "rgba(206,226,252,0.2)");
+      bloom.addColorStop(1, "rgba(206,226,252,0)");
+      ctx.fillStyle = bloom;
+      ctx.fillRect(0, 0, w, h);
+    },
+
+    /* Tiny soft snow dot for the points drifting past the glass. */
+    snowflake(ctx, w, h) {
+      ctx.clearRect(0, 0, w, h);
+      const g = ctx.createRadialGradient(w / 2, h / 2, 1, w / 2, h / 2, w / 2);
+      g.addColorStop(0, "rgba(244,249,255,0.95)");
+      g.addColorStop(0.45, "rgba(228,240,255,0.55)");
+      g.addColorStop(1, "rgba(220,236,255,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    },
+
+    /* Chocolate box carton: cream card with the shift's burgundy band. */
+    chocolateBox(ctx, w, h, rng) {
+      ctx.fillStyle = "#e6d9bb";
+      ctx.fillRect(0, 0, w, h);
+      const band = ctx.createLinearGradient(0, h * 0.18, 0, h * 0.5);
+      band.addColorStop(0, "#8a3a32");
+      band.addColorStop(0.5, "#6e2723");
+      band.addColorStop(1, "#53201c");
+      ctx.fillStyle = band;
+      ctx.fillRect(0, h * 0.18, w, h * 0.32);
+      ctx.strokeStyle = "rgba(74,52,30,0.5)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(6, 6, w - 12, h - 12);
+      ctx.strokeStyle = "rgba(255,236,200,0.35)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(10, 10, w - 20, h - 20);
+      ctx.fillStyle = "#f2e6c8";
+      ctx.font = "700 " + Math.round(h * 0.15) + "px Georgia, 'Times New Roman', serif";
+      ctx.textAlign = "center";
+      ctx.fillText("WINTER", w / 2, h * 0.42);
+      ctx.fillText("CHOCOLATE", w / 2, h * 0.59);
+      ctx.fillStyle = "#a8792f";
+      ctx.fillRect(w / 2 - w * 0.12, h * 0.65, w * 0.24, 2);
+      ctx.fillStyle = "rgba(90,64,30,0.55)";
+      ctx.font = "600 " + Math.round(h * 0.075) + "px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText("HANDLE WITH CARE", w / 2, h * 0.82);
+      splotches(ctx, w, h, rng, 8, [128, 100, 62], 6, 26, 0.1);
+      grain(ctx, w, h, rng, 900, 0.05);
     },
 
     /* Radial warm pool of lamp light (used with additive blending). */
@@ -962,7 +1093,12 @@
   const MATERIALS = Object.create(null);
 
   const TEXTURE_SIZES = {
-    windowNight: [512, 384],
+    windowFar: [768, 512],
+    windowMid: [768, 512],
+    windowNear: [768, 512],
+    windowHaze: [256, 256],
+    snowflake: [32, 32],
+    chocolateBox: [256, 128],
     woodTable: [512, 256],
     brick: [512, 512],
     concrete: [512, 512],
@@ -976,7 +1112,6 @@
     belt: [128, 128],
     sugarVignette: [256, 256],
     goldFoil: [256, 128],
-    snowDrift: [256, 256],
     glow: [64, 64],
     dust: [32, 32],
   };
@@ -1041,6 +1176,7 @@
     lampShade: () => lambert({ color: 0x2c3a3c, emissive: 0x1a1206, side: THREE.DoubleSide }),
     bulb: () => basic({ color: 0xffe3ac }),
     snow: () => basic({ color: 0xdfeaf8 }),
+    snowSoft: () => lambert({ color: 0xccd9ea }),
     belt: () => lambert({ map: repeated("belt", 8, 1), color: 0xffffff }),
     indicator: () => basic({ color: 0x8dffb0 }),
     goldWrapper: () =>
@@ -1050,7 +1186,33 @@
         emissive: 0x4c3408,
         emissiveIntensity: 0.55,
       }),
-    windowGlass: () => basic({ map: texture("windowNight") }),
+    windowGlass: () =>
+      basic({ color: 0xcfe0f2, transparent: true, opacity: 0.085, depthWrite: false }),
+    windowFar: () => basic({ map: texture("windowFar"), toneMapped: false, fog: false }),
+    windowMid: () =>
+      basic({ map: texture("windowMid"), transparent: true, depthWrite: false, toneMapped: false, fog: false }),
+    windowNear: () =>
+      basic({ map: texture("windowNear"), transparent: true, depthWrite: false, toneMapped: false, fog: false }),
+    windowHaze: () =>
+      basic({
+        map: texture("windowHaze"),
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        opacity: 0.55,
+        fog: false,
+      }),
+    snowPoint: () =>
+      new THREE.PointsMaterial({
+        size: 0.034,
+        map: texture("snowflake"),
+        color: 0xeaf4ff,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.85,
+        sizeAttenuation: true,
+      }),
+    chocolateBox: () => lambert({ map: repeated("chocolateBox", 1, 1), color: 0xffffff }),
     exitSign: () => basic({ map: texture("exitSign") }),
     gold: () => basic({ color: 0xffd76a }),
     goldSoft: () => lambert({ color: 0xffc75c, emissive: 0x6b4a10, emissiveIntensity: 1 }),

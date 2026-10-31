@@ -1,13 +1,17 @@
-/* OWNER: interaction-dev — player controller, crosshair raycast, six-action state machine.
+/* OWNER: interaction-dev — v0.7 player controller, crosshair raycast, manual flow.
  *
- * Interaction rules live here (never in world/): the world owns visuals, the
- * core owns resources.  This module drives one crate rig through the manual
- * shift:
+ * Rules live in GW.core.pile, visuals in GW.world.rig; this module only decides
+ * which of them runs on a click and when the input lock releases:
  *
- *   drag crate to pry zone -> PRY OPEN -> LIFT TRAY -> PICK BAR x3 -> TEAR
- *   WRAPPER x3 -> drag tray into the press -> +3 FOIL -> resetRig() -> repeat
+ *   LEFT  pry an exposed crate panel (crowbar also takes the first box)
+ *         open a table box, take chocolates (peeler 6 / tongs 2 / hands 1),
+ *         eat a tray chocolate, buy a board node, claim the golden wrapper.
+ *   RIGHT take a chocolate box from the open crate into the hand (1/3 via
+ *         t1-stack), pick up a table box, place the carried box on a free
+ *         tabletop slot (TABLE ONLY / TABLE FULL), drag the tray to the press.
  *
- * Prompts come from COPY.prompt only; there are no in-game buttons.
+ * One open crate and one open chocolate box at a time (core-enforced).  No box
+ * dragging in v0.7.  Prompt strings come from COPY.prompt only.
  */
 (() => {
   const GW = window.GW;
@@ -17,16 +21,9 @@
   const I = L.interact;
   const PITCH_LIMIT = (L.look.pitchLimitDeg * Math.PI) / 180;
   const CENTER = new THREE.Vector2(0, 0);
-  const SNAP_MS = 380; // world tween crate to pry zone is 350ms
-
-  // Used only if world-dev's zones are not registered yet; matches the frozen
-  // layout contract so the slice is testable before scene.js lands.
-  const DEFAULT_ZONES = {
-    pallet: { minX: -2.05, maxX: -1.25, minZ: -0.35, maxZ: 0.35 },
-    pry: { minX: -0.95, maxX: -0.15, minZ: -0.49, maxZ: 0.49 },
-    tear: { minX: 0.6, maxX: 1.3, minZ: -0.4, maxZ: 0.4 },
-    press: { minX: 1.85, maxX: 2.35, minZ: -0.49, maxZ: 0.49 },
-  };
+  const TABLE_SLOTS = 5;
+  const TRAY_CAPACITY = (L.tray && L.tray.capacity) || 24;
+  const TIMINGS = T.timings || {};
 
   GW.world = GW.world || {};
   GW.interaction = {};
@@ -39,6 +36,7 @@
   let frame = 0;
   let hit = null;
   let hovered = null;
+  let hoveredInstance = -1;
   let yaw = Math.PI;
   let pitch = -0.08;
   let prompt = "";
@@ -46,97 +44,15 @@
   let dragging = false;
   let forcedRay = true;
   let rayCount = 0;
-  let pressAwait = null; // { leftMs } - waiting for the world press animation to finish
-  let lastBoardHover = null; // nodeId currently highlighted on the tech board
-  let lastSpeedMult = -1; // last duration multiplier pushed to the world animations
-
-  const rig = {
-    phase: "PALLET", // PALLET | PRY_ZONE | LID_OPEN | TRAY_ON_TABLE | PRESSING
-    bars: [newBar(), newBar(), newBar()],
-    cycle: 0,
-    lastAction: "",
-    goldenClaimed: false,
-  };
-
-  function newBar() {
-    return { picked: false, torn: false, eaten: false };
-  }
-
-  function objectsApi() {
-    return (GW.world && GW.world.objects) || {};
-  }
-
-  function boardApi() {
-    return (GW.world && GW.world.board) || {};
-  }
-
-  // Tech-board prompt text comes from COPY through board.promptFor, never from
-  // interaction-side strings.
-  function boardPromptFor(nodeId) {
-    if (!nodeId || !state) return "";
-    const board = boardApi();
-    if (typeof board.promptFor !== "function") return "";
-    try {
-      return board.promptFor(state, nodeId) || "";
-    } catch (error) {
-      return "";
-    }
-  }
-
-  function sugarsActive() {
-    const info = derived();
-    if (typeof info.sugarActive === "boolean") return info.sugarActive;
-    return !!(state && state.data && state.data.sugarRushMsLeft > 0);
-  }
-
-  function remainingChocolateCount() {
-    let count = 0;
-    for (const bar of rig.bars) {
-      if (bar.torn && !bar.eaten) count += 1;
-    }
-    return count;
-  }
-
-  function remainingBarsToPeel() {
-    const targets = [];
-    for (let i = 0; i < rig.bars.length; i += 1) {
-      if (!rig.bars[i].torn) targets.push(i);
-    }
-    return targets;
-  }
+  let pressAwait = null;
+  let lastBoardHover = null;
+  let lastSpeedMult = -1;
+  let goldenClaimed = false;
+  let phase = "idle";
 
   // ---------------------------------------------------------------------------
-  // Golden wrapper queries (world golden mesh is M3-owned; stay defensive)
+  // Safe API access helpers (the layers land independently; never throw)
   // ---------------------------------------------------------------------------
-
-  function goldenVisible() {
-    const api = objectsApi();
-    if (typeof api.getGoldenState === "function") {
-      const status = call(api, "getGoldenState");
-      if (status && typeof status.visible === "boolean") return status.visible;
-    }
-    if (typeof api.getGolden === "function") {
-      const golden = call(api, "getGolden");
-      return !!(golden && golden.visible);
-    }
-    return false;
-  }
-
-  function goldenSpawned() {
-    if (state && state.data && state.data.huntGolden === 1) return true;
-    return goldenVisible();
-  }
-
-  function goldenClaimed() {
-    return !!rig.goldenClaimed || !!(state && state.ended);
-  }
-
-  function worldBusy() {
-    const api = objectsApi();
-    if (typeof api.isBusy === "function" && call(api, "isBusy")) return true;
-    if (GW.world && typeof GW.world.isBusy === "function" && call(GW.world, "isBusy")) return true;
-    return false;
-  }
 
   function call(api, name) {
     if (!api || typeof api[name] !== "function") return null;
@@ -146,6 +62,22 @@
     } catch (error) {
       return null;
     }
+  }
+
+  function rigApi() {
+    return (GW.world && GW.world.rig) || {};
+  }
+
+  function boardApi() {
+    return (GW.world && GW.world.board) || {};
+  }
+
+  function objectsApi() {
+    return (GW.world && GW.world.objects) || {};
+  }
+
+  function pileApi() {
+    return (GW.core && GW.core.pile) || null;
   }
 
   function derived() {
@@ -159,6 +91,10 @@
     return {};
   }
 
+  function data() {
+    return (state && state.data) || null;
+  }
+
   function hasNode(id) {
     const d = derived();
     if (typeof d.has === "function") {
@@ -168,55 +104,97 @@
         return false;
       }
     }
-    return !!(state && state.data && Array.isArray(state.data.nodes) && state.data.nodes.indexOf(id) >= 0);
+    const d2 = data();
+    return !!(d2 && Array.isArray(d2.nodes) && d2.nodes.indexOf(id) >= 0);
   }
 
   function noteAction() {
-    if (GW.core && typeof GW.core.noteAction === "function") {
-      try {
-        GW.core.noteAction(state);
-      } catch (error) {
-        // Timer bookkeeping is core-owned; interaction never writes state.data.
-      }
-    }
+    call(GW.core, "noteAction", state);
   }
 
-  function actionMs(name, fallback) {
-    const api = objectsApi();
-    if (typeof api.getActionDuration === "function") {
-      const value = call(api, "getActionDuration", name);
-      if (typeof value === "number" && value > 0) return value;
-    }
-    const value = T.timings[name + "Ms"];
-    return typeof value === "number" ? value : fallback;
+  function handCount() {
+    const d = data();
+    return d && Array.isArray(d.hand) ? d.hand.length : 0;
   }
 
-  // The press award must happen exactly on the piston strike, which the world
-  // reports separately from the generic 'press' action duration.
-  function pressStrikeMs() {
-    const api = objectsApi();
-    if (typeof api.getPressStrikeMs === "function") {
-      const value = call(api, "getPressStrikeMs");
-      if (typeof value === "number" && value > 0) return value;
-    }
-    return actionMs("press", T.timings.pressMs);
+  function handCapacity() {
+    const d = derived();
+    return typeof d.handCapacity === "number" ? d.handCapacity : L.hand.baseCapacity || 1;
+  }
+
+  function trayCount() {
+    const d = derived();
+    if (typeof d.trayCount === "number") return d.trayCount;
+    return call(pileApi(), "trayCount", state) || 0;
+  }
+
+  function tableCount() {
+    const d = derived();
+    return typeof d.tableCount === "number" ? d.tableCount : 0;
+  }
+
+  function takeSize() {
+    const d = derived();
+    return typeof d.takeSize === "number" ? d.takeSize : 1;
+  }
+
+  function openCrateIndex() {
+    const d = data();
+    return d && Number.isInteger(d.openCrate) ? d.openCrate : -1;
+  }
+
+  function openTableBox() {
+    const d = data();
+    return d && Number.isInteger(d.openTableBox) ? d.openTableBox : -1;
+  }
+
+  function sugarActive() {
+    const d = derived();
+    if (typeof d.sugarActive === "boolean") return d.sugarActive;
+    const d2 = data();
+    return !!(d2 && d2.sugarRushMsLeft > 0);
+  }
+
+  function toast(text) {
+    if (text && GW.hud && typeof GW.hud.toast === "function") GW.hud.toast(text, 1600);
+  }
+
+  function flash(text) {
+    if (text && GW.hud && typeof GW.hud.flash === "function") GW.hud.flash(text, 1400);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tech board (Lead-owned canvas): prompts come from COPY through the board.
+  // ---------------------------------------------------------------------------
+
+  function boardPromptFor(nodeId) {
+    if (!nodeId || !state) return "";
+    const board = boardApi();
+    if (typeof board.promptFor !== "function") return "";
+    return call(board, "promptFor", state, nodeId) || "";
+  }
+
+  // ---------------------------------------------------------------------------
+  // Action timing: raw names come from TUNING/rig, scale via core.actionDuration.
+  // ---------------------------------------------------------------------------
+
+  function actionDurationRaw(name) {
+    const value = call(rigApi(), "getActionDuration", name);
+    if (typeof value === "number" && value > 0) return value;
+    const key = name + "Ms";
+    return typeof TIMINGS[key] === "number" ? TIMINGS[key] : 400;
   }
 
   function scaledMs(baseMs, withLock) {
     let ms = baseMs;
     if (GW.core && typeof GW.core.actionDuration === "function") {
-      try {
-        const value = GW.core.actionDuration(state, baseMs);
-        if (typeof value === "number" && isFinite(value) && value > 0) ms = value;
-      } catch (error) {
-        ms = baseMs;
-      }
+      const value = call(GW.core, "actionDuration", state, baseMs);
+      if (typeof value === "number" && isFinite(value) && value > 0) ms = value;
     }
-    if (withLock !== false) ms += T.timings.actionLockMs;
+    if (withLock !== false) ms += TIMINGS.actionLockMs || 120;
     return Math.max(60, ms);
   }
 
-  // Duration multiplier derived from gloves (x0.6) and Sugar Rush (x1/1.6).
   function worldActionMult() {
     const info = derived();
     const anim = typeof info.animTimeMult === "number" ? info.animTimeMult : 1;
@@ -224,36 +202,30 @@
     return Math.max(0.05, anim * action);
   }
 
-  // Keep the world's six-action tweens in step with the derived work speed so a
-  // gloved / sugared click does not leave a slow animation running after the
-  // interaction lock has already released.
   function syncWorldSpeed() {
     const mult = worldActionMult();
     if (Math.abs(mult - lastSpeedMult) < 0.005) return;
     lastSpeedMult = mult;
+    call(rigApi(), "setActionSpeed", mult);
     const api = objectsApi();
-    if (typeof api.setActionSpeed === "function") call(api, "setActionSpeed", mult);
-    else if (typeof api.setActionTimeScale === "function") call(api, "setActionTimeScale", mult);
+    if (typeof api.setActionTimeScale === "function") call(api, "setActionTimeScale", mult);
   }
 
-  // ms used to schedule a follow-up world tween (never includes the input lock).
-  function worldAnimMs(baseMs) {
-    return scaledMs(baseMs, false);
+  function getPressStrikeMs() {
+    const value = call(rigApi(), "getPressStrikeMs");
+    if (typeof value === "number" && value > 0) return value;
+    return actionDurationRaw("press");
   }
 
-  // Scheduling delay for a follow-up world tween. Until the world exposes
-  // setActionSpeed, its tweens still use the raw TUNING timings, so scheduling
-  // must not be sugar/gloves-shortened or follow-ups fire before their tween.
-  function worldScheduleMs(baseMs) {
-    const api = objectsApi();
-    if (typeof api.setActionSpeed === "function" || typeof api.setActionTimeScale === "function") {
-      return worldAnimMs(baseMs);
-    }
-    return baseMs;
+  function worldBusy() {
+    if (call(rigApi(), "isBusy")) return true;
+    if (call(objectsApi(), "isBusy")) return true;
+    if (GW.world && typeof GW.world.isBusy === "function" && call(GW.world, "isBusy")) return true;
+    return false;
   }
 
   // ---------------------------------------------------------------------------
-  // Player controller
+  // Player controller (same movement model as M1-M3)
   // ---------------------------------------------------------------------------
 
   function spawnPoint() {
@@ -266,8 +238,7 @@
         pitch: typeof spawn.pitch === "number" ? spawn.pitch : -0.08,
       };
     }
-    const table = L.table;
-    return { x: 0, z: -(table.width / 2 + 1.2), yaw: Math.PI, pitch: -0.08 };
+    return { x: 0.9, z: -1.9, yaw: Math.PI, pitch: -0.08 };
   }
 
   function resetPlayer() {
@@ -282,7 +253,7 @@
   function applyView() {
     if (camera) camera.position.y = L.player.eyeY;
     if (GW.world && typeof GW.world.setView === "function") {
-      GW.world.setView(yaw, pitch);
+      call(GW.world, "setView", yaw, pitch);
     } else if (camera) {
       camera.rotation.set(pitch, yaw, 0, "YXZ");
     }
@@ -309,6 +280,7 @@
   function blocked(x, z) {
     const radius = L.player.radius;
     for (const collider of colliders()) {
+      if (!collider) continue;
       if (
         x > collider.minX - radius &&
         x < collider.maxX + radius &&
@@ -321,8 +293,8 @@
     return false;
   }
 
-  // Axis-separated AABB resolution gives wall/table sliding without physics.
   function movePlayer(dx, dz) {
+    if (!camera) return;
     const bounds = worldBounds();
     let x = camera.position.x;
     let z = camera.position.z;
@@ -343,87 +315,44 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Zones (world-dev contract; local fallback keeps the slice testable)
-  // ---------------------------------------------------------------------------
-
-  function zoneFor(name) {
-    const world = GW.world || {};
-    const zones = world.zones || {};
-    if (name === "pry") return zones.pry || world.pryZone || DEFAULT_ZONES.pry;
-    if (name === "press") return zones.press || world.pressZone || DEFAULT_ZONES.press;
-    if (name === "pallet") return zones.pallet || world.palletZone || DEFAULT_ZONES.pallet;
-    if (name === "tear") return zones.tear || world.tearZone || DEFAULT_ZONES.tear;
-    return null;
-  }
-
-  function inZone(x, z, name, margin) {
-    const world = GW.world || {};
-    const zone = zoneFor(name);
-    if (!zone) return false;
-    const m = margin || 0;
-    if (typeof world.isInZone === "function") {
-      try {
-        return !!world.isInZone(x, z, zone, m);
-      } catch (error) {
-        // fall through to the local rect test
-      }
-    }
-    return x >= zone.minX - m && x <= zone.maxX + m && z >= zone.minZ - m && z <= zone.maxZ + m;
-  }
-
-  function setZoneHighlight(name, on) {
-    const api = objectsApi();
-    const method = name === "pry" ? "setPryZoneHighlight" : name === "press" ? "setPressZoneHighlight" : "";
-    if (method) call(api, method, on);
-  }
-
-  // ---------------------------------------------------------------------------
-  // Crosshair raycast (every N frames, cached hit, immediate re-ray on actions)
+  // Crosshair raycast + hover highlight
   // ---------------------------------------------------------------------------
 
   function interactables() {
     const list = [];
-    const api = objectsApi();
-    if (typeof api.getInteractables === "function") {
-      try {
-        const worldList = api.getInteractables();
-        if (Array.isArray(worldList)) for (const item of worldList) list.push(item);
-      } catch (error) {
-        // keep whatever we already collected
-      }
+    const rig = rigApi();
+    if (typeof rig.getInteractables === "function") {
+      const rigList = call(rig, "getInteractables");
+      if (Array.isArray(rigList)) for (const item of rigList) list.push(item);
     }
-    // The tech board is Lead-owned and adds its own plane without a Canvas
-    // duplicate here; we only raycast it and read UV -> node id.
     const board = boardApi();
     if (typeof board.getInteractables === "function") {
-      try {
-        const boardList = board.getInteractables();
-        if (Array.isArray(boardList)) for (const item of boardList) list.push(item);
-      } catch (error) {
-        // no board yet
-      }
+      const boardList = call(board, "getInteractables");
+      if (Array.isArray(boardList)) for (const item of boardList) list.push(item);
     }
     return list;
   }
 
-  // Walk up until the first userData.type so a crate plank / bar wrapper still
-  // resolves to its logical interactable.
   function resolveRoot(object) {
     let node = object;
     let type = "";
     let index = -1;
     let id = "";
     while (node) {
-      const data = node.userData;
-      if (data) {
-        if (!type && data.type) type = data.type;
-        if (index < 0 && typeof data.index === "number") index = data.index;
-        if (!id && data.id) id = data.id;
+      const info = node.userData;
+      if (info) {
+        if (!type && info.type) type = info.type;
+        if (index < 0 && typeof info.index === "number") index = info.index;
+        if (!id && info.id) id = info.id;
       }
       if (type) return { node, type, index, id };
       node = node.parent;
     }
     return { node: object, type: "", index: -1, id: "" };
+  }
+
+  function userDataOf(entry, info) {
+    return (info && info.node && info.node.userData) || (entry.object && entry.object.userData) || {};
   }
 
   function raycastNow() {
@@ -449,7 +378,8 @@
       if (!entry || entry.distance > I.range) continue;
       const info = resolveRoot(entry.object);
       if (!info.type) continue;
-      found = {
+      const ud = userDataOf(entry, info);
+      const foundHit = {
         object: entry.object,
         node: info.node,
         point: entry.point,
@@ -458,87 +388,92 @@
         index: info.index,
         id: info.id,
         uv: entry.uv || null,
+        instanceId: Number.isInteger(entry.instanceId) ? entry.instanceId : -1,
+        crateIndex: -1,
+        boxIndex: -1,
+        slot: -1,
         nodeId: null,
+        exposed: false,
       };
       if (info.type === "tech-board") {
-        const board = boardApi();
-        if (typeof board.hitFromUV === "function") {
-          try {
-            found.nodeId = board.hitFromUV(entry.uv) || null;
-          } catch (error) {
-            found.nodeId = null;
-          }
+        foundHit.nodeId = call(boardApi(), "hitFromUV", entry.uv) || null;
+      } else if (info.type === "crate-pile") {
+        const mapped = call(rigApi(), "crateIndexFromInstance", foundHit.instanceId);
+        const index = Number.isInteger(mapped) ? mapped : -1;
+        foundHit.crateIndex = index;
+        if (index >= 0) {
+          const rigExposed = call(rigApi(), "isCrateExposed", index);
+          foundHit.exposed =
+            typeof rigExposed === "boolean"
+              ? rigExposed
+              : !!call(pileApi(), "isExposed", state, index);
         }
+      } else if (info.type === "crate-box") {
+        foundHit.crateIndex = Number.isInteger(ud.crateIndex) ? ud.crateIndex : openCrateIndex();
+        foundHit.boxIndex = Number.isInteger(ud.boxIndex) ? ud.boxIndex : -1;
+      } else if (info.type === "table-box") {
+        foundHit.slot = Number.isInteger(ud.slot) ? ud.slot : -1;
+      } else if (info.type === "chocolate") {
+        foundHit.slot = Number.isInteger(ud.slot) ? ud.slot : -1;
+        foundHit.index = Number.isInteger(ud.index) ? ud.index : -1;
       }
+      found = foundHit;
       break;
     }
     hit = found;
     return hit;
   }
 
-  function setHighlight(node, on) {
+  function setHighlight(node, on, instanceId) {
     if (!node) return;
-    const api = objectsApi();
-    if (typeof api.setHighlight === "function") {
-      call(api, "setHighlight", node, on);
-      return;
-    }
+    if (call(rigApi(), "setHighlight", node, on, instanceId) !== null) return;
     const type = (node.userData && node.userData.type) || "";
-    if (type === "crate") call(api, "setCrateHighlight", on);
-    else if (type === "tray") call(api, "setTrayHighlight", on);
-    else if (type === "press") call(api, "setPressHighlight", on);
+    if (type === "crate-pile") call(rigApi(), "setCrateHighlight", instanceId, on);
+    else if (type === "table-box") call(rigApi(), "setTableBoxHighlight", node.userData.slot, on);
+    else if (type === "tray") call(rigApi(), "setTrayHighlight", on);
+    else if (type === "press") call(rigApi(), "setPressHighlight", on);
+    else if (type === "golden") call(rigApi(), "setGoldenHighlight", on);
   }
 
   function syncBoardHover(nodeId) {
     const next = nodeId || null;
     if (next === lastBoardHover) return;
     lastBoardHover = next;
-    const board = boardApi();
-    if (typeof board.setHover === "function") call(board, "setHover", next);
+    call(boardApi(), "setHover", next);
   }
 
-  function applyHover(freshHit) {
-    const type = freshHit ? freshHit.type : "";
+  function applyHover() {
+    const type = hit ? hit.type : "";
     if (type === "tech-board") {
-      // The board redraws its own Canvas highlight; a gold outline mesh around
-      // the whole plane would look wrong.
-      syncBoardHover(freshHit.nodeId);
+      syncBoardHover(hit.nodeId);
       if (hovered) {
-        setHighlight(hovered, false);
+        setHighlight(hovered, false, hoveredInstance);
         hovered = null;
+        hoveredInstance = -1;
       }
       return;
     }
     syncBoardHover(null);
-    const node = freshHit ? freshHit.node : null;
-    if (node === hovered) return;
-    if (hovered) setHighlight(hovered, false);
+    const node = hit ? hit.node : null;
+    const instanceId = hit && hit.type === "crate-pile" ? hit.instanceId : -1;
+    if (node === hovered && instanceId === hoveredInstance) return;
+    if (hovered) setHighlight(hovered, false, hoveredInstance);
     hovered = node;
-    if (hovered) setHighlight(hovered, true);
+    hoveredInstance = instanceId;
+    if (hovered) setHighlight(hovered, true, instanceId);
   }
 
   function clearHover() {
     syncBoardHover(null);
     if (!hovered) return;
-    setHighlight(hovered, false);
+    setHighlight(hovered, false, hoveredInstance);
     hovered = null;
+    hoveredInstance = -1;
   }
 
   // ---------------------------------------------------------------------------
-  // Rig helpers
+  // Action lock + timers
   // ---------------------------------------------------------------------------
-
-  function resetRigState() {
-    rig.phase = "PALLET";
-    rig.bars = [newBar(), newBar(), newBar()];
-    rig.lastAction = "";
-    rig.goldenClaimed = false;
-    timers.length = 0;
-  }
-
-  function allTorn() {
-    return rig.bars.every((bar) => bar.torn);
-  }
 
   function schedule(delayMs, callback) {
     timers.push({ leftMs: delayMs, callback });
@@ -558,18 +493,11 @@
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Action lock state machine
-  // ---------------------------------------------------------------------------
-
-  // raw === true keeps the duration unscaled (matches world tweens that the
-  // world keeps raw, e.g. the press piston/snap; GDD: Sugar Rush/gloves speed
-  // manual work, not the machine strike).
   function beginAction(kind, durationMs, onDone, withLock, raw) {
     if (busy) return false;
     let leftMs;
     if (raw === true) {
-      leftMs = Math.max(60, durationMs + (withLock === false ? 0 : T.timings.actionLockMs));
+      leftMs = Math.max(60, durationMs + (withLock === false ? 0 : TIMINGS.actionLockMs || 120));
     } else {
       leftMs = scaledMs(durationMs, withLock);
     }
@@ -578,7 +506,7 @@
       leftMs,
       onDone: typeof onDone === "function" ? onDone : null,
     };
-    rig.lastAction = kind;
+    phase = "busy:" + kind;
     prompt = "";
     clearHover();
     return true;
@@ -590,142 +518,141 @@
     if (busy.leftMs > 0) return;
     const done = busy.onDone;
     busy = null;
+    phase = "idle";
     forcedRay = true;
     if (done) {
       try {
         done();
       } catch (error) {
-        // Keep the slice alive even if a world callback throws once.
+        // Never let a follow-up visual callback break the loop.
       }
     }
   }
 
+  // After the press strike the rig animates the tray home; wait for it so the
+  // next prompt only appears when the station is usable again.
+  function updatePressAwait(dtMs) {
+    if (!pressAwait) return;
+    pressAwait.leftMs -= dtMs;
+    if (worldBusy() && pressAwait.leftMs > 0) return;
+    pressAwait = null;
+    forcedRay = true;
+  }
+
   // ---------------------------------------------------------------------------
-  // The six actions
+  // LEFT actions
   // ---------------------------------------------------------------------------
 
-  // The world only accepts liftTray() once the lid tween flipped lidOpen; when
-  // action-speed scaling is not available yet the scheduled lift can land a few
-  // frames early, so retry briefly instead of dropping the action.
-  function liftTrayWhenReady(attempt) {
-    if (rig.phase !== "PRY_ZONE" && rig.phase !== "TRAY_ON_TABLE") return;
-    const result = call(objectsApi(), "liftTray");
-    if (result === false && (attempt || 0) < 12) {
-      schedule(70, () => liftTrayWhenReady((attempt || 0) + 1));
-    }
-  }
-
-  function startPry() {
-    if (busy || dragging) return;
-    const api = objectsApi();
-    if (call(api, "openCrate") === false) return;
+  function startPry(crateIndex) {
+    if (busy || dragging || !state) return false;
+    const pile = pileApi();
+    if (!pile) return false;
+    if (crateIndex === openCrateIndex()) return false;
+    const opened = call(pile, "openCrate", state, crateIndex);
+    if (!opened || !opened.ok) return false;
     noteAction();
-    if (hasNode("t1-crowbar")) {
-      // Crowbar merges actions 2+3: the tray lift starts once the lid is open.
-      const pryMs = actionMs("pry", T.timings.pryMs);
-      schedule(worldScheduleMs(pryMs) + 40, () => liftTrayWhenReady(0));
-      beginAction("pry", pryMs + actionMs("lift", T.timings.liftMs), () => {
-        rig.phase = "TRAY_ON_TABLE";
-      });
-      return;
-    }
-    beginAction("pry", actionMs("pry", T.timings.pryMs), () => {
-      rig.phase = "LID_OPEN";
-    });
-  }
-
-  function startLift() {
-    if (busy || dragging) return;
-    if (call(objectsApi(), "liftTray") === false) return;
-    noteAction();
-    beginAction("lift", actionMs("lift", T.timings.liftMs), () => {
-      rig.phase = "TRAY_ON_TABLE";
-    });
-  }
-
-  function startPick(index) {
-    if (busy || dragging) return;
-    if (call(objectsApi(), "pickBar", index) === false) return;
-    noteAction();
-    beginAction("pick", actionMs("pick", T.timings.pickMs), () => {
-      const bar = rig.bars[index];
-      if (bar) bar.picked = true;
-      if (hasNode("t1-tongs")) startTearAfterPick(index);
-    });
-  }
-
-  // Tongs merges pick + tear into one click (GDD section 4.2).
-  function startTearAfterPick(index) {
-    if (call(objectsApi(), "tearBar", index) === false) return;
-    schedule(worldScheduleMs(actionMs("tear", T.timings.tearMs)) + 40, () => {
-      if (rig.phase !== "TRAY_ON_TABLE" || (rig.bars[index] && rig.bars[index].eaten)) return;
-      call(objectsApi(), "dropChocolate", index);
-    });
-    beginAction("pickTear", actionMs("tear", T.timings.tearMs), () => {
-      markTorn(index);
-    });
-  }
-
-  function startTear(index) {
-    if (busy || dragging) return;
-    if (call(objectsApi(), "tearBar", index) === false) return;
-    noteAction();
-    // The world separates "wrapper flies" from "chocolate lands in the tray";
-    // schedule the landing just after the tear animation finishes.
-    schedule(worldScheduleMs(actionMs("tear", T.timings.tearMs)) + 40, () => {
-      if (rig.phase !== "TRAY_ON_TABLE" || (rig.bars[index] && rig.bars[index].eaten)) return;
-      call(objectsApi(), "dropChocolate", index);
-    });
-    beginAction("tear", actionMs("tear", T.timings.tearMs), () => {
-      markTorn(index);
-    });
-  }
-
-  function markTorn(index) {
-    const bar = rig.bars[index];
-    if (bar) {
-      bar.picked = true;
-      bar.torn = true;
-    }
-  }
-
-  // count = chocolates actually in the tray (eaten bars are excluded); a full
-  // crate still counts as processed, so we always call the fullTray funnel.
-  function recycleTray(count) {
-    if (!state) return null;
-    const core = GW.core || {};
-    const amount = Math.max(1, Math.min(T.crateBars, count | 0));
-    try {
-      if (typeof core.recycleTray === "function") return core.recycleTray(state, amount);
-      if (typeof core.recycle === "function") return core.recycle(state, amount, { fullTray: true });
-      if (core.economy && typeof core.economy.recycle === "function") {
-        return core.economy.recycle(state, amount, { fullTray: true });
+    call(rigApi(), "openCrate", crateIndex);
+    const crowbar = hasNode("t1-crowbar");
+    const duration = crowbar ? actionDurationRaw("pryAndTake") : actionDurationRaw("pry");
+    if (crowbar && handCount() < handCapacity()) {
+      const taken = call(pile, "takeBox", state, crateIndex);
+      if (taken && taken.ok) {
+        // The box leaves the open crate after the panel swings open.
+        const delay = Math.max(120, scaledMs(actionDurationRaw("pry"), false) + 40);
+        schedule(delay, () => {
+          const rig = rigApi();
+          call(rig, "takeBoxVisual", crateIndex, -1);
+          call(rig, "syncTable", state);
+          forcedRay = true;
+        });
+      } else if (taken && taken.reason === "handFull") {
+        toast(COPY.prompt.handFull);
       }
-    } catch (error) {
-      return null;
     }
-    return null;
+    beginAction(crowbar ? "pryAndTake" : "pry", duration, null, true);
+    forcedRay = true;
+    return true;
+  }
+
+  function startOpenBox(slot) {
+    if (busy || dragging || !state) return false;
+    if (!Number.isInteger(slot) || slot < 0 || slot >= TABLE_SLOTS) return false;
+    const result = call(pileApi(), "openBox", state, slot);
+    if (!result || !result.ok) return false;
+    noteAction();
+    call(rigApi(), "openTableBox", slot);
+    call(rigApi(), "syncTable", state);
+    beginAction("openBox", actionDurationRaw("openBox"), null, true);
+    forcedRay = true;
+    return true;
+  }
+
+  function startTakeChocolates(slot) {
+    if (busy || dragging || !state) return false;
+    const pile = pileApi();
+    if (!pile) return false;
+    if (trayCount() >= TRAY_CAPACITY) {
+      toast(COPY.prompt.trayFull);
+      return false;
+    }
+    const wanted = takeSize();
+    const result = call(pile, "takeChocolates", state, slot, wanted);
+    if (!result || !result.ok) {
+      if (result && result.reason === "trayFull") toast(COPY.prompt.trayFull);
+      return false;
+    }
+    noteAction();
+    const rig = rigApi();
+    call(rig, "takeChocolateVisual", slot, result.taken);
+    call(rig, "setTrayCount", result.tray);
+    if (result.empty) {
+      call(rig, "syncTable", state);
+      call(rig, "fadeEmptyTableBox", slot);
+    }
+    const kind = wanted >= 6 ? "takeLayer" : wanted >= 2 ? "takeTwo" : "takeChocolate";
+    beginAction(kind, actionDurationRaw(kind), null, true);
+    forcedRay = true;
+    return true;
+  }
+
+  function startEat() {
+    if (busy || dragging || !state) return false;
+    if (sugarActive()) {
+      toast(COPY.prompt.eatBlocked);
+      return false;
+    }
+    if (trayCount() <= 0) return false;
+    const result = call(GW.core, "eat", state) || null;
+    if (!result || !result.ok) {
+      if (result && result.reason === "sugarActive") toast(COPY.prompt.eatBlocked);
+      return false;
+    }
+    noteAction();
+    call(rigApi(), "eatFromTrayVisual");
+    beginAction("eat", actionDurationRaw("eat"), null, true);
+    forcedRay = true;
+    return true;
   }
 
   function startPress() {
-    if (rig.phase === "PRESSING") return false;
-    const api = objectsApi();
-    if (call(api, "pressTray") === false) return false;
+    if (busy || dragging || !state) return false;
+    if (trayCount() <= 0) return false;
+    const rig = rigApi();
+    if (call(rig, "pressTray") === false) return false;
     noteAction();
-    const chocolateCount = remainingChocolateCount();
-    rig.phase = "PRESSING";
-    prompt = "";
-    clearHover();
-    setZoneHighlight("press", false);
-    // Piston strike happens at pressStrikeMs(); the foil is awarded on the strike.
-    // The world keeps the press animation raw (not gloves/sugar-scaled), so the
-    // award lock must stay raw too.
+    phase = "pressing";
+    // The FOIL is awarded exactly on the piston strike (raw timing: gloves and
+    // Sugar Rush speed manual work, not the machine animation).
     beginAction(
       "press",
-      pressStrikeMs(),
+      getPressStrikeMs(),
       () => {
-        if (chocolateCount > 0) recycleTray(chocolateCount);
+        const result = call(pileApi(), "recycleTray", state);
+        if (result && result.ok) {
+          call(rigApi(), "setTrayCount", 0);
+        }
         pressAwait = { leftMs: 3000 };
+        forcedRay = true;
       },
       false,
       true
@@ -733,208 +660,183 @@
     return true;
   }
 
-  // After the strike the world returns the tray to the work spot; reset the rig
-  // only once its tweens settle (resetRig would otherwise cut the press short).
-  function updatePressAwait(dtMs) {
-    if (!pressAwait) return;
-    pressAwait.leftMs -= dtMs;
-    const busyNow = worldBusy();
-    if (busyNow && pressAwait.leftMs > 0) return;
-    pressAwait = null;
-    call(objectsApi(), "resetRig");
-    resetRigState();
-    rig.cycle += 1;
-    rig.phase = "PALLET";
-    forcedRay = true;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Tech board purchase (board Canvas/prompts stay Lead-owned)
-  // ---------------------------------------------------------------------------
-
   function buyTechBoard(nodeId) {
     if (!nodeId || busy || dragging || !state) return false;
     const core = GW.core;
     if (!core || typeof core.buyNode !== "function") return false;
     const failText = boardPromptFor(nodeId);
-    beginAction("buy", actionMs("buy", T.timings.buyMs), null, false);
-    const result = core.buyNode(state, nodeId);
+    beginAction("buy", actionDurationRaw("buy"), null, false);
+    const result = call(core, "buyNode", state, nodeId);
     if (result && result.ok) {
       const label = COPY.nodes && COPY.nodes[nodeId] ? COPY.nodes[nodeId].label : nodeId;
-      if (GW.hud && typeof GW.hud.flash === "function") {
-        GW.hud.flash(`${COPY.board.installed} · ${label}`, 1600);
-      }
+      flash(`${COPY.board.installed} · ${label}`);
       forcedRay = true;
       return true;
     }
-    if (failText && GW.hud && typeof GW.hud.toast === "function") {
-      GW.hud.toast(failText, 1800);
-    }
+    if (failText) toast(failText);
     return false;
   }
 
-  // ---------------------------------------------------------------------------
-  // Eat a bare chocolate (Sugar Rush). The rules mutation is core-owned; the
-  // world removes/animates the mesh via objects.eatChocolate(index) in M2.
-  // ---------------------------------------------------------------------------
-
-  function eatChocolate(index) {
-    if (!state || busy || dragging) return false;
-    if (rig.phase !== "TRAY_ON_TABLE") return false;
-    const bar = rig.bars[index];
-    if (!bar || !bar.torn || bar.eaten) return false;
-    if (sugarsActive()) {
-      if (GW.hud && typeof GW.hud.toast === "function") GW.hud.toast(COPY.prompt.eatBlocked, 1400);
-      return false;
-    }
-    const core = GW.core;
-    if (!core || typeof core.eat !== "function") return false;
-    const result = core.eat(state);
-    if (!result || !result.ok) {
-      if (result && result.reason === "sugarActive" && GW.hud && typeof GW.hud.toast === "function") {
-        GW.hud.toast(COPY.prompt.eatBlocked, 1400);
-      }
-      return false;
-    }
-    bar.eaten = true;
-    const api = objectsApi();
-    if (typeof api.eatChocolate === "function") {
-      call(api, "eatChocolate", index);
-    } else {
-      // M2 world without eatChocolate yet: no mesh removal is attempted here
-      // (the world's bar sync would put it back); the logical `eaten` flag keeps
-      // the prompt/action/recycle count correct until the world API lands.
-      bar.worldVisualMissing = true;
-    }
-    beginAction("eat", actionMs("eat", T.timings.eatMs), null, true);
-    forcedRay = true;
-    return true;
+  function goldenVisible() {
+    const status = call(rigApi(), "getGoldenState");
+    if (status && typeof status.visible === "boolean") return status.visible;
+    const golden = call(rigApi(), "getGolden");
+    return !!(golden && golden.visible);
   }
 
-  // ---------------------------------------------------------------------------
-  // Peeler: one click peels every remaining bar (GDD section 4.2)
-  // ---------------------------------------------------------------------------
-
-  function startPeel() {
-    if (busy || dragging) return false;
-    const targets = remainingBarsToPeel();
-    if (!targets.length) return false;
-    const api = objectsApi();
-    noteAction();
-
-    // Preferred M2 world API: one call animates pick -> tear -> drop for all bars.
-    if (typeof api.peelTray === "function") {
-      if (call(api, "peelTray") === false) return false;
-      const peelDuration = Math.max(
-        actionMs("peel", T.timings.peelMs),
-        actionMs("pick", T.timings.pickMs) + actionMs("tear", T.timings.tearMs)
-      );
-      beginAction("peel", peelDuration, () => {
-        for (const index of targets) markTorn(index);
-      }, true);
-      return true;
-    }
-
-    // Fallback (M2 world without peelTray): staggered per-bar calls are safe
-    // because each bar has its own state machine and wrapper-half pair.
-    const wrapped = targets.filter((index) => !rig.bars[index].picked);
-    for (const index of wrapped) call(api, "pickBar", index);
-    for (const index of targets) rig.bars[index].picked = true;
-    const pickMs = worldScheduleMs(actionMs("pick", T.timings.pickMs));
-    const tearMs = worldScheduleMs(actionMs("tear", T.timings.tearMs));
-    schedule(pickMs + 60, () => {
-      for (const index of targets) call(objectsApi(), "tearBar", index);
-      for (const index of targets) markTorn(index);
-    });
-    schedule(pickMs + 60 + tearMs + 80, () => {
-      if (rig.phase !== "TRAY_ON_TABLE") return;
-      for (const index of targets) {
-        if (rig.bars[index] && rig.bars[index].eaten) continue;
-        call(objectsApi(), "dropChocolate", index);
-      }
-    });
-    beginAction("peel", actionMs("pick", T.timings.pickMs) + 60 + actionMs("tear", T.timings.tearMs), null, true);
-    return true;
+  function goldenSpawned() {
+    const d = data();
+    if (d && d.huntGolden === 1) return true;
+    return goldenVisible();
   }
-
-  // ---------------------------------------------------------------------------
-  // Golden wrapper claim (M3 hook; rules-validated by core)
-  // ---------------------------------------------------------------------------
 
   function claimGolden() {
-    if (busy || dragging || !state || rig.goldenClaimed) return false;
+    if (busy || dragging || !state || goldenClaimed) return false;
     if (state.ended) return false;
-    // Never claim something that is not actually on the table.
     if (!goldenSpawned()) return false;
     const core = GW.core;
     if (!core || typeof core.claimGolden !== "function") return false;
-    const result = core.claimGolden(state);
+    const result = call(core, "claimGolden", state);
     if (!result || !result.ok) return false;
-    rig.goldenClaimed = true;
-    // Optional M3 celebration hooks (never required for the rules/ending).
-    const api = objectsApi();
-    if (typeof api.goldenBurst === "function") call(api, "goldenBurst");
-    else if (GW.world && GW.world.fx && typeof GW.world.fx.goldenBurst === "function") {
-      call(GW.world.fx, "goldenBurst");
-    }
-    // Hold input for a moment so a second click cannot double-claim before
-    // boot raises the ending overlay in the same event drain.
-    beginAction("claim", actionMs("buy", T.timings.buyMs), null, false);
+    goldenClaimed = true;
+    call(rigApi(), "goldenBurst");
+    beginAction("claim", actionDurationRaw("buy"), null, false);
     forcedRay = true;
     return true;
   }
 
   // ---------------------------------------------------------------------------
-  // Drag (right mouse) glue
+  // RIGHT actions (boxes are carried with clicks, never dragged)
   // ---------------------------------------------------------------------------
 
-  function startDrag(kind) {
-    if (dragging) return false;
-    const api = objectsApi();
-    const obj = kind === "crate" ? call(api, "getCrate") : call(api, "getTray");
-    if (!obj || !obj.position) return false;
+  function startTakeBox(crateIndex) {
+    if (busy || dragging || !state) return false;
+    const pile = pileApi();
+    if (!pile) return false;
+    const crate = Number.isInteger(crateIndex) && crateIndex >= 0 ? crateIndex : openCrateIndex();
+    if (crate < 0) return false;
+    const result = call(pile, "takeBox", state, crate);
+    if (!result || !result.ok) {
+      if (result && result.reason === "handFull") toast(COPY.prompt.handFull);
+      return false;
+    }
+    noteAction();
+    const rig = rigApi();
+    call(rig, "takeBoxVisual", crate, -1);
+    call(rig, "syncTable", state);
+    beginAction("takeBox", actionDurationRaw("takeBox"), null, true);
+    forcedRay = true;
+    return true;
+  }
+
+  function freeSlot() {
+    const pile = pileApi();
+    const result = call(pile, "freeSlot", state);
+    if (result === null) return null;
+    if (Number.isInteger(result)) return result;
+    const d = data();
+    if (!d || !Array.isArray(d.table)) return null;
+    for (let slot = 0; slot < TABLE_SLOTS; slot += 1) if (!d.table[slot]) return slot;
+    return null;
+  }
+
+  function startPlaceBox() {
+    if (busy || dragging || !state) return false;
+    if (handCount() <= 0) return false;
+    const slot = freeSlot();
+    if (slot === null || slot === undefined) {
+      toast(COPY.prompt.tableFull);
+      return false;
+    }
+    const result = call(pileApi(), "placeBox", state, slot);
+    if (!result || !result.ok) {
+      if (result && (result.reason === "occupied" || result.reason === "slot")) {
+        toast(COPY.prompt.tableFull);
+      }
+      return false;
+    }
+    noteAction();
+    call(rigApi(), "syncTable", state);
+    beginAction("placeBox", actionDurationRaw("placeBox"), null, true);
+    forcedRay = true;
+    return true;
+  }
+
+  function startPickupBox(slot) {
+    if (busy || dragging || !state) return false;
+    if (!Number.isInteger(slot) || slot < 0 || slot >= TABLE_SLOTS) return false;
+    const result = call(pileApi(), "pickupBox", state, slot);
+    if (!result || !result.ok) {
+      if (result && result.reason === "handFull") toast(COPY.prompt.handFull);
+      return false;
+    }
+    noteAction();
+    call(rigApi(), "pickupBoxVisual", slot);
+    call(rigApi(), "syncTable", state);
+    beginAction("takeBox", actionDurationRaw("takeBox"), null, true);
+    forcedRay = true;
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tray drag (right mouse on the tray -> press zone)
+  // ---------------------------------------------------------------------------
+
+  function pressZone() {
+    const zone = call(rigApi(), "getPressZone");
+    if (zone) return zone;
+    return (GW.world && (GW.world.pressZone || (GW.world.zones && GW.world.zones.press))) || null;
+  }
+
+  function inZone(x, z, zone, margin) {
+    if (!zone) return false;
+    if (GW.world && typeof GW.world.isInZone === "function") {
+      const value = call(GW.world, "isInZone", x, z, zone, margin || 0);
+      if (typeof value === "boolean") return value;
+    }
+    const m = margin || 0;
+    return x >= zone.minX - m && x <= zone.maxX + m && z >= zone.minZ - m && z <= zone.maxZ + m;
+  }
+
+  function startDragTray() {
+    if (busy || dragging || !state) return false;
+    if (trayCount() <= 0) return false; // nothing to press: keep the tray at its station
     const drag = GW.world && GW.world.drag;
     if (!drag || typeof drag.begin !== "function") return false;
-    if (!drag.begin(obj, kind)) return false;
+    const tray = call(rigApi(), "getTrayObject");
+    if (!tray) return false;
+    if (!call(drag, "begin", tray, "tray")) return false;
     dragging = true;
+    phase = "dragging";
     prompt = "";
     clearHover();
-    setZoneHighlight(kind === "crate" ? "pry" : "press", true);
     return true;
   }
 
   function finishDrag(cancelled) {
     if (!dragging) return;
     dragging = false;
-    setZoneHighlight("pry", false);
-    setZoneHighlight("press", false);
+    if (phase === "dragging") phase = "idle";
     const drag = GW.world && GW.world.drag;
     if (!drag) return;
     if (cancelled) {
-      if (typeof drag.cancel === "function") drag.cancel();
-      return;
-    }
-    const result = typeof drag.end === "function" ? drag.end() : null;
-    if (!result) return;
-    if (result.kind === "crate") {
-      if (inZone(result.x, result.z, "pry", 0.12)) {
-        rig.phase = "PRY_ZONE";
-        call(objectsApi(), "moveCrateToPryZone");
-        beginAction("snap", SNAP_MS, () => {}, false, true);
-      } else {
-        rig.phase = "PALLET";
-      }
+      call(drag, "cancel");
       forcedRay = true;
       return;
     }
-    if (result.kind === "tray") {
-      if (inZone(result.x, result.z, "press", 0.12)) {
-        startPress();
-      } else {
-        rig.phase = "TRAY_ON_TABLE";
-      }
-      forcedRay = true;
+    const target = call(drag, "getTarget");
+    const zone = pressZone();
+    const inside =
+      target && target.position ? inZone(target.position.x, target.position.z, zone, 0.12) : false;
+    if (inside && trayCount() > 0) {
+      call(drag, "end");
+      startPress();
+    } else {
+      // Not the press (or an empty tray): snap back to the grabbed start
+      // position so the tray can never be stranded on the press station.
+      call(drag, "cancel");
     }
+    forcedRay = true;
   }
 
   // ---------------------------------------------------------------------------
@@ -942,49 +844,45 @@
   // ---------------------------------------------------------------------------
 
   function computePrompt() {
-    if (busy || dragging) return "";
+    if (busy || dragging || !state) return "";
     if (!hit) return "";
     const type = hit.type;
-    if (type === "tech-board") {
-      return boardPromptFor(hit.nodeId);
-    }
+    if (type === "tech-board") return boardPromptFor(hit.nodeId);
     if (type === "golden") {
-      if (goldenClaimed()) return "";
+      if (goldenClaimed || state.ended) return "";
       return goldenSpawned() ? COPY.prompt.claim : "";
     }
-    if (type === "crate" || type === "lid") {
-      if (rig.phase === "PRY_ZONE") {
-        return hasNode("t1-crowbar") ? COPY.prompt.openAndLift : COPY.prompt.pry;
-      }
-      if (rig.phase === "LID_OPEN") return COPY.prompt.lift;
-      if (rig.phase === "PALLET") return COPY.prompt.drag;
-      return "";
+    if (type === "crate-pile") {
+      if (!hit.exposed || hit.crateIndex < 0) return "";
+      if (hit.crateIndex === openCrateIndex()) return "";
+      if (hasNode("t1-crowbar") && handCount() < handCapacity()) return COPY.prompt.pryAndTake;
+      return COPY.prompt.pryPanel;
     }
-    if (type === "tray") {
-      if (rig.phase === "LID_OPEN") return COPY.prompt.lift;
-      if (rig.phase === "TRAY_ON_TABLE") {
-        if (allTorn()) return COPY.prompt.recycle;
-        if (hasNode("t1-peeler") && remainingBarsToPeel().length > 0) return COPY.prompt.peelAll;
-      }
-      return "";
+    if (type === "crate-box") {
+      if (handCount() >= handCapacity()) return COPY.prompt.handFull;
+      return COPY.prompt.takeBox;
     }
-    if (type === "bar") {
-      if (rig.phase !== "TRAY_ON_TABLE") return "";
-      const bar = rig.bars[hit.index];
-      if (!bar || bar.torn) return "";
-      if (bar.picked) return COPY.prompt.tear;
-      return hasNode("t1-tongs") ? COPY.prompt.pickAndTear : COPY.prompt.pick;
+    if (type === "table-box") {
+      const d = data();
+      const box = d && Array.isArray(d.table) && hit.slot >= 0 ? d.table[hit.slot] : null;
+      if (!box) return "";
+      return box.open ? "" : COPY.prompt.openBox;
     }
     if (type === "chocolate") {
-      if (rig.phase !== "TRAY_ON_TABLE") return "";
-      const bar = rig.bars[hit.index];
-      if (!bar || !bar.torn || bar.eaten) return "";
-      if (sugarsActive()) return COPY.prompt.eatBlocked;
-      return COPY.prompt.eat;
+      if (openTableBox() !== hit.slot) return "";
+      if (trayCount() >= TRAY_CAPACITY) return COPY.prompt.trayFull;
+      const size = takeSize();
+      return size >= 6 ? COPY.prompt.takeLayer : size >= 2 ? COPY.prompt.takeTwo : COPY.prompt.takeOne;
     }
-    if (type === "press") {
-      if (rig.phase === "TRAY_ON_TABLE" && allTorn()) return COPY.prompt.press;
+    if (type === "tray") {
+      if (sugarActive()) return COPY.prompt.eatBlocked;
+      if (trayCount() > 0) return COPY.prompt.eat;
       return "";
+    }
+    if (type === "press") return trayCount() > 0 ? COPY.prompt.dragTray : "";
+    if (type === "table") {
+      if (handCount() <= 0) return "";
+      return freeSlot() === null ? COPY.prompt.tableFull : COPY.prompt.placeBox;
     }
     return "";
   }
@@ -993,40 +891,39 @@
   // Public API
   // ---------------------------------------------------------------------------
 
-  GW.interaction.init = function init(opts) {
-    camera = (opts && opts.camera) || (GW.world && GW.world.camera) || null;
-    ready = !!camera;
-    resetPlayer();
-    resetRigState();
-  };
-
-  GW.interaction.reset = function reset(nextState) {
-    state = nextState || null;
-    dragging = false;
+  function cycleReset() {
     busy = null;
     pressAwait = null;
+    dragging = false;
     hit = null;
     frame = 0;
     forcedRay = true;
     prompt = "";
     lastSpeedMult = -1;
-    resetRigState();
+    timers.length = 0;
+    goldenClaimed = false;
+    phase = "idle";
+    lastBoardHover = null;
     clearHover();
-    if (GW.world && GW.world.drag && typeof GW.world.drag.cancel === "function") {
-      try {
-        GW.world.drag.cancel();
-      } catch (error) {
-        // Nothing to cancel.
-      }
-    }
+  }
+
+  GW.interaction.init = function init(opts) {
+    camera = (opts && opts.camera) || (GW.world && GW.world.camera) || null;
+    ready = !!camera;
+    resetPlayer();
+    cycleReset();
+  };
+
+  GW.interaction.reset = function reset(nextState) {
+    state = nextState || null;
+    cycleReset();
+    call(GW.world && GW.world.drag, "cancel");
     syncWorldSpeed();
     resetPlayer();
   };
 
   GW.interaction.update = function update(dt) {
     if (!ready || !camera) return;
-    // After the ending the game loop stops calling us, but defend against any
-    // stray frame: no input/raycast/world writes once the run has ended.
     if (state && state.ended) {
       if (dragging) finishDrag(true);
       return;
@@ -1037,7 +934,6 @@
       return;
     }
 
-    // Look + WASD movement.
     const look = GW.input.consumeLook();
     const turn = Math.abs(look.yaw) + Math.abs(look.pitch);
     yaw = wrapYaw(yaw + look.yaw);
@@ -1064,13 +960,7 @@
     syncWorldSpeed();
 
     if (dragging) {
-      if (GW.world && GW.world.drag) {
-        try {
-          GW.world.drag.update(dt || 0);
-        } catch (error) {
-          // Keep dragging even if the world tween helper fails once.
-        }
-      }
+      call(GW.world.drag, "update", dt || 0);
       prompt = "";
       return;
     }
@@ -1078,20 +968,16 @@
       prompt = "";
       return;
     }
-    // Never offer a prompt while a world animation is still running (e.g. the
-    // gloves/sugar-shortened lock can release slightly before the tween ends).
     if (worldBusy()) {
       prompt = "";
       return;
     }
 
-    // Raycast every 2 frames, but re-ray immediately after fast looks so the
-    // prompt/pulse can never describe the pre-turn view.
-    const everyNFrames = Math.max(1, I.raycastEveryNFrames | 0);
-    if (frame % everyNFrames === 0 || forcedRay || turn > 0.035) {
+    const everyN = Math.max(1, I.raycastEveryNFrames | 0);
+    if (frame % everyN === 0 || forcedRay || turn > 0.035) {
       forcedRay = false;
       raycastNow();
-      applyHover(hit);
+      applyHover();
     }
     prompt = computePrompt();
   };
@@ -1099,43 +985,37 @@
   GW.interaction.onPrimary = function onPrimary() {
     if (!ready || !state || state.ended) return;
     if (busy || dragging) return;
-    // Never start a new action on top of a running world animation (e.g. the
-    // short drop of a just-torn chocolate or a peel still staggering bars).
     if (worldBusy()) return;
     const fresh = raycastNow();
+    applyHover();
     if (!fresh) return;
     const type = fresh.type;
-    if (type === "crate" || type === "lid") {
-      if (rig.phase === "PRY_ZONE") startPry();
-      else if (rig.phase === "LID_OPEN") startLift();
-      return;
-    }
-    if (type === "tray") {
-      if (rig.phase === "LID_OPEN") startLift();
-      else if (rig.phase === "TRAY_ON_TABLE" && !allTorn() && hasNode("t1-peeler")) startPeel();
-      return;
-    }
-    if (type === "bar") {
-      if (rig.phase !== "TRAY_ON_TABLE") return;
-      const index = fresh.index;
-      if (index < 0 || index >= rig.bars.length) return;
-      const bar = rig.bars[index];
-      if (!bar || bar.torn) return;
-      if (bar.picked) startTear(index);
-      else startPick(index);
-      return;
-    }
-    if (type === "chocolate") {
-      eatChocolate(fresh.index);
-      return;
-    }
     if (type === "tech-board") {
       buyTechBoard(fresh.nodeId);
       return;
     }
     if (type === "golden") {
       claimGolden();
+      return;
     }
+    if (type === "crate-pile") {
+      if (fresh.exposed && fresh.crateIndex >= 0) startPry(fresh.crateIndex);
+      return;
+    }
+    if (type === "crate-box") return; // boxes are right-click targets
+    if (type === "table-box") {
+      if (fresh.slot >= 0) startOpenBox(fresh.slot);
+      return;
+    }
+    if (type === "chocolate") {
+      if (fresh.slot >= 0) startTakeChocolates(fresh.slot);
+      return;
+    }
+    if (type === "tray") {
+      startEat();
+      return;
+    }
+    // press: the tray is dragged into it, left click does nothing.
   };
 
   GW.interaction.onSecondaryDown = function onSecondaryDown() {
@@ -1143,15 +1023,27 @@
     if (busy || dragging) return;
     if (worldBusy()) return;
     const fresh = raycastNow();
-    if (!fresh) return;
-    const type = fresh.type;
-    if (type === "crate" || type === "lid") {
-      if (rig.phase === "PALLET" || rig.phase === "PRY_ZONE") startDrag("crate");
-      return;
+    applyHover();
+    if (fresh) {
+      if (fresh.type === "crate-box") {
+        startTakeBox(fresh.crateIndex);
+        return;
+      }
+      if (fresh.type === "table-box") {
+        startPickupBox(fresh.slot);
+        return;
+      }
+      if (fresh.type === "table") {
+        startPlaceBox();
+        return;
+      }
+      if (fresh.type === "tray") {
+        startDragTray();
+        return;
+      }
     }
-    if (type === "tray" || (type === "chocolate" && rig.phase === "TRAY_ON_TABLE")) {
-      if (rig.phase === "TRAY_ON_TABLE" && allTorn()) startDrag("tray");
-    }
+    // Carrying a box but the crosshair is not on a valid placement target.
+    if (handCount() > 0) toast(COPY.prompt.tableOnly);
   };
 
   GW.interaction.onSecondaryUp = function onSecondaryUp() {
@@ -1182,6 +1074,11 @@
       type: hit.type,
       id: hit.id,
       index: hit.index,
+      crateIndex: hit.crateIndex,
+      boxIndex: hit.boxIndex,
+      slot: hit.slot,
+      instanceId: hit.instanceId,
+      exposed: hit.exposed,
       nodeId: hit.nodeId || null,
       distance: hit.distance,
       x: hit.point ? hit.point.x : 0,
@@ -1190,34 +1087,96 @@
     };
   };
 
-  GW.interaction.getRig = function getRig() {
+  function linePaused() {
+    const inspection = call(objectsApi(), "getInspectionState");
+    if (inspection && typeof inspection.lineScale === "number") return inspection.lineScale < 0.5;
+    const visual = GW.world && call(GW.world, "getInspectionVisual");
+    if (visual && typeof visual.lineScale === "number") return visual.lineScale < 0.5;
+    return false;
+  }
+
+  function goldenSnapshot() {
+    const status = call(rigApi(), "getGoldenState") || {};
+    const d = data();
     return {
-      phase: rig.phase,
-      bars: rig.bars.map((bar) => ({ picked: !!bar.picked, torn: !!bar.torn, eaten: !!bar.eaten })),
-      cycle: rig.cycle,
+      visible: !!status.visible,
+      active: !!status.active,
+      spawned: goldenSpawned(),
+      claimed: goldenClaimed || !!(state && state.ended),
+      huntGolden: d ? d.huntGolden : 0,
+      challenge: d ? d.challenge : 0,
+      linePaused: linePaused(),
+    };
+  }
+
+  // Compact QA snapshot for the v0.7 manual flow (docs/09 §4).
+  GW.interaction.getManualState = function getManualState() {
+    const d = derived();
+    const rigState = call(rigApi(), "getRigState") || {};
+    let table = [];
+    if (Array.isArray(rigState.table)) {
+      table = rigState.table;
+    } else if (data() && Array.isArray(data().table)) {
+      for (let slot = 0; slot < TABLE_SLOTS; slot += 1) {
+        const entry = data().table[slot];
+        table.push(
+          entry
+            ? { slot, chocolates: entry.chocolates, open: openTableBox() === slot }
+            : { slot, chocolates: 0, open: false, empty: true }
+        );
+      }
+    }
+    return {
+      phase: state && state.ended ? "ended" : dragging ? "dragging" : busy ? "busy:" + busy.kind : "idle",
+      prompt,
+      hand: handCount(),
+      handCapacity: handCapacity(),
+      handFree: Math.max(0, handCapacity() - handCount()),
+      table,
+      tray: trayCount(),
+      trayCapacity: TRAY_CAPACITY,
+      openCrate: openCrateIndex(),
+      openTableBox: openTableBox(),
+      exposed: typeof rigState.exposedCount === "number" ? rigState.exposedCount : 0,
+      busy: !!busy || worldBusy(),
+      dragging,
+      sugarActive: sugarActive(),
+      takeSize: takeSize(),
+      remainingBoxes: typeof d.pileRemainingBoxes === "number" ? d.pileRemainingBoxes : 0,
+      remainingChocolates: typeof d.pileRemainingChocolates === "number" ? d.pileRemainingChocolates : 0,
+      visibleCrates: typeof rigState.visibleCrates === "number" ? rigState.visibleCrates : -1,
+      cratesOpened: data() ? data().cratesOpened : 0,
+      foil: data() ? Math.floor(data().foil || 0) : 0,
+      challenge: data() ? data().challenge : 0,
+      action: busy ? busy.kind : "",
+      actionLeftMs: busy ? Math.max(0, Math.ceil(busy.leftMs)) : 0,
+      golden: goldenSnapshot(),
+    };
+  };
+
+  // Kept for older QA helpers: interaction state + the v0.7 rig summary.
+  GW.interaction.getRig = function getRig() {
+    const rigState = call(rigApi(), "getRigState") || {};
+    return {
+      phase: state && state.ended ? "ENDED" : dragging ? "DRAGGING" : busy ? busy.kind.toUpperCase() : "MANUAL",
       busy: busy ? busy.kind : "",
       dragging,
       prompt,
       boardHover: lastBoardHover,
-      goldenClaimed: rig.goldenClaimed,
+      linePaused: linePaused(),
+      sugarActive: sugarActive(),
+      goldenClaimed,
       goldenSpawned: goldenSpawned(),
       goldenVisible: goldenVisible(),
-      linePaused: !!(state && state.linePaused),
-      sugarActive: sugarsActive(),
-      remainingChocolates: remainingChocolateCount(),
+      remainingChocolates: trayCount(),
+      hand: handCount(),
+      tableCount: tableCount(),
+      exposed: typeof rigState.exposedCount === "number" ? rigState.exposedCount : 0,
+      rig: rigState,
     };
   };
 
-  // Compact golden snapshot for QA/debug (the world mesh stays M3-owned).
-  GW.interaction.getGolden = function getGolden() {
-    return {
-      visible: goldenVisible(),
-      spawned: goldenSpawned(),
-      claimed: rig.goldenClaimed,
-      huntGolden: state && state.data ? state.data.huntGolden : 0,
-      challenge: state && state.data ? state.data.challenge : 0,
-    };
-  };
+  GW.interaction.getGolden = goldenSnapshot;
 
   GW.interaction.getDebug = function getDebug() {
     return {
@@ -1225,17 +1184,23 @@
       rayCount,
       hitType: hit ? hit.type : "",
       hitIndex: hit ? hit.index : -1,
+      hitCrate: hit ? hit.crateIndex : -1,
+      hitSlot: hit ? hit.slot : -1,
       hitNodeId: hit ? hit.nodeId || "" : "",
       boardHover: lastBoardHover,
       speedMult: lastSpeedMult,
       busy: busy ? busy.kind : "",
       dragging,
-      phase: rig.phase,
+      phase,
       prompt,
+      hand: handCount(),
+      tray: trayCount(),
+      openCrate: openCrateIndex(),
+      openTableBox: openTableBox(),
       goldenVisible: goldenVisible(),
       goldenSpawned: goldenSpawned(),
-      goldenClaimed: rig.goldenClaimed,
-      linePaused: !!(state && state.linePaused),
+      goldenClaimed,
+      linePaused: linePaused(),
     };
   };
 })();

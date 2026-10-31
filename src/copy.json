@@ -13,7 +13,7 @@
     "play": "PLAY",
     "continue": "CONTINUE",
     "demo": "DEMO",
-    "controls": "WASD to walk · Mouse to look · Left click to work · Hold right click to drag",
+    "controls": "WASD to walk · Mouse to look · Left click to work · Right click to carry boxes",
     "continueHint": "Continue your shift",
     "demoHint": "Late-shift demonstration",
     "factsHeading": "YOU ARE INVITED",
@@ -28,7 +28,9 @@
     "machinesProgress": "{n}/3 machines",
     "sugarRush": "SUGAR RUSH {time}",
     "demoBadge": "DEMO",
-    "autoBadge": "AUTO"
+    "autoBadge": "AUTO",
+    "hand": "IN HAND {n}/{max}",
+    "tray": "TRAY {n}/{max}"
   },
   "prompt": {
     "drag": "HOLD RIGHT MOUSE TO DRAG",
@@ -53,7 +55,24 @@
     "goldenClose": "THE GOLDEN WRAPPER IS CLOSE",
     "tooFar": "TOO FAR",
     "auto": "AUTO",
-    "press": "PRESS THE CHOCOLATES"
+    "press": "PRESS THE CHOCOLATES",
+    "pryPanel": "PRY THE PANEL",
+    "pryAndTake": "PRY AND TAKE A BOX",
+    "takeBox": "TAKE CHOCOLATE BOX",
+    "handFull": "HAND FULL",
+    "placeBox": "PLACE BOX ON THE TABLE",
+    "tableOnly": "TABLE ONLY",
+    "tableFull": "TABLE FULL",
+    "openBox": "OPEN CHOCOLATE BOX",
+    "takeBoxBack": "TAKE BOX",
+    "takeOne": "TAKE CHOCOLATE",
+    "takeTwo": "TAKE 2 CHOCOLATES",
+    "takeLayer": "TAKE THE LAYER",
+    "trayFull": "TRAY FULL · RECYCLE",
+    "dragTray": "DRAG THE TRAY TO THE PRESS",
+    "blocked": "NOT REACHABLE",
+    "crateEmpty": "EMPTY",
+    "layer": "LAYER {n}/{total}"
   },
   "challenge": {
     "1": "First Shift",
@@ -86,10 +105,11 @@
     "revealed": "NOW SHOWING"
   },
   "nodes": {
-    "t1-crowbar": {"label": "Crowbar", "blurb": "Open and lift in one action."},
-    "t1-tongs": {"label": "Tongs", "blurb": "Pick and tear in one action."},
-    "t1-peeler": {"label": "Peeler", "blurb": "Peel the whole tray at once."},
+    "t1-crowbar": {"label": "Crowbar", "blurb": "Pry a crate and take the first box."},
+    "t1-tongs": {"label": "Tongs", "blurb": "Take two chocolates at once."},
+    "t1-peeler": {"label": "Peeler", "blurb": "Take a whole chocolate layer at once."},
     "t1-gloves": {"label": "Work Gloves", "blurb": "All manual actions are faster."},
+    "t1-stack": {"label": "Box Stack", "blurb": "Carry up to 3 chocolate boxes."},
     "t2-conveyor": {"label": "Conveyor", "blurb": "Crates arrive and open automatically."},
     "t2-winder": {"label": "Winder", "blurb": "Bars are unwrapped automatically."},
     "t2-chute": {"label": "Auto Chute", "blurb": "Chocolates feed the press automatically."},
@@ -129,7 +149,24 @@
     "webgl": "This browser cannot start the factory. Please use Edge or Chrome with hardware acceleration enabled.",
     "storage": "Progress cannot be saved in this browser.",
     "pointerLock": "Mouse look is unavailable — use Q/E to turn and R/F to look.",
-    "clickToLook": "CLICK TO LOOK"
+    "clickToLook": "CLICK TO LOOK",
+    "fallbackHint": "If mouse lock is unavailable: Q/E turn · R/F look."
+  },
+  "diag": {
+    "title": "MOUSE DIAGNOSTICS",
+    "hint": "Move the mouse slowly in a full circle, then push in each direction. Press Esc, then click to resume. This log stays on screen.",
+    "target": "LOCK TARGET",
+    "raw": "RAW INPUT",
+    "requests": "REQUESTS",
+    "losses": "LOCK LOSSES",
+    "spikes": "SPIKES FILTERED",
+    "moves": "MOVEMENTS",
+    "deltas": "FIRST DELTAS",
+    "focus": "FOCUS",
+    "visibility": "VISIBILITY",
+    "error": "LAST ERROR",
+    "cursor": "CURSOR HIDDEN",
+    "waiting": "PLAY THE GAME TO START RECORDING"
   },
   "misc": {
     "yes": "YES",

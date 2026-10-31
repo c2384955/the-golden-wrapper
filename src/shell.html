@@ -57,6 +57,13 @@
     outline: none;
   }
 
+  /* Pointer Lock hides the OS cursor; this also protects against a browser
+     that briefly shows it again. Only while the game owns the lock. */
+  body.is-locked,
+  body.is-locked #game-root,
+  body.is-locked #game-canvas,
+  body.is-locked #hud { cursor: none !important; }
+
   /* ---------- in-game HUD: text only, no buttons ---------- */
   #hud {
     position: absolute;
@@ -103,6 +110,15 @@
     letter-spacing: 0.1em;
     color: var(--brass);
   }
+  #hud-hand,
+  #hud-tray {
+    margin-top: 6px;
+    padding-left: 4px;
+    font-size: 9px;
+    letter-spacing: 0.14em;
+    color: var(--foil);
+    opacity: 0.85;
+  }
 
   #hud-challenge {
     text-align: center;
@@ -143,34 +159,26 @@
     position: absolute;
     left: 50%;
     top: 50%;
-    width: 24px;
-    height: 24px;
+    width: 14px;
+    height: 14px;
     transform: translate(-50%, -50%);
-    opacity: 0.86;
+    opacity: 0.92;
   }
-  #crosshair::before,
-  #crosshair::after {
-    content: "";
-    position: absolute;
-    background: var(--paper);
-    box-shadow: 0 0 5px rgba(0, 0, 0, 0.9);
-  }
-  #crosshair::before { width: 2px; height: 8px; left: 11px; top: 0; }
-  #crosshair::after { width: 2px; height: 8px; left: 11px; bottom: 0; }
   #crosshair-dot {
     position: absolute;
     left: 50%;
     top: 50%;
-    width: 3px;
-    height: 3px;
+    width: 4px;
+    height: 4px;
     border-radius: 50%;
-    background: var(--gold);
+    background: var(--paper);
     transform: translate(-50%, -50%);
-    box-shadow: 0 0 7px rgba(255, 215, 106, 0.7);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7), 0 0 7px rgba(255, 215, 106, 0.55);
   }
-  #crosshair.hit::before,
-  #crosshair.hit::after { background: var(--gold); }
-  #crosshair.hit { filter: drop-shadow(0 0 5px rgba(255, 215, 106, 0.55)); }
+  #crosshair.hit #crosshair-dot {
+    background: var(--gold);
+    box-shadow: 0 0 0 1px rgba(30, 20, 8, 0.8), 0 0 10px rgba(255, 215, 106, 0.9);
+  }
 
   #hud-prompt {
     position: absolute;
@@ -620,6 +628,45 @@
   }
   #toast.visible { opacity: 1; }
 
+  /* ?diag=1 only: text-only input diagnostics, never shown during normal play. */
+  #diag-panel {
+    position: absolute;
+    left: 26px;
+    top: 118px;
+    width: min(560px, 46vw);
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    background: rgba(6, 8, 12, 0.88);
+    color: var(--paper);
+    font-family: ui-monospace, Consolas, "Courier New", monospace;
+    font-size: 9px;
+    line-height: 1.55;
+    letter-spacing: 0.02em;
+    text-align: left;
+    z-index: 30;
+    pointer-events: none;
+  }
+  #diag-title {
+    color: var(--gold);
+    letter-spacing: 0.18em;
+    font-size: 10px;
+    margin-bottom: 6px;
+  }
+  #diag-hint {
+    color: var(--muted);
+    font-size: 9px;
+    line-height: 1.5;
+    margin-bottom: 8px;
+    white-space: normal;
+  }
+  #diag-body {
+    margin: 0;
+    font-family: inherit;
+    font-size: 9px;
+    color: var(--paper);
+    white-space: pre-wrap;
+  }
+
   @media (max-width: 980px) {
     .title-grid { grid-template-columns: 1fr; gap: 22px; }
     .title-side { display: none; }
@@ -647,6 +694,8 @@
       <div>
         <div id="hud-foil">FOIL <span id="hud-foil-value">0</span></div>
         <div id="hud-rate"></div>
+        <div id="hud-hand" hidden></div>
+        <div id="hud-tray" hidden></div>
       </div>
       <div id="hud-challenge">
         <div id="hud-challenge-title"></div>
@@ -659,6 +708,11 @@
     <div id="hud-prompt"></div>
     <div id="hud-sugar" hidden><span id="hud-sugar-label">SUGAR RUSH 2:00</span><span id="hud-sugar-fill"></span></div>
     <div id="hud-banner"></div>
+    <div id="diag-panel" hidden>
+      <div id="diag-title">MOUSE DIAGNOSTICS</div>
+      <div id="diag-hint"></div>
+      <pre id="diag-body"></pre>
+    </div>
   </div>
 
   <div id="title-screen" class="overlay">
@@ -742,7 +796,7 @@
   </div>
 
   <div id="pause-screen" class="overlay" hidden>
-    <div>CLICK TO LOOK<small>Esc releases the mouse. Q/E turn · R/F look if mouse lock is unavailable.</small></div>
+    <div>CLICK TO LOOK<small>Esc releases the mouse. Click to look again. If mouse lock is unavailable: Q/E turn · R/F look.</small></div>
   </div>
 
   <div id="webgl-screen" class="overlay" hidden>

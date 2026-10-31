@@ -1,9 +1,11 @@
-/* OWNER: rules-dev - localStorage save slot. Versioned, sanitised, file:// safe. */
+/* OWNER: rules-dev - localStorage save slot. Versioned (v2, reads v1), sanitised,
+ * file:// safe. */
 /* Pure rules: no THREE / DOM / browser globals. Attaches to globalThis.GW. */
 (() => {
   const GW = globalThis.GW;
   GW.core = GW.core || {};
   const KEY = "golden-wrapper-save";
+  const ACCEPTED_VERSIONS = [1, 2];
 
   // Accessing localStorage itself can throw (sandboxed file://, private modes,
   // storage disabled). Every operation degrades to "no save" instead of failing.
@@ -33,7 +35,9 @@
       return null;
     }
     if (!parsed || typeof parsed !== "object") return null;
-    if (Math.floor(Number(parsed.version)) !== GW.core.SAVE_VERSION) return null;
+    const version = Math.floor(Number(parsed.version));
+    if (ACCEPTED_VERSIONS.indexOf(version) < 0) return null;
+    // normalizeData accepts v1 and migrates it to the canonical v2 shape.
     const data = GW.core.normalizeData(parsed);
     if (!data) return null;
     // Only a started shift is a resumable shift ("CONTINUE" must never resume
@@ -42,6 +46,7 @@
     return data;
   }
 
+  // Always writes v2, whatever the caller passes in (v1 input is migrated).
   function write(data) {
     if (!data || typeof data !== "object") return false;
     const store = storage();
@@ -73,6 +78,7 @@
   GW.core.save = {
     key: KEY,
     version: GW.core.SAVE_VERSION,
+    acceptedVersions: ACCEPTED_VERSIONS.slice(),
     load,
     write,
     clear,

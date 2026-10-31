@@ -40,6 +40,7 @@ GAME_FILES = [
     "world/materials.js",
     "world/scene.js",
     "world/objects.js",
+    "world/pile.js",
     "world/fx.js",
     "world/board.js",
     "world/interaction.js",

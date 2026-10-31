@@ -29,7 +29,7 @@
   GW.world = GW.world || {};
   const MAT = GW.world.materials;
 
-  const GROUND_Y = 0.965; // tabletop for particle bounces
+  const DEFAULT_GROUND_Y = 0.965; // fallback tabletop for particle bounces
   const REDUCED_MOTION =
     typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -204,6 +204,7 @@
         velocity: new THREE.Vector3(),
         rotation: new THREE.Euler(),
         spin: new THREE.Vector3(),
+        groundY: DEFAULT_GROUND_Y,
       });
       dummy.position.set(0, -20, 0);
       dummy.scale.set(0.001, 0.001, 0.001);
@@ -231,16 +232,27 @@
     pool.mesh.visible = false;
   }
 
-  function burst(name, position, count) {
+  /* burst(name, position, count, groundY?)
+   * groundY lets the caller choose the collision plane for the bounced debris:
+   * the crate pile sits on the floor (y=0), the manual table work sits at
+   * tableTopY. Defaults to the tabletop height. */
+  function burst(name, position, count, groundY) {
     if (!initialized || !position) return false;
     const pool = pools[name];
     if (!pool) return false;
+    const plane =
+      typeof groundY === "number"
+        ? groundY
+        : typeof GW.world.tableTopY === "number"
+          ? GW.world.tableTopY
+          : DEFAULT_GROUND_Y;
     const total = reducedMotion ? Math.max(2, Math.round((count || 8) * 0.5)) : count || 8;
     for (let n = 0; n < total; n += 1) {
       const item = pool.items[pool.cursor];
       pool.cursor = (pool.cursor + 1) % pool.items.length;
       item.active = true;
       item.age = 0;
+      item.groundY = plane;
       item.life = pool.def.life[0] + Math.random() * (pool.def.life[1] - pool.def.life[0]);
       pool.def.spawn(item, position);
       pool.active += 1;
@@ -272,8 +284,8 @@
         item.velocity.y -= def.gravity * dt;
         item.velocity.multiplyScalar(Math.max(0, 1 - def.drag * dt));
         item.position.addScaledVector(item.velocity, dt);
-        if (item.position.y < GROUND_Y && item.velocity.y < 0) {
-          item.position.y = GROUND_Y;
+        if (item.position.y < item.groundY && item.velocity.y < 0) {
+          item.position.y = item.groundY;
           item.velocity.y *= -0.28;
           item.velocity.x *= 0.55;
           item.velocity.z *= 0.55;
@@ -304,13 +316,13 @@
    * ------------------------------------------------------------------ */
 
   function buildDust() {
-    const count = reducedMotion ? 34 : 74;
+    const count = reducedMotion ? 40 : 86;
     const positions = new Float32Array(count * 3);
     dustBase = new Float32Array(count * 3);
     for (let i = 0; i < count; i += 1) {
-      const x = -3.2 + Math.random() * 6.4;
-      const y = 0.7 + Math.random() * 2.9;
-      const z = -1.4 + Math.random() * 3.1;
+      const x = -5.8 + Math.random() * 11.6;
+      const y = 0.7 + Math.random() * 3.4;
+      const z = -3.9 + Math.random() * 7.8;
       positions[i * 3] = x;
       positions[i * 3 + 1] = y;
       positions[i * 3 + 2] = z;
@@ -455,8 +467,58 @@
         burst("goldRise", goldenBeamTarget, 1);
       }
     }
-    const golden = GW.world.objects && GW.world.objects.getGoldenState ? GW.world.objects.getGoldenState() : null;
-    if (golden && !golden.visible) clearGolden();
+    if (!goldenVisibleFromWorld()) clearGolden();
+  }
+
+  /* The golden wrapper manual visual is owned by GW.world.rig in v0.7; keep the
+   * beam/burst helpers defensive when the rig is missing (e.g. partial builds). */
+  function goldenFallbackPoint() {
+    const tableTop = typeof GW.world.tableTopY === "number" ? GW.world.tableTopY : 0.95;
+    const tray = GW.world.stations && GW.world.stations.tray ? GW.world.stations.tray : { x: 2.8, z: 0.45 };
+    return new THREE.Vector3(tray.x, tableTop + 0.12, tray.z);
+  }
+
+  function goldenTargetPoint(position) {
+    if (position) return position;
+    const rig = GW.world && GW.world.rig;
+    if (rig && typeof rig.getGoldenPosition === "function") {
+      try {
+        const pos = rig.getGoldenPosition();
+        if (pos) return new THREE.Vector3(pos.x, pos.y, pos.z);
+      } catch (error) {
+        /* fall through to the walkable fallback */
+      }
+    }
+    if (rig && typeof rig.getGolden === "function") {
+      try {
+        const golden = rig.getGolden();
+        if (golden && golden.visible && golden.position) return golden.position;
+      } catch (error) {
+        /* fall through */
+      }
+    }
+    return goldenFallbackPoint();
+  }
+
+  function goldenVisibleFromWorld() {
+    const rig = GW.world && GW.world.rig;
+    if (rig && typeof rig.getGoldenState === "function") {
+      try {
+        const state = rig.getGoldenState();
+        if (state && typeof state.visible === "boolean") return state.visible;
+      } catch (error) {
+        /* fall through */
+      }
+    }
+    if (rig && typeof rig.getGolden === "function") {
+      try {
+        const golden = rig.getGolden();
+        return !!(golden && golden.visible);
+      } catch (error) {
+        return false;
+      }
+    }
+    return false;
   }
 
   /* ------------------------------------------------------------------ *
@@ -547,12 +609,7 @@
 
   function goldenBeam(position) {
     if (!initialized || !goldenBeamMesh) return;
-    let target = position || null;
-    if (!target && GW.world.objects && GW.world.objects.getGolden) {
-      const golden = GW.world.objects.getGolden();
-      if (golden && golden.visible) target = golden.position;
-    }
-    if (!target) target = new THREE.Vector3(0.95, (GW.world.tableTopY || 0.95) + 0.1, 0.02);
+    const target = goldenTargetPoint(position);
     goldenBeamTarget = target.clone();
     goldRiseTimer = 0;
     goldenBeamMesh.position.set(target.x, target.y + 1.3, target.z);
@@ -566,12 +623,7 @@
 
   function goldenBurst(position) {
     if (!initialized) return false;
-    let target = position || null;
-    if (!target && GW.world.objects && GW.world.objects.getGolden) {
-      const golden = GW.world.objects.getGolden();
-      if (golden && golden.visible) target = golden.position;
-    }
-    if (!target) target = new THREE.Vector3(0.95, (GW.world.tableTopY || 0.95) + 0.12, 0.02);
+    const target = goldenTargetPoint(position);
     burst("glint", target, reducedMotion ? 12 : 26);
     burst("foil", target, 12);
     burst("sparkle", target, 10);

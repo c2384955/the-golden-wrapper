@@ -1,8 +1,15 @@
-/* OWNER: interaction-dev — text-only HUD. No clickable elements. */
+/* OWNER: interaction-dev — text-only HUD. No clickable elements.
+ *
+ * v0.7 additions (docs/09 §4): "IN HAND n/max" and "TRAY n/24" text lines under
+ * the FOIL counter, and a single-dot crosshair (the shell owns the dot CSS; this
+ * module only toggles .hit and the subtle focus pulse).
+ */
 (() => {
   const GW = window.GW;
   GW.hud = GW.hud || {};
   const COPY = GW.COPY;
+  const T = GW.TUNING;
+  const TRAY_CAPACITY = (T.layout && T.layout.tray && T.layout.tray.capacity) || 24;
 
   let elements = null;
   let last = {};
@@ -79,6 +86,8 @@
       hud: el("hud"),
       foil: el("hud-foil-value"),
       rate: el("hud-rate"),
+      hand: el("hud-hand"),
+      tray: el("hud-tray"),
       challengeTitle: el("hud-challenge-title"),
       challengeProgress: el("hud-challenge-progress"),
       time: el("hud-time-value"),
@@ -137,12 +146,33 @@
     const hit = !!prompt;
     if (crosshair.classList.contains("hit") !== hit) crosshair.classList.toggle("hit", hit);
     if (hit) {
+      // Single dot: the shell draws the dot; a tiny pulse is the only feedback.
       const pulse = 1 + 0.12 * (0.5 + 0.5 * Math.sin(nowMs / 140));
       crosshair.style.transform = `translate(-50%, -50%) scale(${pulse.toFixed(3)})`;
-      if (elements.crosshairDot) elements.crosshairDot.style.opacity = "1";
     } else {
       crosshair.style.transform = "";
-      if (elements.crosshairDot) elements.crosshairDot.style.opacity = "";
+    }
+  }
+
+  function updateHandAndTray(state, derived) {
+    const hand = elements.hand;
+    const tray = elements.tray;
+    const data = state.data;
+    const handCount =
+      typeof derived.handCount === "number"
+        ? derived.handCount
+        : Array.isArray(data.hand)
+          ? data.hand.length
+          : 0;
+    const handMax = typeof derived.handCapacity === "number" ? derived.handCapacity : 1;
+    const trayCount = typeof derived.trayCount === "number" ? derived.trayCount : 0;
+    if (hand) {
+      hand.hidden = false;
+      setText(hand, COPY.hud.hand.replace("{n}", String(handCount)).replace("{max}", String(handMax)));
+    }
+    if (tray) {
+      tray.hidden = false;
+      setText(tray, COPY.hud.tray.replace("{n}", String(trayCount)).replace("{max}", String(TRAY_CAPACITY)));
     }
   }
 
@@ -182,6 +212,7 @@
     const rateText =
       derived.autoRate > 0 ? COPY.hud.rate.replace("{rate}", derived.autoRate.toFixed(1).replace(/\.0$/, "")) : "";
     setText(elements.rate, rateText);
+    updateHandAndTray(state, derived);
 
     const challengeName = readChallengeName(data.challenge);
     setText(
@@ -207,7 +238,7 @@
         elements.sugarLabel,
         COPY.hud.sugarRush.replace("{time}", formatCountdown(data.sugarRushMsLeft || 0))
       );
-      const ratio = Math.max(0, Math.min(1, (data.sugarRushMsLeft || 0) / GW.TUNING.sugarRushMs));
+      const ratio = Math.max(0, Math.min(1, (data.sugarRushMsLeft || 0) / T.sugarRushMs));
       if (elements.sugarFill) elements.sugarFill.style.transform = `scaleX(${ratio.toFixed(3)})`;
     } else if (elements.sugar) {
       elements.sugar.hidden = true;
@@ -224,6 +255,8 @@
           showBanner(event.text);
         } else if (event.type === "goldenSpawn") {
           showBanner(COPY.prompt.goldenClose, 2000);
+        } else if (event.type === "crateEmptied") {
+          showFlash(COPY.prompt.crateEmpty, 900);
         }
       }
     }

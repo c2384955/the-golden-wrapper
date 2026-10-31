@@ -1,33 +1,41 @@
 #!/usr/bin/env python3
-"""Balance simulator for THE GOLDEN WRAPPER (pure rules, no game engine).
+"""Balance simulator for THE GOLDEN WRAPPER v0.7 (pure rules, no game engine).
 
-Reads the single source of truth `src/tuning.json`, models the intended player
-loop from the manual First Shift through challenge 1, T1/T2 purchases, challenge
-2 and the inspection-mode golden-wrapper hunt, and prints:
+v0.7 flow: crate pile -> chocolate box -> chocolates -> tray -> press (FOIL).
+Each crate holds 8 boxes, each box 3x2x10 = 60 chocolates, 50 crates on the
+pile (24,000 total, redundant stock: a normal clear only processes a small
+part of it). The modelled manual loop is:
 
-  1. the model ASSUMPTIONS (markdown),
+    walk to the crate pile -> pry a crate open -> take chocolate boxes (hand
+    capacity 1, or 3 with Box Stack, so the walk is batched) -> walk back to
+    the table -> place each box on one of the 5 table slots -> open it ->
+    take 1/2/6 chocolates (base / Tongs / Peeler) into the 24-slot tray ->
+    walk the full tray to the press (1 chocolate = 1 FOIL) -> challenge 1 at
+    15 recycled -> buy nodes on the tech board -> challenge 2 when
+    conveyor+winder+chute are installed -> inspection mode: the capped
+    automatic line (6 pieces/s, 10.5 with Foil Magnet) makes every chocolate a
+    golden-wrapper hunt unit.
+
+The tool reads the single source of truth `src/tuning.json` (game + simulator),
+models the intended normal clear (not the optional 24,000 full clear), prints:
+
+  1. model ASSUMPTIONS (markdown),
   2. per-profile milestone distributions (markdown tables + time buckets),
-  3. a GDD acceptance gap analysis (markdown),
-  4. the full machine-readable results as a JSON block,
-  5. optional cost-scale sensitivity table for M4 calibration (--sweep).
+  3. the acceptance gap analysis (contract docs/09 section 1.3),
+  4. the optional full-clear estimate (reported separately, NOT a gate),
+  5. machine-readable results as a JSON block.
 
 Standard library only (Windows, system Python 3.13: `python tools/balance_sim.py`).
-The tool only reads src/tuning.json; it never edits it (Lead owns tuning).
+The tool only reads src/tuning.json; tuning values are owned by rules-dev and
+applied to src/tuning.json by hand after calibration.
 
 Usage examples
 --------------
     python tools/balance_sim.py
     python tools/balance_sim.py --runs 1000 --profiles slow,normal,fast
     python tools/balance_sim.py --eat-policy none
-    python tools/balance_sim.py --json-out .tmp/balance-m1.json
-    python tools/balance_sim.py --cost-scale 0.25
-    python tools/balance_sim.py --machine-scale 0.20 --auto-scale 1.5
-    python tools/balance_sim.py --machine-scale 0.20 --guard 220 --check-rate 2.5
-    python tools/balance_sim.py --machine-scale 0.16 --guard 220 --golden-p-base 0.0007
-    python tools/balance_sim.py --sweep --sweep-column machines
-
-Exit code 0 when the run completed (the pass/fail report is informational; this
-tool never fails the build because balance is calibrated in M4).
+    python tools/balance_sim.py --timing-scale 0.95 --json-out .tmp/balance-v07.json
+    python tools/balance_sim.py --policy full-tools --no-walk
 """
 
 from __future__ import annotations
@@ -46,27 +54,65 @@ TUNING_PATH = ROOT / "src" / "tuning.json"
 
 PROFILE_ORDER = ("slow", "normal", "fast")
 
-# Acceptance targets from GDD section 9.4 (all values in milliseconds of in-game time).
+# Acceptance targets for the normal clear (in-game milliseconds, from the first
+# successful action - frozen contract, docs/09 section 1.3 / docs/03 section 9.4).
 TARGETS = {
-    "normal_median_min": 200_000,   # 3:20
-    "normal_median_max": 220_000,   # 3:40
-    "normal_p95_max": 280_000,      # 4:40
-    "slow_p95_max": 300_000,        # 5:00
-    "fast_median_min": 170_000,     # 2:50
-    "run_max": 300_000,             # no run above 5:00
+    "normal_median_min": 200_000,  # 3:20
+    "normal_median_max": 220_000,  # 3:40
+    "normal_p95_max": 280_000,     # 4:40
+    "slow_p95_max": 300_000,       # 5:00
+    "fast_median_min": 170_000,    # 2:50
 }
 
-# Tech-tree buy order used by the modelled player (GDD section 6.3 progression:
-# T1 chain first, then the three machines; gloves are optional and skipped).
-PURCHASE_ORDER = (
-    "t1-crowbar",
-    "t1-tongs",
-    "t1-peeler",
-    "t2-conveyor",
-    "t2-winder",
-    "t2-chute",
-)
-
+# The modelled normal player's board order. Contract costs/prereqs are fixed;
+# this is only the *purchase decision* assumption (documented in ASSUMPTIONS).
+POLICIES = {
+    # Strike-team path: only the 156-FOIL challenge-2 minimum, cheapest useful
+    # action-reduction first, then the three machines.
+    "necessary": (
+        "t1-crowbar",
+        "t1-tongs",
+        "t1-peeler",
+        "t2-conveyor",
+        "t2-winder",
+        "t2-chute",
+    ),
+    # Tools first plus the new Box Stack (hand capacity 3, 174 FOIL total):
+    # fewer trips between the crate pile and the table.
+    "tools-stack": (
+        "t1-crowbar",
+        "t1-tongs",
+        "t1-peeler",
+        "t1-stack",
+        "t2-conveyor",
+        "t2-winder",
+        "t2-chute",
+    ),
+    # Board-column order: every T1 tool (incl. optional gloves + box stack),
+    # then the machines. Costs 234 FOIL instead of 156.
+    "full-tools": (
+        "t1-crowbar",
+        "t1-tongs",
+        "t1-peeler",
+        "t1-gloves",
+        "t1-stack",
+        "t2-conveyor",
+        "t2-winder",
+        "t2-chute",
+    ),
+    # Cheap passive income first.
+    "passive": (
+        "t1-crowbar",
+        "t2-conveyor",
+        "t1-tongs",
+        "t1-peeler",
+        "t2-winder",
+        "t2-chute",
+    ),
+}
+DEFAULT_POLICY = "tools-stack"
+STACK_NODE = "t1-stack"
+GLOVES_NODE = "t1-gloves"
 T3_ORDER = ("t3-magnet", "t3-ratchet", "t3-xray", "t3-goldentongs")
 
 BUCKET_EDGES_MS = (
@@ -84,103 +130,73 @@ BUCKET_EDGES_MS = (
 # Tuning view
 # --------------------------------------------------------------------------- #
 class Config:
-    """Convenience view over the frozen tuning values the model needs."""
+    """Convenience view over the frozen v0.7 tuning values the model needs."""
 
     def __init__(
         self,
         tuning: dict,
-        cost_scale: float = 1.0,
-        tool_scale: float | None = None,
-        machine_scale: float | None = None,
-        detector_scale: float | None = None,
-        auto_scale: float = 1.0,
-        guard: int | None = None,
-        check_rate: float | None = None,
-        golden_p_base: float | None = None,
+        timing_scale: float = 1.0,
+        policy: str = DEFAULT_POLICY,
+        walk: bool = True,
     ) -> None:
         self.tuning = tuning
         self.version = tuning.get("version", 0)
-        self.crate_bars = int(tuning["crateBars"])
         self.c1_bars = int(tuning["challenge1Bars"])
         self.c1_unlock = int(tuning["challenge1UnlockChallenge"])
         self.c2_unlock = int(tuning["challenge2UnlockChallenge"])
         self.sugar_ms = float(tuning["sugarRushMs"])
         self.sugar_action_mult = float(tuning["sugarActionMult"])
         self.sugar_auto_mult = float(tuning["sugarAutoMult"])
-        self.auto_scale = float(auto_scale)
-        self.auto_rates = {
-            str(k): float(v) * self.auto_scale for k, v in tuning["autoRates"].items()
-        }
+        self.auto_rates = {str(k): float(v) for k, v in tuning["autoRates"].items()}
         self.auto_multipliers = {str(k): float(v) for k, v in tuning["autoMultipliers"].items()}
-        self.check_base = float(tuning["checkCratesPerSec"] if check_rate is None else check_rate)
-        self.check_rate_override = check_rate
-        self.check_magnet = (
-            float(tuning["magnetCheckCratesPerSec"]) if check_rate is None else float(check_rate) * 1.75
-        )
-        self.golden = dict(tuning["golden"])
-        self.guard_override = guard
-        self.p_base_override = golden_p_base
-        if guard is not None:
-            self.golden["guard"] = int(guard)
-            self.golden["goldenTongsGuard"] = max(1, int(round(int(guard) * 200 / 260)))
-        if golden_p_base is not None:
-            self.golden["pBase"] = float(golden_p_base)
         self.challenge2_nodes = tuple(tuning["challenge2Nodes"])
-        self.timings = dict(tuning["timings"])
-        self.sim = dict(tuning["sim"])
-        self.cost_scale = float(cost_scale)
-        self.column_scales = {
-            "tools": float(tool_scale if tool_scale is not None else cost_scale),
-            "machines": float(machine_scale if machine_scale is not None else cost_scale),
-            "detectors": float(detector_scale if detector_scale is not None else cost_scale),
-        }
+        self.check_pieces = float(tuning["checkPiecesPerSec"])
+        self.magnet_check_pieces = float(tuning["magnetCheckPiecesPerSec"])
+        self.golden = dict(tuning["golden"])
+        self.timings = {}
+        self.gloves_mult = 1.0
+        for key, value in tuning["timings"].items():
+            if key.endswith("Ms"):
+                self.timings[key[:-2]] = float(value) * float(timing_scale)
+            elif key == "glovesMult":
+                self.gloves_mult = float(value)
+        self.hand_capacity = int(tuning["layout"]["hand"]["baseCapacity"])
+        self.hand_capacity_stack = int(tuning["layout"]["hand"]["stackCapacity"])
+        self.tray_capacity = int(tuning["layout"]["tray"]["capacity"])
+        self.crate_dim = dict(tuning["crate"])
+        self.table_slots = len(tuning["layout"]["table"]["boxSlots"])
+        self.crates = int(tuning["pile"]["crates"])
+        self.boxes_per_crate = int(tuning["pile"]["boxesPerCrate"])
+        self.chocolates_per_box = int(tuning["pile"]["chocolatesPerBox"])
+        self.total_chocolates = self.crates * self.boxes_per_crate * self.chocolates_per_box
         self.node_specs: dict[str, dict] = {}
         for node in tuning["nodes"]:
-            scaled = dict(node)
-            scale = self.column_scales.get(node.get("column"), 1.0)
-            scaled["cost"] = max(1, int(round(float(node["cost"]) * scale)))
-            self.node_specs[node["id"]] = scaled
-        self.drag_ms = float(self.sim.get("dragMs", 900))
-        self.anim = {
-            "drag": self.drag_ms,
-            "press": float(self.timings.get("pressMs", 700)),
-            "pry": float(self.timings.get("pryMs", 420)),
-            "lift": float(self.timings.get("liftMs", 420)),
-            "pick": float(self.timings.get("pickMs", 300)),
-            "tear": float(self.timings.get("tearMs", 520)),
-            "peel": float(self.timings.get("peelMs", 650)),
-            "eat": float(self.timings.get("eatMs", 500)),
-            "gloves_mult": float(self.timings.get("glovesMult", 0.6)),
-        }
+            self.node_specs[node["id"]] = dict(node)
+        self.drag_ms = float(tuning["sim"].get("dragMs", 900))
+        self.sim = dict(tuning["sim"])
+        self.timing_scale = float(timing_scale)
+        self.policy = policy if policy in POLICIES else DEFAULT_POLICY
+        self.purchase_order = list(POLICIES[self.policy])
+        self.walk = bool(walk)
 
-    def scale_summary(self) -> str:
-        return (
-            "tools x{:.2f}, machines x{:.2f}, detectors x{:.2f}, auto x{:.2f}, "
-            "guard {}, inspection {:.2f} crates/s".format(
-                self.column_scales["tools"],
-                self.column_scales["machines"],
-                self.column_scales["detectors"],
-                self.auto_scale,
-                int(self.golden.get("guard", 260)),
-                self.check_base,
-            )
-        )
+        # Walking targets reconstructed from the frozen scene plan
+        # (contract section 1.1): pile on the west wall, table centre-east,
+        # tray near x=2.8, press near x=3.8, player speed 3 m/s.
+        layout = tuning["layout"]
+        self.player_speed = float(layout["player"]["speed"])
+        self.player_radius = float(layout["player"]["radius"])
+        self.pile_front_x = -4.60 + float(self.crate_dim["d"]) / 2.0
+        self.pile_stand_x = self.pile_front_x + self.player_radius + 0.25
+        self.pile_stand_z = -2.10 + 3.0 * float(self.crate_dim["w"])
+        table = layout["table"]
+        self.table_stand_z = float(table["topY"] * 0) + 0.5 + float(table["width"]) / 2.0 + self.player_radius + 0.2
+        self.slot_points = [(float(slot["x"]), self.table_stand_z) for slot in table["boxSlots"]]
+        self.tray_point = (float(table["tray"]["x"]), self.table_stand_z)
+        self.press_point = (float(table["press"]["x"]), self.table_stand_z)
+        self.spawn_point = (0.9, -1.9)
+        self.table_center_point = (0.9, self.table_stand_z)
 
-    def effective_tuning_summary(self) -> dict:
-        return {
-            "column_scales": dict(self.column_scales),
-            "auto_scale": self.auto_scale,
-            "auto_rates": {key: float(value) for key, value in self.auto_rates.items()},
-            "guard": int(self.golden.get("guard", 260)),
-            "golden_tongs_guard": int(self.golden.get("goldenTongsGuard", 200)),
-            "p_base": float(self.golden.get("pBase", 0.004)),
-            "check_crates_per_sec": self.check_base,
-            "magnet_check_crates_per_sec": self.check_magnet,
-        }
-
-    def scaled_costs(self) -> dict[str, int]:
-        return {node_id: int(spec["cost"]) for node_id, spec in self.node_specs.items()}
-
+    # -- tech tree -------------------------------------------------------- #
     def cost(self, node_id: str) -> int:
         return int(self.node_specs[node_id]["cost"])
 
@@ -190,78 +206,115 @@ class Config:
     def unlock_challenge(self, node_id: str) -> int:
         return int(self.node_specs[node_id].get("unlockChallenge", 1))
 
-    def max_guard(self) -> int:
-        return int(self.golden.get("guard", 260))
+    def hand_limit(self, owned: set[str]) -> int:
+        return self.hand_capacity_stack if STACK_NODE in owned else self.hand_capacity
 
-    def guard_with(self, owned: set[str]) -> int:
-        if "t3-goldentongs" in owned:
-            return int(self.golden.get("goldenTongsGuard", 200))
-        return self.max_guard()
+    def take_size(self, owned: set[str]) -> int:
+        if "t1-peeler" in owned:
+            return 6
+        if "t1-tongs" in owned:
+            return 2
+        return 1
+
+    def take_anim_ms(self, owned: set[str]) -> float:
+        if "t1-peeler" in owned:
+            return self.timings["takeLayer"]
+        if "t1-tongs" in owned:
+            return self.timings["takeTwo"]
+        return self.timings["takeChocolate"]
+
+    def gloves_factor(self, owned: set[str]) -> float:
+        return self.gloves_mult if GLOVES_NODE in owned else 1.0
+
+    # -- golden wrapper --------------------------------------------------- #
+    def guard(self, owned: set[str]) -> int:
+        return int(self.golden["goldenTongsGuard"] if "t3-goldentongs" in owned else self.golden["guard"])
+
+    def check_rate(self, owned: set[str]) -> float:
+        return self.magnet_check_pieces if "t3-magnet" in owned else self.check_pieces
+
+    def timing_summary(self) -> str:
+        keys = (
+            "pry",
+            "pryAndTake",
+            "takeBox",
+            "placeBox",
+            "openBox",
+            "takeChocolate",
+            "takeTwo",
+            "takeLayer",
+            "press",
+            "eat",
+        )
+        pieces = ", ".join(f"{key} {self.timings[key]:.0f}" for key in keys if key in self.timings)
+        walk = "walking on" if self.walk else "walking off"
+        return (
+            f"action ms ({self.timing_scale:.2f}x): {pieces}; tray {self.tray_capacity}; "
+            f"hand {self.hand_capacity}/{self.hand_capacity_stack}; policy {self.policy}; {walk}"
+        )
+
+    def effective_tuning_summary(self) -> dict:
+        return {
+            "timing_scale": self.timing_scale,
+            "timings_ms": {key: round(value, 3) for key, value in self.timings.items()},
+            "gloves_mult": self.gloves_mult,
+            "drag_ms": self.drag_ms,
+            "tray_capacity": self.tray_capacity,
+            "hand_capacity": self.hand_capacity,
+            "hand_capacity_stack": self.hand_capacity_stack,
+            "table_slots": self.table_slots,
+            "crates": self.crates,
+            "boxes_per_crate": self.boxes_per_crate,
+            "chocolates_per_box": self.chocolates_per_box,
+            "total_chocolates": self.total_chocolates,
+            "check_pieces_per_sec": self.check_pieces,
+            "magnet_check_pieces_per_sec": self.magnet_check_pieces,
+            "guard": int(self.golden["guard"]),
+            "golden_tongs_guard": int(self.golden["goldenTongsGuard"]),
+            "p_base": float(self.golden["pBase"]),
+            "growth_divisor": float(self.golden["growthDivisor"]),
+            "cap": float(self.golden["cap"]),
+            "auto_rates": dict(self.auto_rates),
+            "auto_multipliers": dict(self.auto_multipliers),
+            "purchase_order": list(self.purchase_order),
+            "policy": self.policy,
+            "walk": self.walk,
+            "geometry": {
+                "pile_stand": [round(self.pile_stand_x, 3), round(self.pile_stand_z, 3)],
+                "table_stand_z": round(self.table_stand_z, 3),
+                "slot_points": [[round(x, 3), round(z, 3)] for x, z in self.slot_points],
+                "tray_point": [round(self.tray_point[0], 3), round(self.tray_point[1], 3)],
+                "press_point": [round(self.press_point[0], 3), round(self.press_point[1], 3)],
+                "player_speed": self.player_speed,
+            },
+        }
 
 
-def auto_rate(cfg: Config, owned: set[str]) -> float:
+def auto_rate(cfg: Config, owned: set[str], sugar_active: bool) -> float:
     rate = 0.0
-    for node_id, bars_per_s in cfg.auto_rates.items():
+    for node_id, pieces_per_s in cfg.auto_rates.items():
         if node_id in owned:
-            rate += bars_per_s
+            rate += pieces_per_s
     for node_id, multiplier in cfg.auto_multipliers.items():
         if node_id in owned:
             rate *= multiplier
+    if sugar_active:
+        rate *= cfg.sugar_auto_mult
     return rate
 
 
-def golden_chance(cfg: Config, inspected: int, owned: set[str]) -> float:
-    """GDD section 8.2: p(n) = min(pBase * XRayMult * (1 + GrowthMult * n / divisor), cap)."""
+def golden_chance(cfg: Config, pieces: int, owned: set[str]) -> float:
+    """p(n) = min(pBase * XRayMult * (1 + GrowthMult * n / growthDivisor), cap)."""
     g = cfg.golden
     xray = float(g.get("xrayMult", 2)) if "t3-xray" in owned else 1.0
     growth = float(g.get("ratchetGrowthMult", 1.5)) if "t3-ratchet" in owned else 1.0
-    p = float(g["pBase"]) * xray * (1.0 + growth * inspected / float(g["growthDivisor"]))
+    p = float(g["pBase"]) * xray * (1.0 + growth * pieces / float(g["growthDivisor"]))
     return min(p, float(g["cap"]))
 
 
 # --------------------------------------------------------------------------- #
 # Player model helpers
 # --------------------------------------------------------------------------- #
-def crate_steps(cfg: Config, owned: set[str]) -> list[tuple[float, str]]:
-    """Per-crate manual actions as (animation_ms, kind) per GDD section 4.2.
-
-    Base 10 actions -> 9 (crowbar) -> 6 (tongs) -> 4 (peeler); the three
-    machines remove their action groups entirely.
-    """
-    steps: list[tuple[float, str]] = []
-    if "t2-conveyor" not in owned:
-        steps.append((cfg.anim["drag"], "drag_crate"))
-        if "t1-crowbar" in owned:
-            steps.append((cfg.anim["pry"] + cfg.anim["lift"], "open"))
-        else:
-            steps.append((cfg.anim["pry"], "pry"))
-            steps.append((cfg.anim["lift"], "lift"))
-    if "t2-winder" not in owned:
-        if "t1-peeler" in owned:
-            steps.append((cfg.anim["peel"], "peel"))
-        elif "t1-tongs" in owned:
-            steps.extend((cfg.anim["pick"] + cfg.anim["tear"], "pick_tear") for _ in range(3))
-        else:
-            steps.extend((cfg.anim["pick"], "pick") for _ in range(3))
-            steps.extend((cfg.anim["tear"], "tear") for _ in range(3))
-    if "t2-chute" not in owned:
-        steps.append((cfg.anim["drag"] + cfg.anim["press"], "drag_press"))
-    return steps
-
-
-def insert_eat(steps: list[tuple[float, str]], cfg: Config) -> list[tuple[float, str]]:
-    """Eat one chocolate just before the tray is dragged to the press."""
-    eat_step = (cfg.anim["eat"], "eat")
-    result = list(steps)
-    insert_at = len(result)
-    for index in range(len(result) - 1, -1, -1):
-        if result[index][1] == "drag_press":
-            insert_at = index
-            break
-    result.insert(insert_at, eat_step)
-    return result
-
-
 class Jitter:
     """Per-action human-pace noise, seeded so runs are reproducible."""
 
@@ -274,206 +327,6 @@ class Jitter:
         return min(1.35, max(0.72, value))
 
 
-def sugar_duration_mult(cfg: Config, now_ms: float, sugar_until_ms: float) -> float:
-    return 1.0 / cfg.sugar_action_mult if now_ms < sugar_until_ms else 1.0
-
-
-def sugar_auto_mult(cfg: Config, now_ms: float, sugar_until_ms: float) -> float:
-    return cfg.sugar_auto_mult if now_ms < sugar_until_ms else 1.0
-
-
-# --------------------------------------------------------------------------- #
-# Simulation
-# --------------------------------------------------------------------------- #
-def simulate_run(
-    cfg: Config,
-    profile: dict,
-    rng: random.Random,
-    eat_policy: str = "early",
-) -> dict:
-    """One full run.  Returns milestone times (ms, from first action) and stats."""
-    jitter = Jitter(rng)
-    interval = float(profile["actionIntervalMs"])
-    aim = float(profile["aimMs"])
-    trip = float(profile["purchaseTripMs"])
-    gloves = False  # optional node deliberately not purchased by the model
-    max_manual_ms = 2_400_000.0
-
-    elapsed = 0.0
-    foil = 0.0
-    recycled = 0.0
-    crates = 0
-    challenge = 1
-    owned: set[str] = set()
-    sugar_until = -1.0
-    ate = False
-    purchases: dict[str, float] = {}
-    milestones: dict[str, float | None] = {"c1_ms": None, "c2_ms": None}
-    manual_crates = 0
-
-    while challenge < 3 and elapsed < max_manual_ms:
-        steps = crate_steps(cfg, owned)
-        recycled_this_crate = cfg.crate_bars
-        if eat_policy == "early" and not ate and challenge == 1:
-            steps = insert_eat(steps, cfg)
-            recycled_this_crate -= 1
-
-        crate_start = elapsed
-        elapsed += aim * jitter()  # find/aim at the crate once per cycle
-        for anim_ms, kind in steps:
-            duration = (interval + anim_ms) * sugar_duration_mult(cfg, elapsed, sugar_until)
-            duration *= jitter()
-            elapsed += duration
-            if kind == "eat":
-                ate = True
-                sugar_until = elapsed + cfg.sugar_ms
-
-        # Passive production accrues over the whole crate cycle.
-        rate = auto_rate(cfg, owned) * sugar_auto_mult(cfg, crate_start, sugar_until)
-        foil += rate * (elapsed - crate_start) / 1000.0
-        foil += recycled_this_crate
-        recycled += recycled_this_crate
-        crates += 1
-        manual_crates += 1
-
-        if challenge == 1 and recycled >= cfg.c1_bars:
-            challenge = cfg.c1_unlock
-            milestones["c1_ms"] = elapsed
-
-        # One trip to the board may install every node the player can afford.
-        while challenge < 3:
-            available = foil
-            batch: list[str] = []
-            tentative = set(owned)
-            for node_id in PURCHASE_ORDER:
-                if node_id in tentative:
-                    continue
-                if challenge < cfg.unlock_challenge(node_id):
-                    continue
-                if any(req not in tentative for req in cfg.requires(node_id)):
-                    continue
-                cost = cfg.cost(node_id)
-                if available >= cost - 1e-9:
-                    available -= cost
-                    batch.append(node_id)
-                    tentative.add(node_id)
-            if not batch:
-                break
-            trip_start = elapsed
-            elapsed += trip * jitter()
-            rate = auto_rate(cfg, owned) * sugar_auto_mult(cfg, trip_start, sugar_until)
-            foil += rate * (elapsed - trip_start) / 1000.0
-            for node_id in batch:
-                foil -= cfg.cost(node_id)
-                owned.add(node_id)
-                purchases[node_id] = elapsed
-                if node_id == "t1-gloves":
-                    gloves = True
-            if challenge == 2 and all(node in owned for node in cfg.challenge2_nodes):
-                challenge = cfg.c2_unlock
-                milestones["c2_ms"] = elapsed
-                break
-
-    if challenge < 3 or milestones["c1_ms"] is None or milestones["c2_ms"] is None:
-        return {
-            "completed": False,
-            "total_ms": None,
-            "c1_ms": milestones["c1_ms"],
-            "c2_ms": milestones["c2_ms"],
-            "golden_spawn_ms": None,
-            "hunt_crates": None,
-            "purchases": purchases,
-            "foil_at_c2": foil,
-            "detectors": [],
-        }
-
-    c2_ms = float(milestones["c2_ms"])
-    hunt = simulate_hunt(cfg, profile, rng, foil, owned)
-
-    return {
-        "completed": True,
-        "c1_ms": float(milestones["c1_ms"]),
-        "c2_ms": c2_ms,
-        "golden_spawn_ms": hunt["spawn_ms"],
-        "total_ms": c2_ms + hunt["total_hunt_ms"],
-        "hunt_crates": hunt["hunt_crates"],
-        "purchases": purchases,
-        "foil_at_c2": foil,
-        "detectors": hunt["detectors"],
-        "manual_crates": manual_crates,
-    }
-
-
-def simulate_hunt(
-    cfg: Config,
-    profile: dict,
-    rng: random.Random,
-    foil_at_c2: float,
-    owned_at_c2: set[str],
-) -> dict:
-    """Inspection mode: crates flow at the check rate until the golden spawns."""
-    jitter = Jitter(rng)
-    check_rate = cfg.check_magnet if "t3-magnet" in owned_at_c2 else cfg.check_base
-    owned = set(owned_at_c2)
-    foil = float(foil_at_c2)
-    detectors: list[str] = []
-    player_busy_until = 0.0
-    hunt_ms = 0.0
-    inspected = 0
-    spawn_ms = None
-    max_hunt_ms = 900_000.0
-
-    while hunt_ms < max_hunt_ms:
-        # Buy the next affordable detector; the automatic line keeps running.
-        for node_id in T3_ORDER:
-            if node_id in owned:
-                continue
-            if any(req not in owned for req in cfg.requires(node_id)):
-                break
-            cost = cfg.cost(node_id)
-            if foil >= cost - 1e-9:
-                foil -= cost
-                owned.add(node_id)
-                detectors.append(node_id)
-                player_busy_until = hunt_ms + float(profile["purchaseTripMs"])
-                if node_id == "t3-magnet":
-                    check_rate = cfg.check_magnet
-            break
-
-        # The automatic line is capped in inspection mode (GDD section 8.2): every
-        # crate delivers exactly crateBars bars at the crate cadence.
-        crate_ms = 1000.0 / check_rate
-        hunt_ms += crate_ms * jitter()
-        inspected += 1
-        foil += cfg.crate_bars
-
-        guard = cfg.guard_with(owned)
-        if inspected >= guard or rng.random() < golden_chance(cfg, inspected, owned):
-            spawn_ms = hunt_ms
-            break
-
-    if spawn_ms is None:
-        spawn_ms = hunt_ms
-
-    # The player has to notice the golden gleam, aim and click it.  A shopping
-    # trip that started before the spawn delays the claim.
-    claim_overhead_ms = 600.0 + float(profile["aimMs"]) * 1.5
-    if player_busy_until > spawn_ms:
-        claim_overhead_ms += player_busy_until - spawn_ms
-
-    return {
-        "spawn_ms": spawn_ms,
-        "hunt_ms": hunt_ms,
-        "hunt_crates": inspected,
-        "detectors": detectors,
-        "total_hunt_ms": hunt_ms + claim_overhead_ms,
-        "claim_overhead_ms": claim_overhead_ms,
-    }
-
-
-# --------------------------------------------------------------------------- #
-# Aggregation / reporting
-# --------------------------------------------------------------------------- #
 def percentile(values: list[float], pct: float) -> float | None:
     if not values:
         return None
@@ -496,19 +349,450 @@ def fmt_ms(ms: float | None) -> str:
     return f"{total // 60}:{total % 60:02d}"
 
 
-def fmt_sec(ms: float | None) -> str:
-    if ms is None:
-        return "-"
-    return f"{ms / 1000.0:.1f}s"
+# --------------------------------------------------------------------------- #
+# Simulation: manual phase (challenge 1 + 2)
+# --------------------------------------------------------------------------- #
+class ManualRun:
+    """One normal clear: walk, carry boxes, take chocolates, recycle, buy nodes."""
+
+    def __init__(self, cfg: Config, profile: dict, rng: random.Random, eat_policy: str) -> None:
+        self.cfg = cfg
+        self.rng = rng
+        self.jitter = Jitter(rng)
+        self.interval = float(profile["actionIntervalMs"])
+        self.aim = float(profile["aimMs"])
+        self.trip = float(profile["purchaseTripMs"])
+        self.eat_policy = eat_policy
+        self.max_ms = 2_400_000.0
+
+        self.elapsed = 0.0
+        self.foil = 0.0
+        self.recycled = 0.0
+        self.challenge = 1
+        self.owned: set[str] = set()
+        self.sugar_until = -1.0
+        self.ate = False
+        self.tray = 0
+        self.hand: list[dict] = []
+        self.table: list[dict | None] = [None] * cfg.table_slots
+        self.slot = -1
+        self.open_crate = False
+        self.crate_boxes_left = 0
+        self.pile_crates_left = cfg.crates
+        self.manual_crates = 0
+        self.boxes_processed = 0
+        self.recycles = 0
+        self.walk_ms = 0.0
+        self.action_ms = 0.0
+        self.position = cfg.spawn_point
+        self.purchases: dict[str, float] = {}
+        self.milestones: dict[str, float | None] = {"c1_ms": None, "c2_ms": None}
+        self.eat_count = 0
+
+    # -- world helpers ---------------------------------------------------- #
+    def sugar_active(self) -> bool:
+        return self.elapsed < self.sugar_until
+
+    def duration_mult(self) -> float:
+        return 1.0 / self.cfg.sugar_action_mult if self.sugar_active() else 1.0
+
+    def walk_to(self, point: tuple[float, float]) -> float:
+        if not self.cfg.walk:
+            self.position = point
+            return 0.0
+        distance = math.hypot(point[0] - self.position[0], point[1] - self.position[1])
+        self.position = point
+        if distance <= 0.001:
+            return 0.0
+        duration = distance / self.cfg.player_speed * 1000.0 * self.jitter()
+        self.walk_ms += duration
+        self.gap(duration)
+        return duration
+
+    def work_point(self) -> tuple[float, float]:
+        return self.cfg.slot_points[self.slot] if self.slot >= 0 else self.cfg.table_center_point
+
+    # -- clock ------------------------------------------------------------ #
+    def gap(self, ms: float) -> float:
+        """Advance the clock by `ms`, accruing passive FOIL with Sugar Rush split."""
+        if ms <= 0:
+            return 0.0
+        start = self.elapsed
+        end = start + ms
+        total = 0.0
+        while True:
+            sugar = self.sugar_active()
+            rate = auto_rate(self.cfg, self.owned, sugar)
+            if sugar and self.sugar_until > start and self.sugar_until < end:
+                chunk = self.sugar_until - start
+            else:
+                chunk = end - start
+            if rate > 0:
+                total += rate * chunk / 1000.0
+            start += chunk
+            if start >= end:
+                break
+        self.elapsed = end
+        self.foil += total
+        self.check_challenges()
+        return total
+
+    def action(self, anim_ms: float) -> None:
+        before = self.elapsed
+        anim = anim_ms * self.cfg.gloves_factor(self.owned)
+        duration = (self.interval + anim) * self.duration_mult() * self.jitter()
+        self.gap(duration)
+        self.action_ms += self.elapsed - before
+
+    def board_trip(self) -> None:
+        self.gap(self.trip * self.jitter())
+
+    def check_challenges(self) -> None:
+        if self.challenge == 1 and self.recycled >= self.cfg.c1_bars:
+            self.challenge = self.cfg.c1_unlock
+            self.milestones["c1_ms"] = self.elapsed
+        if self.challenge == 2 and all(node in self.owned for node in self.cfg.challenge2_nodes):
+            self.challenge = self.cfg.c2_unlock
+            self.milestones["c2_ms"] = self.elapsed
+
+    def buy_available(self) -> None:
+        while self.challenge < 3:
+            available = self.foil
+            batch: list[str] = []
+            tentative = set(self.owned)
+            for node_id in self.cfg.purchase_order:
+                if node_id in tentative:
+                    continue
+                if self.challenge < self.cfg.unlock_challenge(node_id):
+                    continue
+                if any(required not in tentative for required in self.cfg.requires(node_id)):
+                    continue
+                cost = self.cfg.cost(node_id)
+                if available >= cost - 1e-9:
+                    available -= cost
+                    batch.append(node_id)
+                    tentative.add(node_id)
+            if not batch:
+                break
+            self.board_trip()
+            for node_id in batch:
+                self.foil -= self.cfg.cost(node_id)
+                self.owned.add(node_id)
+                self.purchases[node_id] = self.elapsed
+            self.check_challenges()
+            if self.challenge >= 3:
+                break
+
+    # -- manual actions --------------------------------------------------- #
+    def recycle(self) -> None:
+        if self.tray <= 0:
+            return
+        count = self.tray
+        self.tray = 0
+        self.foil += count
+        self.recycled += count
+        self.recycles += 1
+        self.walk_to(self.cfg.press_point)
+        self.action(self.cfg.drag_ms)
+        self.action(self.cfg.timings["press"])
+        self.walk_to(self.work_point())
+        self.check_challenges()
+        self.buy_available()
+
+    def eat_one(self) -> None:
+        if self.tray <= 0 or self.sugar_active():
+            return
+        self.action(self.cfg.timings["eat"])
+        self.tray -= 1
+        self.sugar_until = self.elapsed + self.cfg.sugar_ms
+        self.ate = True
+        self.eat_count += 1
+
+    # -- crate / box handling --------------------------------------------- #
+    def open_new_crate(self) -> None:
+        self.action(self.aim)  # find and face an exposed crate
+        if "t1-crowbar" in self.owned:
+            self.action(self.cfg.timings["pryAndTake"])  # pry panel + first box
+            self.open_crate = True
+            self.crate_boxes_left = self.cfg.boxes_per_crate - 1
+            self.hand.append({"chocolates": self.cfg.chocolates_per_box})
+        else:
+            self.action(self.cfg.timings["pry"])
+            self.open_crate = True
+            self.crate_boxes_left = self.cfg.boxes_per_crate
+        self.pile_crates_left -= 1
+
+    def take_boxes_from_crate(self) -> None:
+        """Take up to the hand capacity of boxes from the open crate."""
+        capacity = self.cfg.hand_limit(self.owned)
+        want = min(capacity - len(self.hand), self.crate_boxes_left)
+        for _ in range(want):
+            self.action(self.cfg.timings["takeBox"])
+            self.hand.append({"chocolates": self.cfg.chocolates_per_box})
+            self.crate_boxes_left -= 1
+        if self.crate_boxes_left <= 0 and self.open_crate:
+            self.open_crate = False
+            self.manual_crates += 1
+
+    def free_slot(self) -> int | None:
+        for slot in range(self.cfg.table_slots - 1, -1, -1):
+            if self.table[slot] is None:
+                return slot
+        return None
+
+    def place_hand_on_table(self) -> None:
+        while self.hand:
+            slot = self.free_slot()
+            if slot is None:
+                return
+            self.walk_to(self.cfg.slot_points[slot])
+            self.action(self.cfg.timings["placeBox"])
+            self.table[slot] = self.hand.pop()
+            self.slot = slot
+
+    def process_box(self, slot: int) -> None:
+        box = self.table[slot]
+        if box is None:
+            return
+        self.slot = slot
+        self.walk_to(self.cfg.slot_points[slot])
+        self.action(self.cfg.timings["openBox"])
+        remaining = box["chocolates"]
+        while remaining > 0:
+            if self.tray >= self.cfg.tray_capacity:
+                self.recycle()
+                continue
+            size = self.cfg.take_size(self.owned)
+            n = min(size, remaining, self.cfg.tray_capacity - self.tray)
+            self.action(self.cfg.take_anim_ms(self.owned))
+            self.tray += n
+            remaining -= n
+            if self.eat_policy == "early" and not self.ate and self.tray >= 1:
+                self.eat_one()
+            if self.tray >= self.cfg.tray_capacity:
+                self.recycle()
+            if self.challenge >= 3:
+                box["chocolates"] = remaining
+                return
+        self.table[slot] = None
+        self.boxes_processed += 1
+        self.buy_available()
+
+    def current_box_slots(self) -> list[int]:
+        return [slot for slot in range(self.cfg.table_slots) if self.table[slot] is not None]
+
+    # -- main ------------------------------------------------------------- #
+    def run(self) -> dict:
+        self.walk_to((self.cfg.pile_stand_x, self.cfg.pile_stand_z))
+        while self.challenge < 3 and self.elapsed < self.max_ms:
+            if not self.hand:
+                if not self.open_crate:
+                    self.open_new_crate()  # player is at the pile here
+                else:
+                    # back to the crate pile for the next load of boxes
+                    self.walk_to((self.cfg.pile_stand_x, self.cfg.pile_stand_z))
+                if not self.hand:
+                    self.take_boxes_from_crate()
+                if self.hand:
+                    self.place_hand_on_table()
+                if not self.hand:
+                    # crate exhausted without handing a box: go to the next crate
+                    continue
+            slots = self.current_box_slots()
+            if not slots:
+                self.place_hand_on_table()
+                slots = self.current_box_slots()
+            if not slots:
+                continue
+            self.process_box(max(slots))
+
+        if self.challenge < 3 or self.milestones["c1_ms"] is None or self.milestones["c2_ms"] is None:
+            return {"completed": False, "total_ms": None, "milestones": self.milestones}
+        return {
+            "completed": True,
+            "c1_ms": self.milestones["c1_ms"],
+            "c2_ms": self.milestones["c2_ms"],
+            "manual_ms": self.elapsed,
+            "foil_at_c2": self.foil,
+            "recycled": self.recycled,
+            "manual_crates": self.manual_crates,
+            "boxes_processed": self.boxes_processed,
+            "recycles": self.recycles,
+            "purchases": dict(self.purchases),
+            "owned": sorted(self.owned),
+            "eat_count": self.eat_count,
+            "walk_ms": self.walk_ms,
+            "action_ms": self.action_ms,
+        }
 
 
+# --------------------------------------------------------------------------- #
+# Simulation: inspection mode (challenge 3)
+# --------------------------------------------------------------------------- #
+def simulate_hunt(
+    cfg: Config,
+    profile: dict,
+    rng: random.Random,
+    start_elapsed: float,
+    start_foil: float,
+    owned_at_c2: set[str],
+) -> dict:
+    """Inspection mode: the capped automatic line makes each piece a hunt unit."""
+    jitter = Jitter(rng)
+    owned = set(owned_at_c2)
+    foil = float(start_foil)
+    elapsed = float(start_elapsed)
+    aim = float(profile["aimMs"])
+    trip = float(profile["purchaseTripMs"])
+    rate = cfg.check_rate(owned)
+    pieces = 0
+    spawn_ms: float | None = None
+    detectors: list[str] = []
+    max_ms = start_elapsed + 900_000.0
+
+    while elapsed < max_ms:
+        # Buy the next affordable detector; the line keeps running.
+        for node_id in T3_ORDER:
+            if node_id in owned:
+                continue
+            if any(required not in owned for required in cfg.requires(node_id)):
+                break
+            if cfg.unlock_challenge(node_id) > 3:
+                break
+            cost = cfg.cost(node_id)
+            if foil >= cost - 1e-9:
+                elapsed += trip * jitter()
+                foil += rate * trip / 1000.0  # income during the walk
+                foil -= cost
+                owned.add(node_id)
+                detectors.append(node_id)
+                if node_id == "t3-magnet":
+                    rate = cfg.check_rate(owned)
+                break
+        # One chocolate piece on the capped line.
+        dt = (1000.0 / rate) * jitter()
+        elapsed += dt
+        foil += rate * dt / 1000.0
+        pieces += 1
+        if pieces >= cfg.guard(owned) or rng.random() < golden_chance(cfg, pieces, owned):
+            spawn_ms = elapsed
+            break
+
+    if spawn_ms is None:
+        spawn_ms = elapsed
+    claim_overhead_ms = 600.0 + aim * 1.5
+    return {
+        "spawn_ms": spawn_ms,
+        "hunt_ms": spawn_ms - start_elapsed,
+        "hunt_pieces": pieces,
+        "detectors": detectors,
+        "total_hunt_ms": (spawn_ms - start_elapsed) + claim_overhead_ms,
+        "claim_overhead_ms": claim_overhead_ms,
+        "foil_end": foil,
+    }
+
+
+def simulate_run(cfg: Config, profile: dict, rng: random.Random, eat_policy: str) -> dict:
+    manual = ManualRun(cfg, profile, rng, eat_policy)
+    result = manual.run()
+    if not result["completed"]:
+        return {
+            "completed": False,
+            "total_ms": None,
+            "c1_ms": result["milestones"]["c1_ms"],
+            "c2_ms": result["milestones"]["c2_ms"],
+            "golden_spawn_ms": None,
+            "hunt_pieces": None,
+            "detectors": [],
+            "purchases": result.get("purchases", {}),
+        }
+    hunt = simulate_hunt(cfg, profile, rng, result["c2_ms"], result["foil_at_c2"], set(result["owned"]))
+    return {
+        "completed": True,
+        "c1_ms": result["c1_ms"],
+        "c2_ms": result["c2_ms"],
+        "manual_ms": result["manual_ms"],
+        "walk_ms": result["walk_ms"],
+        "action_ms": result["action_ms"],
+        "golden_spawn_ms": hunt["spawn_ms"],
+        "hunt_ms": hunt["hunt_ms"],
+        "total_ms": hunt["spawn_ms"] + hunt["claim_overhead_ms"],
+        "hunt_pieces": hunt["hunt_pieces"],
+        "detectors": hunt["detectors"],
+        "purchases": result["purchases"],
+        "foil_at_c2": result["foil_at_c2"],
+        "recycled": result["recycled"],
+        "manual_crates": result["manual_crates"],
+        "boxes_processed": result["boxes_processed"],
+        "recycles": result["recycles"],
+        "eat_count": result["eat_count"],
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Optional full clear (all 24,000 chocolates) - reported separately, not a gate
+# --------------------------------------------------------------------------- #
+def estimate_full_clear(cfg: Config, profile: dict) -> dict:
+    """Rough optional estimate: every chocolate processed with all T1 tools.
+
+    The normal 3-5 minute goal explicitly does not require clearing the stock
+    (docs/06 decisions); this figure is informational only.
+    """
+    interval = float(profile["actionIntervalMs"])
+    aim = float(profile["aimMs"])
+    sugar_mult = cfg.sugar_action_mult
+    gloves = cfg.gloves_mult
+
+    boxes = cfg.crates * cfg.boxes_per_crate
+    chocolates = cfg.total_chocolates
+    recycles = math.ceil(chocolates / cfg.tray_capacity)
+    takes = math.ceil(chocolates / 6)  # Peeler takes a layer (6) at a time
+    hand = cfg.hand_capacity_stack
+    crate_trips = math.ceil(cfg.boxes_per_crate / hand)
+
+    # walk to the far table slot (nearest the press) between the pile and table
+    slot_x = max(float(slot["x"]) for slot in cfg.tuning["layout"]["table"]["boxSlots"])
+    to_table = math.hypot(slot_x - cfg.pile_stand_x, cfg.table_stand_z - cfg.pile_stand_z)
+    to_press = math.hypot(cfg.press_point[0] - slot_x, 0.0)
+    walk_ms = (
+        cfg.crates * crate_trips * 2.0 * to_table / cfg.player_speed * 1000.0
+        + recycles * 2.0 * to_press / cfg.player_speed * 1000.0
+    )
+
+    def action_ms(anim_ms: float) -> float:
+        return (interval + anim_ms * gloves) / sugar_mult
+
+    total = walk_ms
+    total += cfg.crates * aim  # find each crate
+    total += cfg.crates * action_ms(cfg.timings["pryAndTake"])  # pry + first box
+    total += (boxes - cfg.crates) * action_ms(cfg.timings["takeBox"])
+    total += boxes * action_ms(cfg.timings["placeBox"])
+    total += boxes * action_ms(cfg.timings["openBox"])
+    total += takes * action_ms(cfg.timings["takeLayer"])
+    total += recycles * (action_ms(cfg.drag_ms) + action_ms(cfg.timings["press"]))
+    total += recycles * action_ms(cfg.timings["eat"])  # Sugar Rush upkeep (~1 per 120 s)
+    return {
+        "profile": profile.get("name", "?"),
+        "total_chocolates": chocolates,
+        "total_ms": total,
+        "walk_ms": walk_ms,
+        "boxes": boxes,
+        "recycles": recycles,
+        "takes": takes,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Aggregation / reporting
+# --------------------------------------------------------------------------- #
 def summarize_profile(runs: list[dict]) -> dict:
     completed = [run for run in runs if run["completed"]]
     total = [run["total_ms"] for run in completed]
     c1 = [run["c1_ms"] for run in completed]
     c2 = [run["c2_ms"] for run in completed]
-    spawn = [run["c2_ms"] + run["golden_spawn_ms"] for run in completed]
-    hunt_crates = [run["hunt_crates"] for run in completed]
+    hunt = [run["hunt_ms"] for run in completed]
+    spawn = [run["golden_spawn_ms"] for run in completed]
+    pieces = [float(run["hunt_pieces"] or 0) for run in completed]
     detector_counts = [len(run.get("detectors") or []) for run in completed]
 
     def distribution(values: list[float]) -> dict:
@@ -544,22 +828,22 @@ def summarize_profile(runs: list[dict]) -> dict:
         "completion_rate": (len(completed) / len(runs)) if runs else 0.0,
         "c1_ms": distribution(c1),
         "c2_ms": distribution(c2),
+        "hunt_ms": distribution(hunt),
         "golden_spawn_ms": distribution(spawn),
         "total_ms": distribution(total),
-        "hunt_crates": distribution([float(value) for value in hunt_crates]),
+        "hunt_pieces": distribution(pieces),
         "detectors_mean": statistics.fmean(detector_counts) if detector_counts else 0.0,
+        "boxes_processed_mean": statistics.fmean([run.get("boxes_processed") or 0 for run in completed]) if completed else 0.0,
+        "recycles_mean": statistics.fmean([run.get("recycles") or 0 for run in completed]) if completed else 0.0,
+        "manual_crates_mean": statistics.fmean([run.get("manual_crates") or 0 for run in completed]) if completed else 0.0,
+        "walk_ms_mean": statistics.fmean([run.get("walk_ms") or 0 for run in completed]) if completed else 0.0,
+        "action_ms_mean": statistics.fmean([run.get("action_ms") or 0 for run in completed]) if completed else 0.0,
         "total_buckets": buckets,
     }
 
 
-def run_profile(
-    cfg: Config,
-    profile_name: str,
-    profile: dict,
-    runs: int,
-    seed_base: int,
-    eat_policy: str,
-) -> dict:
+def run_profile(cfg: Config, profile_name: str, runs: int, seed_base: int, eat_policy: str) -> dict:
+    profile = cfg.sim["profiles"][profile_name]
     results = []
     for index in range(runs):
         seed = (seed_base * 1_000_003 + PROFILE_ORDER.index(profile_name) * 100_003 + index * 7919) & 0xFFFFFFFF
@@ -568,6 +852,7 @@ def run_profile(
     summary = summarize_profile(results)
     summary["seed_base"] = seed_base
     summary["runs_requested"] = runs
+    summary["full_clear"] = estimate_full_clear(cfg, profile)
     return summary
 
 
@@ -584,9 +869,6 @@ def gap_analysis(report: dict) -> dict:
     normal_p95 = p95("normal", "total_ms")
     slow_p95 = p95("slow", "total_ms")
     fast_median = median("fast", "total_ms")
-    run_max = max(
-        (profiles[name]["total_ms"]["max"] or 0.0) for name in profiles if profiles[name]["total_ms"]["max"] is not None
-    ) if profiles else 0.0
 
     checks = []
 
@@ -617,63 +899,75 @@ def gap_analysis(report: dict) -> dict:
         fast_median,
         fast_median is not None and fast_median >= TARGETS["fast_median_min"],
     )
-    check(
-        "no run above 5:00",
-        "<= 5:00",
-        run_max,
-        run_max <= TARGETS["run_max"],
-    )
-    all_passed = all(item["passed"] for item in checks)
-    return {"checks": checks, "all_passed": all_passed}
+    return {"checks": checks, "all_passed": all(item["passed"] for item in checks)}
 
 
 # --------------------------------------------------------------------------- #
 # Markdown output
 # --------------------------------------------------------------------------- #
 ASSUMPTIONS = """\
-### Model assumptions (v0/M1 - approximate by design; calibrated in M4)
+### Model assumptions (v0.7 - calibrated against the frozen contract values)
 
-1. **Time base.** Each manual action costs `profile.actionIntervalMs` (human
-   aim/reach/click cadence) **plus** the animation milliseconds for that step
-   from `TUNING.timings` (pry 420, lift 420, pick 300, tear 520, peel 650,
-   press 700, drag = `sim.dragMs`). Merged tool actions sum their animations
-   (Crowbar open+lift = 840 ms; Tongs pick+tear = 820 ms). One `aimMs`
-   positioning cost is added once per crate cycle. Every action gets seeded
-   human pace noise (Gaussian sigma 0.06, clamped to 0.72-1.35).
-2. **Sugar Rush.** `eat` is modelled once, early (first crate, before the press
-   drag), losing one chocolate of FOIL. While active the whole manual action
-   duration is divided by `sugarActionMult` (1.6) for `sugarRushMs` (120 s); auto
-   production is multiplied by `sugarAutoMult` (1.25). `--eat-policy none`
-   models a player who hoards every chocolate.
-3. **Actions per crate (GDD section 4.2).** 10 baseline actions (drag, pry, lift,
-   3 picks, 3 tears, drag-to-press), 9 with Crowbar, 6 with Tongs, 4 with
-   Peeler; machines remove their whole action group (Conveyor 1-3, Winder 4-5,
-   Auto Chute 6). Work Gloves are *not* purchased by the modelled player, so
-   the 543-FOIL minimum-cost path is used (GDD section 6.4).
-4. **Technology.** The player always works one crate at a time and after each
-   crate spends one tech-board trip (up to `purchaseTripMs` walking) installing
-   **every** node that is currently affordable, in the order
-   `crowbar, tongs, peeler, conveyor, winder, chute`. Auto production from any
-   purchased machine accrues continuously (also during the walk to the board),
-   exactly as `GW.core.tick` does.
-5. **Inspection mode (GDD section 8.2).** After challenge 2 the crate line runs at
-   `checkCratesPerSec` (2 crates/s, 3.5 with Foil Magnet) and passive income is
-   capped at 3 bars per crate. Each crate is checked with
-   `p(n) = min(0.004 * XRayMult * (1 + GrowthMult * n / 40), 0.35)`;
-   the safety guard forces a spawn at 260 crates (200 with Golden Tongs).
-   Detectors are bought greedily while searching (magnet -> ratchet -> xray ->
-   golden tongs) whenever FOIL allows; the line keeps running during the walk.
-   The claim adds a fixed notice/aim/click overhead (600 ms + 1.5 x aimMs), plus
-   any remaining shopping-trip time if the golden spawned while walking.
-6. **Not modelled.** Mis-clicks, dropping items, looking around for fun,
-   walking speed inside the room (only board trips are charged), title/loading
-   time, pausing, and player skill differences beyond the three profiles.
-   Numbers are therefore a *lower bound* on real play time for the same pace.
+1. **Time base.** Every manual action costs `profile.actionIntervalMs` (human
+   aim/reach/click cadence) **plus** the animation milliseconds in
+   `src/tuning.json` (`timings.pryMs`, `pryAndTakeMs`, `takeBoxMs`, `placeBoxMs`,
+   `openBoxMs`, `takeChocolateMs`/`takeTwoMs`/`takeLayerMs`, `pressMs`,
+   `eatMs`; the tray-to-press drag uses `sim.dragMs`). Every action and every
+   walk gets seeded human-pace noise (Gaussian sigma 0.06, clamped 0.72-1.35).
+   Work Gloves shorten the animation part by `glovesMult` (0.6) when bought.
+2. **Walking (3D flow).** The pile is on the west wall, the table in the middle
+   and the press at its far end. The model walks between them at
+   `layout.player.speed` (3.0 m/s) using the frozen contract coordinates: one
+   round trip per hand-load of boxes (crate pile <-> table) and one walk to the
+   press and back per tray recycle. One `aimMs` cost is paid per crate to find
+   and face it at the pile. Tech-board purchases are one `purchaseTripMs` walk
+   per batch of affordable nodes.
+3. **New manual flow.** Pry an exposed crate open (with Crowbar one action
+   pries the panel and takes the first box; without it pry and take are two
+   actions), take chocolate boxes up to the hand capacity (1 base, 3 with Box
+   Stack - this reduces the number of pile walks), walk back, place each box on
+   a free table slot, open it, take 1/2/6 chocolates per action
+   (base/Tongs/Peeler) into the 24-slot tray, then walk the full tray to the
+   press: **1 chocolate = 1 FOIL** and every recycled chocolate counts for
+   challenge 1 (15). The tray persists across boxes and is recycled whenever it
+   reaches 24. Table slots free up as boxes empty; the model never has more
+   than 5 boxes on the table.
+4. **Sugar Rush.** One chocolate is eaten from the tray right after the first
+   take (losing 1 FOIL) to start a 120 s rush: manual action durations are
+   divided by 1.6, automatic output is multiplied by 1.25 (still capped in
+   inspection mode). `--eat-policy none` models a player who hoards every
+   chocolate.
+5. **Technology policy.** The default `tools-stack` policy buys the tools first
+   - crowbar, tongs, peeler, then the new Box Stack (hand capacity 3, fewer
+   trips between the crate pile and the table), then conveyor, winder and
+   chute: 174 FOIL total. `--policy necessary` models the strict 156-FOIL
+   minimum path (no Box Stack); `--policy full-tools` also buys the optional
+   Work Gloves (234 FOIL, faster manual animations); `--policy passive` buys
+   the cheap Conveyor before the later tools. After every recycle and every
+   emptied box the player spends one board trip installing every node that is
+   currently affordable in that order. Auto production accrues continuously
+   (also while walking), as `GW.core.tick` does.
+6. **Automation (deferred limitation).** Machines keep their old autoRates and
+   passive behaviour; in v0.7 they do **not** remove the new manual actions and
+   do **not** consume the crate pile or increment cratesOpened. The model
+   reflects exactly that: only passive FOIL/chocolates.
+7. **Inspection mode.** After challenge 2 the pile line is replaced by the
+   capped automatic inspection line: `checkPiecesPerSec` = 6 chocolates/s
+   (10.5 with the Foil Magnet), and each chocolate is one hunt unit:
+   `p(n) = min(0.000233 * XRayMult * (1 + GrowthMult * n / 120), 0.35)` with the
+   safety guard at 660 pieces (510 with Golden Tongs). The player buys the T3
+   detectors greedily with the FOIL produced by the same line, then notices,
+   aims and claims the wrapper (fixed 600 ms + 1.5 x aimMs overhead). The
+   modelled player does **not** keep doing manual box work during inspection.
+8. **Stock.** 50 crates x 8 boxes x 60 chocolates = 24,000; a normal clear only
+   processes the first few boxes of the first crate(s) - the redundant stock
+   never blocks progress. A **full clear** of all 24,000 is optional; it is
+   estimated separately and is **not** an acceptance gate (docs/06 decisions).
+9. **Not modelled.** Mis-clicks, dropping boxes, walking detours, title/loading
+   time, pausing, the visual search for the golden wrapper, and skill
+   differences beyond the three profiles. Numbers are a lower bound on real
+   play time.
 """
-
-
-def markdown_for_strength(label: str, value: str) -> str:
-    return f"**{label}**: {value}"
 
 
 def print_assumptions() -> None:
@@ -684,22 +978,20 @@ def print_assumptions() -> None:
 
 def print_profile_tables(report: dict) -> None:
     print("## RESULTS (in-game time from first successful action)\n")
-    print(
-        "| profile | runs | completed | C1 p50 | C2 p50 | golden spawn p50 | total p50 | total mean |"
-    )
+    print("| profile | runs | completed | C1 p50 | C2 p50 | hunt p50 | total p50 | total mean |")
     print("|---|---|---|---|---|---|---|---|")
     for name in PROFILE_ORDER:
         if name not in report["profiles"]:
             continue
         summary = report["profiles"][name]
         print(
-            "| {name} | {runs} | {rate:.1%} | {c1} | {c2} | {spawn} | {total} | {mean} |".format(
+            "| {name} | {runs} | {rate:.1%} | {c1} | {c2} | {hunt} | {total} | {mean} |".format(
                 name=name,
                 runs=summary["runs"],
                 rate=summary["completion_rate"],
                 c1=fmt_ms(summary["c1_ms"]["p50"]),
                 c2=fmt_ms(summary["c2_ms"]["p50"]),
-                spawn=fmt_ms(summary["golden_spawn_ms"]["p50"]),
+                hunt=fmt_ms(summary["hunt_ms"]["p50"]),
                 total=fmt_ms(summary["total_ms"]["p50"]),
                 mean=fmt_ms(summary["total_ms"]["mean"]),
             )
@@ -715,7 +1007,7 @@ def print_profile_tables(report: dict) -> None:
         print("|---|---|---|---|---|---|---|")
         for label, key in (
             ("Challenge 1 (15 recycled)", "c1_ms"),
-            ("Challenge 2 (3 machines)", "c2_ms"),
+            ("Challenge 2 (3 machines, 156 FOIL)", "c2_ms"),
             ("Golden wrapper spawn", "golden_spawn_ms"),
             ("Claim / run end", "total_ms"),
         ):
@@ -737,19 +1029,51 @@ def print_profile_tables(report: dict) -> None:
         for bucket in summary["total_buckets"]:
             print(f"| {bucket['label']} | {bucket['share']:.1%} |")
         print()
-        hunt = summary["hunt_crates"]
+        hunt = summary["hunt_pieces"]
         print(
-            "Inspection crates checked: p50 **{p50:.0f}**, p95 **{p95:.0f}**; "
-            "detectors bought on average **{detectors:.2f} / 4**.\n".format(
+            "Inspection hunt units: p50 **{p50:.0f}**, p95 **{p95:.0f}**; "
+            "T3 detectors bought on average **{detectors:.2f} / 4**; "
+            "boxes processed p50 **{boxes:.1f}**; manual walk p50 **{walk}**; "
+            "manual actions p50 **{act}**.\n".format(
                 p50=hunt["p50"] or 0.0,
                 p95=hunt["p95"] or 0.0,
                 detectors=summary["detectors_mean"],
+                boxes=summary["boxes_processed_mean"],
+                walk=fmt_ms(summary["walk_ms_mean"]),
+                act=fmt_ms(summary["action_ms_mean"]),
             )
         )
 
 
+def print_full_clear(report: dict) -> None:
+    print("## OPTIONAL FULL CLEAR (all 24,000 chocolates - reported separately, NOT a gate)\n")
+    print("| profile | total | walk | boxes | takes (peeler) | tray recycles |")
+    print("|---|---|---|---|---|---|")
+    for name in PROFILE_ORDER:
+        if name not in report["profiles"]:
+            continue
+        full = report["profiles"][name].get("full_clear") or {}
+        if not full:
+            continue
+        print(
+            "| {name} | {total} | {walk} | {boxes} | {takes} | {recycles} |".format(
+                name=name,
+                total=fmt_ms(full.get("total_ms")),
+                walk=fmt_ms(full.get("walk_ms")),
+                boxes=full.get("boxes"),
+                takes=full.get("takes"),
+                recycles=full.get("recycles"),
+            )
+        )
+    print()
+    print(
+        "The contract only targets the normal clear (a small part of the stock); clearing\n"
+        "all 24,000 is optional slow play and is deliberately not an acceptance gate.\n"
+    )
+
+
 def print_gap_analysis(report: dict) -> None:
-    print("## GDD section 9.4 ACCEPTANCE GAP ANALYSIS\n")
+    print("## ACCEPTANCE GAP ANALYSIS (contract docs/09 section 1.3)\n")
     print("| criterion | target | actual | verdict |")
     print("|---|---|---|---|")
     for check in report["gap_analysis"]["checks"]:
@@ -767,19 +1091,17 @@ def print_gap_analysis(report: dict) -> None:
     print()
     if not report["gap_analysis"]["all_passed"]:
         print(
-            "Calibration levers, in the priority order fixed by GDD section 9.4 "
-            "(structure and design must not change):\n"
-            "1. golden guard / inspection crate rate (shortens the search tail),\n"
-            "2. T2 machine costs (the 543-FOIL wall is the dominant early bottleneck),\n"
-            "3. T1 tool costs (earlier action reduction),\n"
-            "4. auto rates / action pacing only if the first three are not enough.\n"
+            "Calibration levers (fixed by contract: node costs, pre-requisites, C1, C2,\n"
+            "autoRates and the hunt constants; only action timings, tray handling,\n"
+            "walking assumptions, hunt pacing and the new Box Stack cost may change):\n"
+            "1. action timings in `src/tuning.json` (`timings.*Ms`, `sim.dragMs`),\n"
+            "2. the simulated player policy (`--policy necessary|full-tools|passive`),\n"
+            "3. action-cadence/sugar assumptions,\n"
+            "4. new node cost (`t1-stack`), only used by `--policy full-tools`.\n"
             "\nUseful calibration commands (all read src/tuning.json, none write it):\n"
-            "  python tools/balance_sim.py --machine-scale 0.20\n"
-            "  python tools/balance_sim.py --machine-scale 0.20 --auto-scale 1.5\n"
-            "  python tools/balance_sim.py --machine-scale 0.20 --guard 220 --check-rate 2.5\n"
-            "  python tools/balance_sim.py --sweep --sweep-column machines\n"
-            "\nM4 must pick the final integer values and Lead applies them to src/tuning.json;\n"
-            "this tool never edits tuning.\n"
+            "  python tools/balance_sim.py --timing-scale 0.95\n"
+            "  python tools/balance_sim.py --timing-scale 1.05 --runs 300\n"
+            "  python tools/balance_sim.py --policy full-tools --runs 300\n"
         )
 
 
@@ -791,7 +1113,7 @@ def print_json(report: dict) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Sweep / CLI
+# CLI
 # --------------------------------------------------------------------------- #
 def parse_profiles(raw: str) -> list[str]:
     names = [part.strip() for part in raw.split(",") if part.strip()]
@@ -801,31 +1123,27 @@ def parse_profiles(raw: str) -> list[str]:
     return names
 
 
-def build_report(
-    cfg: Config,
-    profile_names: list[str],
-    runs: int,
-    seed_base: int,
-    eat_policy: str,
-) -> dict:
+def build_report(cfg: Config, profile_names: list[str], runs: int, seed_base: int, eat_policy: str) -> dict:
     profiles = {}
     for name in profile_names:
-        profile = cfg.sim["profiles"][name]
-        profiles[name] = run_profile(cfg, name, profile, runs, seed_base, eat_policy)
+        profiles[name] = run_profile(cfg, name, runs, seed_base, eat_policy)
     report = {
         "generated_at": _dt.datetime.now().isoformat(timespec="seconds"),
         "tool": "tools/balance_sim.py",
+        "model": "v0.7 pile/box/chocolate manual flow with walking + capped inspection hunt",
         "tuning_path": "src/tuning.json",
         "tuning_version": cfg.version,
-        "cost_scale": cfg.cost_scale,
-        "column_scales": dict(cfg.column_scales),
-        "scaled_costs": cfg.scaled_costs(),
-        "effective_tuning": cfg.effective_tuning_summary(),
+        "timing_scale": cfg.timing_scale,
+        "policy": cfg.policy,
+        "walk": cfg.walk,
+        "tray_capacity": cfg.tray_capacity,
+        "hand_capacity": cfg.hand_capacity,
+        "purchase_order": list(cfg.purchase_order),
         "eat_policy": eat_policy,
         "runs_per_profile": runs,
-        "assumptions": [line for line in ASSUMPTIONS.strip().splitlines() if line.strip() and not line.startswith("###")],
-        "profiles": profiles,
+        "effective_tuning": cfg.effective_tuning_summary(),
         "targets_ms": TARGETS,
+        "profiles": profiles,
     }
     if all(name in profiles for name in PROFILE_ORDER):
         report["gap_analysis"] = gap_analysis(report)
@@ -834,57 +1152,9 @@ def build_report(
     return report
 
 
-def run_sweep(
-    cfg: Config,
-    runs: int,
-    seed_base: int,
-    eat_policy: str,
-    scales: list[float],
-    column: str = "all",
-) -> None:
-    print(f"## COST-SCALE SENSITIVITY SWEEP (normal profile, column: {column})\n")
-    print("| cost scale | C1 p50 | C2 p50 | total p50 | total p95 | normal target |")
-    print("|---|---|---|---|---|---|")
-    normal_profile = cfg.sim["profiles"]["normal"]
-    column_kwargs = {"tools": "tool_scale", "machines": "machine_scale", "detectors": "detector_scale"}
-    for scale in scales:
-        kwargs = {
-            "auto_scale": cfg.auto_scale,
-            "guard": cfg.guard_override,
-            "check_rate": cfg.check_rate_override,
-            "golden_p_base": cfg.p_base_override,
-        }
-        if column == "all":
-            kwargs["cost_scale"] = scale
-        else:
-            kwargs["cost_scale"] = 1.0
-            kwargs[column_kwargs[column]] = scale
-        scaled = Config(cfg.tuning, **kwargs)
-        summary = run_profile(scaled, "normal", normal_profile, runs, seed_base, eat_policy)
-        total_p50 = summary["total_ms"]["p50"]
-        total_p95 = summary["total_ms"]["p95"]
-        target_ok = (
-            total_p50 is not None
-            and TARGETS["normal_median_min"] <= total_p50 <= TARGETS["normal_median_max"]
-            and total_p95 is not None
-            and total_p95 <= TARGETS["normal_p95_max"]
-        )
-        print(
-            "| x{scale:.2f} | {c1} | {c2} | {see_p50} | {see_p95} | {target} |".format(
-                scale=scale,
-                c1=fmt_ms(summary["c1_ms"]["p50"]),
-                c2=fmt_ms(summary["c2_ms"]["p50"]),
-                see_p50=fmt_ms(total_p50),
-                see_p95=fmt_ms(total_p95),
-                target="PASS" if target_ok else "fail",
-            )
-        )
-    print()
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Balance simulator for The Golden Wrapper (stdlib only).",
+        description="Balance simulator for The Golden Wrapper v0.7 (stdlib only).",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("--runs", type=int, default=None, help="runs per profile (default from tuning.sim.runsPerProfile)")
@@ -896,76 +1166,47 @@ def main(argv: list[str] | None = None) -> int:
         default="early",
         help="eat one chocolate early for Sugar Rush, or hoard every chocolate",
     )
-    parser.add_argument("--cost-scale", type=float, default=1.0, help="multiply every node cost (M4 calibration lever)")
-    parser.add_argument("--tool-scale", type=float, default=None, help="override the T1 tools cost scale")
-    parser.add_argument("--machine-scale", type=float, default=None, help="override the T2 machines cost scale")
-    parser.add_argument("--detector-scale", type=float, default=None, help="override the T3 detectors cost scale")
-    parser.add_argument("--auto-scale", type=float, default=1.0, help="multiply every machine auto rate (M4 calibration lever)")
-    parser.add_argument("--guard", type=int, default=None, help="override the golden-wrapper safety guard in crates")
-    parser.add_argument("--check-rate", type=float, default=None, help="override inspection crates/sec (magnet scales x1.75)")
-    parser.add_argument("--golden-p-base", type=float, default=None, help="override the golden-wrapper base chance pBase")
-    parser.add_argument("--json-out", type=Path, default=None, help="also write the JSON report to this path")
-    parser.add_argument("--sweep", action="store_true", help="print a cost-scale sensitivity table instead of the full report")
+    parser.add_argument("--timing-scale", type=float, default=1.0, help="multiply every action animation duration (calibration lever)")
     parser.add_argument(
-        "--sweep-column",
-        choices=("all", "tools", "machines", "detectors"),
-        default="all",
-        help="column scaled by --sweep values",
+        "--policy",
+        choices=tuple(POLICIES.keys()),
+        default=DEFAULT_POLICY,
+        help="modelled player purchase policy",
     )
-    parser.add_argument("--sweep-values", default="1.0,0.8,0.6,0.5,0.4,0.3,0.25,0.2,0.15,0.12,0.1", help="cost scales for --sweep")
+    parser.add_argument("--no-walk", action="store_true", help="disable walking between pile/table/press (sensitivity only)")
+    parser.add_argument("--json-out", type=Path, default=None, help="also write the JSON report to this path")
     args = parser.parse_args(argv)
 
     if not TUNING_PATH.exists():
         print(f"[balance_sim] ERROR: missing {TUNING_PATH}", file=sys.stderr)
         return 1
+    if args.timing_scale <= 0:
+        print("[balance_sim] ERROR: --timing-scale must be > 0", file=sys.stderr)
+        return 1
     tuning = json.loads(TUNING_PATH.read_text(encoding="utf-8"))
-    cfg = Config(
-        tuning,
-        cost_scale=args.cost_scale,
-        tool_scale=args.tool_scale,
-        machine_scale=args.machine_scale,
-        detector_scale=args.detector_scale,
-        auto_scale=args.auto_scale,
-        guard=args.guard,
-        check_rate=args.check_rate,
-        golden_p_base=args.golden_p_base,
-    )
+    cfg = Config(tuning, timing_scale=args.timing_scale, policy=args.policy, walk=not args.no_walk)
     runs = args.runs if args.runs is not None else int(cfg.sim.get("runsPerProfile", 1000))
     if runs < 1:
         print("[balance_sim] ERROR: --runs must be >= 1", file=sys.stderr)
         return 1
     profile_names = parse_profiles(args.profiles)
-    seeds = cfg.sim.get("seeds") or [1, 2, 3]
-    seed_base = args.seed * 1000 + int(seeds[0])
+    report = build_report(cfg, profile_names, runs, args.seed, args.eat_policy)
 
-    if args.sweep:
-        scales = []
-        for part in args.sweep_values.split(","):
-            part = part.strip()
-            if part:
-                scales.append(float(part))
-        sweep_runs = max(100, runs // 4) if args.runs is None else max(50, runs // 4)
-        print(f"# Balance sweep - {sweep_runs} runs per scale, eat-policy `{args.eat_policy}`\n")
-        print(f"Costs: {cfg.scale_summary()} -> sweeping column `{args.sweep_column}`.\n")
-        print_assumptions()
-        run_sweep(cfg, sweep_runs, seed_base, args.eat_policy, scales, args.sweep_column)
-        return 0
-
-    report = build_report(cfg, profile_names, runs, seed_base, args.eat_policy)
-
-    print("# The Golden Wrapper - balance simulation (M1/M4)\n")
+    print("# The Golden Wrapper - v0.7 balance simulation\n")
     print(
-        "Source: `src/tuning.json` (version {version}), cost scales: {scales}, "
-        "profiles: {profiles}, {runs} runs each, eat-policy `{eat}`.\n".format(
+        "Source: `src/tuning.json` (version {version}), profiles: {profiles}, "
+        "{runs} runs each, eat-policy `{eat}`, policy `{policy}`.\n".format(
             version=cfg.version,
-            scales=cfg.scale_summary(),
             profiles=", ".join(profile_names),
             runs=runs,
             eat=args.eat_policy,
+            policy=cfg.policy,
         )
     )
+    print(f"Model settings: {cfg.timing_summary()}.\n")
     print_assumptions()
     print_profile_tables(report)
+    print_full_clear(report)
     print_gap_analysis(report)
     print_json(report)
 
