@@ -3,7 +3,7 @@
 用法：新建对话 → 开启**计划模式** → 把下面「提示词正文」整段复制粘贴 → 发送。
 预期行为：新对话里的 Lead 会先只读探索（看文档、查 git、验证 three.js 方案），然后给出可执行计划；你批准后才开始写游戏代码。
 
-本轮交接时仓库状态：`main` 分支，文档 v0.3，tag `v0.2-3d-docs`（随后会有 v0.3 文档提交）。最新提交以 `git log --oneline --decorate` 为准。
+本轮交接时仓库状态：`main` 分支，文档 v0.4 实现合同，最新 tag `v0.3-prep`（其后会有实现里程碑 tag）。最新提交以 `git log --oneline --decorate` 为准。
 
 ---
 
@@ -15,7 +15,7 @@
 
 你是这个项目的 Lead 工程师。工作目录：`C:\Users\Chace IV\OneDrive\桌面\EAP Project`（Windows，OneDrive 目录）。
 
-现状：前期设计与文档已完成（v0.3），游戏代码尚未开始。本轮目标：**先探索、再出计划、经我批准后执行**，最终交付一个可提交、可现场演示的 3D 第一人称单文件游戏。
+现状：前期设计与文档已完成（v0.4 实现合同），M1 起进入实现。本轮目标：交付一个可提交、可现场演示的 3D 第一人称单文件游戏。
 
 **我现在在计划模式。** 请先只读探索与验证（读全部文档、检查 git、确认 three.js 获取与内联方案、确认浏览器与 WebGL 条件、确认 file:// 下的 Pointer Lock 行为），**不要写游戏代码**。探索完成后给我一份可执行计划：阶段划分、任务拆分、Agent Teams 分工（写作用域不重叠）、每阶段验收标准、并行点、风险与应对。我批准后你再开始实现。
 
@@ -42,7 +42,7 @@
 
 ## 已核实的环境事实
 
-- Windows；仓库在 OneDrive 下，`main` 分支；当前文档 tag `v0.2-3d-docs`。
+- Windows；仓库在 OneDrive 下，`main` 分支；当前文档 tag `v0.3-prep`（v0.4 实现合同已提交）。
 - 系统 Python 3.13（命令 `python`）。项目脚本只用标准库；**不要用 PowerShell 写逻辑**，需要脚本就用 Python 文件 + `subprocess`。
 - Node v24.21 / pnpm 11.28（DSH 自带路径）。网络可达 npm / unpkg / jsdelivr，`three@0.158.0` 可获取（HEAD 200）。
 - 浏览器：Chrome `C:\Program Files\Google\Chrome\Application\chrome.exe`；Edge `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`。

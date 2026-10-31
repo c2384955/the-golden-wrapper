@@ -1,6 +1,6 @@
 # 规范文档 — 写作 / 代码 / 交互 / 素材 / Prompt / Git / 测试
 
-版本 v0.3（3D 改版）· 2026-10-31
+版本 v0.4（实现合同）· 2026-10-31
 
 本文件是所有产出的"写法规矩"。它只服务一个目的：**让交付物满足课程要求、不踩评分表的坑，并且不会因为技术选择而返工。**
 
@@ -33,16 +33,26 @@
 ## 3. 文件与命名规范
 
 ```text
-game/the-golden-wrapper.html   # 最终交付文件（单文件，含内联 three.js）
+game/the-golden-wrapper.html   # 唯一运行时文件（构建产物，含内联 three.js）
+src/shell.html                 # 开发期 HTML/CSS 骨架
+src/copy.json                  # 所有游戏内文案（游戏与检查工具共用）
+src/tuning.json                # 所有数值（游戏与模拟器共用，唯一事实来源）
+src/boot.js                    # 启动、菜单/存档、主循环、性能治理
+src/core/*.js                  # 规则层：state/economy/challenges/hunt/save
+src/world/*.js                 # 表现层：scene/objects/interaction/drag/board/hud/fx/materials
+src/input/input.js             # 指针锁定、键盘、降级转向
+tools/vendor_three.py          # 下载/校验/清理 three.min.js 并写入 .tmp
+tools/build_game.py            # 合并 src + three → game/the-golden-wrapper.html
 tools/balance_sim.py           # 数值模拟（仅标准库）
-tools/vendor_three.py          # 构建时把 three.min.js 内联进 HTML
-tools/check_copy.py            # 检查页面所有文案都在 COPY 里、无漏词
+tools/check_copy.py            # 检查事实/文案/版权/外部资源/单脚本/体积
+tools/e2e_test.py              # 浏览器验收（仅标准库 + CDP）
 docs/0N-*.md                   # 文档
 ```
 
 - 文件名全小写 + 连字符，只用 ASCII；不建空文件夹。
 - 最终文件名 `the-golden-wrapper.html` **冻结**。
-- 临时文件放 `.tmp/`（已 gitignore），不提交。
+- `src/` 是开发源码，不是运行时依赖；最终产品仍是一个 HTML、一个内联 `<script>`。
+- 临时文件、缓存 tarball、截图、测试报告放 `.tmp/`（已 gitignore），不提交。
 
 ---
 
@@ -54,15 +64,18 @@ docs/0N-*.md                   # 文档
 
 - **运行时禁止任何外部请求**：无 CDN、无外部字体、无外部图片、无 `fetch`、无 `import`/`type=module` 的外部文件。
 - 唯一允许的第三方代码：**three.js**，必须**构建时内联**进 HTML（`tools/vendor_three.py` 完成），版本锁死在 `r158`，MIT 许可与版权声明写进 credits。
-- 不使用物理引擎、不使用框架、不使用构建产物目录（最终只有一个 HTML）。
+- **构建模型**：编辑 `src/`；`tools/build_game.py` 将 shell + `copy.json` + `tuning.json` + core/world/input/boot + 去 warning 的 `three.min.js` 合并为 `game/the-golden-wrapper.html`。最终只有一个 HTML、一个 `<script>`，不提交构建中间物；`src/` 是源码不是运行时文件。
+- 唯一允许的第三方代码清理：`vendor_three.py` 只删除 r158 UMD 开头那条构建弃用 `console.warn`（保留 MIT `@license`），因为规范要求控制台无 warning；原 tarball 完整性校验通过后才做该变换。
+- 不使用物理引擎、不使用框架、不使用运行时构建产物目录。
 - 提交版本不保留 `console.log`。
 
 ### 4.2 分层（必须遵守）
 
 ```text
-core/   规则层：state / economy / challenges / hunt / save。禁止 import three.js，禁止直接操作 DOM。
-world/  表现层：scene / objects / interaction / drag / board / hud。只读 core 的状态，不写规则。
-input/  指针锁定、键盘、降级转向模式。
+src/core/   规则层：state / economy / challenges / hunt / save。禁止 import three.js，禁止直接操作 DOM。
+src/world/  表现层：scene / objects / interaction / drag / board / hud / fx。只读 core 的状态，不写规则。
+src/input/  指针锁定、键盘、降级转向模式。
+src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理。
 ```
 
 理由：规则层可独立测试、渲染层可并行开发、出问题能快速定位。**3D 是硬性要求，不存在降级到 2D 的方案**；分层是为了把 3D 做稳，不是退路。**core 里出现 `THREE.` 或 `document.` 视为违规。**
@@ -213,7 +226,7 @@ input/  指针锁定、键盘、降级转向模式。
   ```
 
 - 一次提交只做一件事；提交前 `git status`；不提交临时文件与构建中间物。
-- 里程碑打 tag：`v0.2-3d-docs`、`v0.3-vertical-slice`、`v1.0-submit`。
+- 里程碑打 tag：`v0.3-prep`（设计文档）、`v0.4-vertical-slice`、`v0.5-tech-tree`、`v0.6-inspection`、`v0.7-balance`、`v0.9-content-freeze`、`v1.0-submit`。
 - 仓库在 OneDrive 同步目录：大改前先 commit。
 
 ---
@@ -246,3 +259,4 @@ input/  指针锁定、键盘、降级转向模式。
 | v0.1 | 2026-10-31 | 初版（2D 方案） |
 | v0.2 | 2026-10-31 | 改版：内联 three.js、分层架构、无按钮交互规范、3D 测试项、credits 增加引擎许可 |
 | v0.3 | 2026-10-31 | 确认 3D 不可降级（分层只为做稳，不是退路）；Sugar Rush 120 秒且期间不能再吃；测试项同步 |
+| v0.4 | 2026-10-31 | 实现合同：`src/` + 单文件构建、单 `<script>`、vendor 去 r158 构建 warning、唯一数值/文案来源、工具与 tag 更新 |

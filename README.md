@@ -11,7 +11,7 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 | 形式 | Individual（个人独立完成） |
 | 演出信息 | 12 月 11 日 · Grand Theater（学校） |
 | 主题 | Charlie and the Chocolate Factory |
-| 当前阶段 | 前期设计 v0.3（3D 改版，代码尚未开始） |
+| 当前阶段 | 实施中 v0.4（P0 构建 + M1 垂直切片） |
 
 ## 文档
 
@@ -43,13 +43,14 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 
 ## 快速开始
 
-游戏尚未实现。设计定稿后按 [docs/03-gdd.md](docs/03-gdd.md) 实现，最终产物双击即可运行：
+M1 垂直切片完成后，最终产物双击即可运行：
 
 ```text
-game/the-golden-wrapper.html    # 单文件，双击用 Edge / Chrome 打开
+game/the-golden-wrapper.html    # 构建产物：单文件，双击用 Edge / Chrome 打开
 ```
 
-运行时不需要联网、不需要服务器、不需要安装任何东西。
+运行时不需要联网、不需要服务器、不需要安装任何东西。开发时编辑 `src/`，运行
+`python tools/build_game.py` 重新生成唯一运行文件；直接双击打开的是 `game/` 下的构建产物，不是源码。
 
 ## 目录结构
 
@@ -58,18 +59,36 @@ EAP Project/
 ├─ README.md                    # 项目入口（本文件）
 ├─ Winter Concert AI Project.docx   # 课程原始作业 brief（只读参考）
 ├─ docs/
-│  ├─ 01-project.md             # 项目文档
-│  ├─ 02-standards.md           # 规范文档
-│  └─ 03-gdd.md                 # 游戏设计文档（核心）
-├─ game/                        # 最终单文件游戏（后续实现）
-└─ tools/                       # Python 工具：数值模拟、内联 three.js、文案检查
+│  ├─ 01-project.md             # 项目文档 / 里程碑
+│  ├─ 02-standards.md           # 代码、交互、文案、测试、Git 规范
+│  ├─ 03-gdd.md                 # 游戏设计文档（核心）
+│  ├─ 04-prompt-log.md          # 实现阶段真实 prompt 记录
+│  └─ 05-handoff-prompt.md      # 新对话交接提示词
+├─ src/                         # 开发期源码（非运行时依赖）
+│  ├─ shell.html                # HTML / CSS / 覆盖层骨架
+│  ├─ copy.json                 # 全部游戏内文案
+│  ├─ tuning.json               # 唯一数值来源
+│  ├─ core/                     # 纯规则层（不碰 THREE / DOM）
+│  ├─ world/                    # 3D 场景/对象/交互/科技板/HUD
+│  ├─ input/                    # 指针锁定/键盘/降级
+│  └─ boot.js                   # 启动与主循环
+├─ tools/                       # Python 标准库工具
+│  ├─ vendor_three.py           # 下载/校验/内联 three.js r158
+│  ├─ build_game.py             # 合并 src + three → game/ 单文件
+│  ├─ check_copy.py             # 事实/版权/外部资源/单脚本检查
+│  ├─ balance_sim.py            # 数值模拟器
+│  └─ e2e_test.py               # 浏览器验收测试
+├─ game/
+│  └─ the-golden-wrapper.html   # 唯一运行时文件（构建产物）
+└─ .tmp/                        # 临时构建/截图/测试证据（gitignore）
 ```
 
 ## 技术说明
 
 - **3D 是硬性交付内容**：没有 2D 降级方案；遇到问题靠分级降载（像素比/粒子/箱子数/雾）与真机反复调试保帧率，不裁场景与玩法。
-- **3D 引擎**：three.js **r158**（MIT 许可），构建时由 `tools/vendor_three.py` **内联**进 HTML；运行时无任何网络请求。
-- 单文件预计约 0.9–1.1 MB。
+- **3D 引擎**：three.js **r158**（MIT 许可），构建时由 `tools/vendor_three.py` 校验并 **内联**进 HTML；运行时无任何网络请求。
+- three.js `build/three.min.js` 实测 651,651 字节（SHA-256 `3b3a1c97...`）；最终单文件预计约 **0.72–0.85 MB**，以 `tools/build_game.py` 输出为准。
+- three.js r158 的 UMD 构建自带一条弃用 `console.warn`；`vendor_three.py` 只移除这一条（保留 MIT 许可头），确保控制台干净。
 - **不使用物理引擎**：碰撞是矩形边界夹取 + AABB 推出，无重力、无跳跃。
 - 无图片 / 音频 / 字体文件：场景全部为几何体 + Canvas 程序纹理；字体用系统字体。
 - Python 3.13（本机系统 `python`），工具脚本只用标准库。
@@ -88,6 +107,7 @@ EAP Project/
 - [x] 产品选型（Game：3D 第一人称单场景增量游戏）
 - [x] 合规性核对（3–5 分钟、3 个挑战、演出信息嵌入玩法）
 - [x] 文档 v0.3（项目 / 规范 / GDD）
+- [x] 文档 v0.4 实现合同（源码/构建/规则冲突同步）
 - [x] 前期准备：Prompt 记录模板、新对话交接提示词、环境核查
 - [ ] 垂直切片（M1：可走、可看、可拆一只箱子）
 - [ ] 科技板与三层挑战
