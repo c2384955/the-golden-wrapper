@@ -127,7 +127,7 @@ class Config:
         self.table_slots = [dict(slot) for slot in table.get("boxSlots", [])]
         self.pile_offset_z = float(table.get("pileOffset", {}).get("z", -0.5))
         self.tray_home = (float(table.get("tray", {}).get("x", 3.35)), float(table.get("tray", {}).get("z", 0.45)))
-        self.tray_capacity = int(table.get("tray", {}).get("capacity", 24))
+        self.tray_capacity = int(table.get("tray", {}).get("capacity", 72))
         self.table_top_y = float(table.get("topY", 0.95))
         self.table_center = (float(table.get("center", {}).get("x", 0.4)), float(table.get("center", {}).get("z", 0.6)))
         self.table_length = float(table.get("length", 7.4))
@@ -477,7 +477,8 @@ class Run:
 
     def manual_export_rate(self) -> float:
         """Bare pieces/s the player can export by picking stacks and pour-dragging
-        the tray. Lower-bound: two clicks per hand batch + one tray trip per 24."""
+        the tray. Lower-bound: two clicks per hand batch + one tray trip per tray
+        capacity (72, v0.7.6)."""
         if not self.has("t1-tray"):
             return 0.0
         capacity = max(1, self.hand_capacity())
@@ -832,16 +833,16 @@ ASSUMPTIONS = """\
 5. **Manual phase before Whisper Peel.** Each box: place click + pour hold,
    then batches of `hand capacity` pieces: one pick click, one unwrap hold
    (700 + 55 ms per extra piece), +1 FOIL per piece (+2 with Double Wrapper,
-   not modelled), bare pieces auto-place into the Recycle Tray (24) and the
+   not modelled), bare pieces auto-place into the Recycle Tray (72) and the
    tray is drag-poured on the short belt for +1 FOIL per piece (walk to the
-   belt stand and back per 24 pieces). With Haunted Hands boxes arrive every
+   belt stand and back per 72 pieces). With Haunted Hands boxes arrive every
    3000 ms at the lowest free slot and the player pours them by hand because
    Whisper Peel is not installed yet; the player walks to that slot and back to
    the tray for every pour/tray trip.
 6. **Magic line (frozen intervals).** After Whisper Peel: one box is unwrapped
    per 22.8 s and stage 1 needs 3.0 s between boxes, so the automatic line
    unwraps 60/25.8 s = 2.326 pieces/s. Before Night Chute the player manually
-   exports bare pieces with two clicks per hand batch plus one tray trip per 24
+   exports bare pieces with two clicks per hand batch plus one tray trip per 72
    (lower bound, stack-to-tray walking ignored). After Night Chute both stages
    run concurrently and the line earns 2 FOIL per piece = 120 FOIL / 25.8 s =
    4.65 FOIL/s; startup transients are ignored.

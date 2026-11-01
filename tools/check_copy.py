@@ -11,10 +11,12 @@ Checks:
   * no browser code that positions, warps or clamps the OS cursor
   * file size is within the single-file budget
   * copy.json does not invent show time/price/line-up fields
-  * v0.7.5 tuning contract: 11 nodes, 50 crates x 8 boxes x 60 chocolates,
+  * v0.7.6 tuning contract: 11 nodes, 50 crates x 8 boxes x 60 chocolates,
     save v6, 2 FOIL economy, 7.4 m table, east iron window target (no belt
-    mesh/collider), open-top box + eight readable open-crate boxes, golden
-    presented outside containers, magic hands removed with carrier models.
+    mesh/collider), true 2x2x2 crate (1.20x0.82x0.50 / box lidH 0.028),
+    tray 72, open-top box + complete open-crate frame with pried panels, golden
+    presented outside containers, magic hands removed with carrier models,
+    handheld detector wired.
 
 Only Python's standard library is used.
 """
@@ -219,8 +221,8 @@ def main() -> int:
     if any(abs(float(slot.get("z", 0)) - 0.95) > 1e-9 for slot in slots):
         fail("tuning.json table.boxSlots z must be 0.95")
     tray = table.get("tray", {})
-    if tray.get("x") != 3.35 or tray.get("z") != 0.45 or tray.get("capacity") != 24:
-        fail(f"tuning.json tray must be (3.35,0.45)/24, found {tray!r}")
+    if tray.get("x") != 3.35 or tray.get("z") != 0.45 or tray.get("capacity") != 72:
+        fail(f"tuning.json tray must be (3.35,0.45)/72, found {tray!r}")
 
     conveyor = layout.get("conveyor", {})
     if "dock" in conveyor:
@@ -259,7 +261,7 @@ def main() -> int:
         fail(f"tuning.json layout.goldenSpot must be (2.0,0.2), found {layout.get('goldenSpot')!r}")
 
     sizes = {
-        "crate": (tuning.get("crate", {}), ("w", "h", "d"), (1.19, 0.74, 0.49)),
+        "crate": (tuning.get("crate", {}), ("w", "h", "d"), (1.20, 0.82, 0.50)),
         "chocolateBox": (tuning.get("chocolateBox", {}), ("w", "h", "d"), (0.572, 0.35, 0.222)),
         "chocolate": (tuning.get("chocolate", {}), ("w", "h", "d"), (0.18, 0.032, 0.095)),
     }
@@ -267,6 +269,9 @@ def main() -> int:
         found = tuple(round(float(value.get(key, -1)), 3) for key in keys)
         if found != expected:
             fail(f"tuning.json {name} must be {expected}, found {found}")
+    lid_h = round(float((tuning.get("chocolateBox") or {}).get("lidH", -1)), 3)
+    if lid_h != 0.028:
+        fail(f"tuning.json chocolateBox.lidH must be 0.028 (true box height 0.378), found {lid_h}")
 
     timings = tuning.get("timings", {})
     for forbidden in ("actionLockMs", "pressMs", "tongsMergeMs", "peelerMergeMs", "glovesMult", "trayDockMs"):
@@ -275,7 +280,8 @@ def main() -> int:
     for key in ("pryPanelMs", "pryShakeMs", "pourMs", "unwrapMs", "holdUnwrapMs",
                 "takeBoxMs", "placeBoxMs", "eatMs", "conveyorOpenMs", "emptyBoxFadeMs",
                 "trayPourMs", "autoStage1Ms", "autoUnwrapMs", "autoExportMs", "autoFlyMs",
-                "goldenSlowMs", "goldenRevealMs", "openCrateSettleMs"):
+                "goldenSlowMs", "goldenRevealMs", "openCrateSettleMs",
+                "detectorCarryMs", "detectorStowMs"):
         if not isinstance(timings.get(key), (int, float)) or timings.get(key) <= 0:
             fail(f"tuning.json timings.{key} missing/not positive")
     if not (0.4 <= float(timings.get("emptyBoxFadeMs", 0)) / 1000.0 <= 0.6):
@@ -289,9 +295,10 @@ def main() -> int:
     for key in ("pryPanel", "pryMore", "pryOpen", "takeBox", "placeBox", "holdPour", "pourBox",
                 "takeTableBox", "pickChocolate", "placeChocolate", "holdUnwrap", "unwrapFirst",
                 "dragTray", "carryTray", "placeTray", "pourTray", "depositChocolate",
-                "trayEmpty", "trayFull", "eatFree", "claim", "goldenClear", "goldenAim"):
+                "trayEmpty", "trayFull", "eatFree", "claim", "goldenClear", "goldenAim",
+                "putDetectorDown", "detectorHandsFull", "autoTray"):
         if key not in prompt:
-            fail(f"copy.json prompt.{key} missing (v0.7.5 hand-carry flow)")
+            fail(f"copy.json prompt.{key} missing (v0.7.6 detector/auto-tray flow)")
     for forbidden_prompt in ("dockTray", "trayDocked", "conveyorRunning", "padFull", "pressWrapped", "dragTrayToPress"):
         if forbidden_prompt in prompt:
             fail(f"copy.json prompt.{forbidden_prompt} is obsolete since v0.7.4")
@@ -308,7 +315,7 @@ def main() -> int:
     if "machines" in board_copy or "detectors" in board_copy:
         fail("copy.json board.machines/detectors are obsolete in v0.7.4")
     detector_copy = copy.get("detector", {})
-    for key in ("hint", "near", "far", "installed"):
+    for key in ("hint", "near", "far", "installed", "carry", "stow"):
         if key not in detector_copy:
             fail(f"copy.json detector.{key} missing")
     challenge = copy.get("challenge", {})
@@ -324,14 +331,15 @@ def main() -> int:
             fail(f"copy.json still has old node {gone}")
     controls = copy.get("title", {}).get("controls", "")
     if ("hold to unwrap or pour" not in controls or "take box" not in controls
-            or "to carry" not in controls or "iron window" not in controls):
+            or "to carry" not in controls or "iron window" not in controls
+            or "detector" not in controls):
         fail("copy.json title.controls must describe hold-to-unwrap-or-pour, take box, "
-             "right-drag tray to carry it and release on the iron window/table")
+             "right-drag tray to carry it, right-click the detector to carry it and "
+             "release on the iron window/table")
 
     # ---- built-content markers -------------------------------------------
-    # docs/17 §3/§4/§5/§6/§7/§8: v0.7.5 polish surface (no belt render, window
-    # pick target, hand-carry tray, 8 readable boxes, open-top box, golden
-    # outside containers, no magic hands + mote carriers).
+    # docs/19: v0.7.6 surface (true 2x2x2 crate + complete open frame with pried
+    # panels, tray 72, auto-tray-deposit, handheld detector, bright golden).
     required_markers = [
         "manualUnwrapped", "chocolatesUnwrapped", "chocolatesExported",
         "cratesCleared", "t3-detector", "t2-auto-pry", "golden", "automation",
@@ -339,19 +347,23 @@ def main() -> int:
         "beltRemoved", "east-window", "getHatchInteractables", "getWindowTarget",
         "getWindowZone", "eastWindowPickProxy",
         "carryTray", "placeTray", "pourTray", "CARRY_LIFT_MS", "beginReturnTo",
-        "crateOpenState", "rearVisible", "topOpen", "shellOccluders", "openCrateBoxes",
+        "crateOpenState", "topOpen", "shellOccluders", "openCrateBoxes",
         "openTop", "contentsBelowLid", "insideContainer", "presentation", "goldenRevealMs",
         "openCrateSettleMs", "handsRemoved", "miniChocolateBox",
         "carrierWrappedChocolate", "carrierBareChocolate",
+        "2x2x2", "crateBoxSlots", "priedPanel", "openCrateFrontPanels", "openCrateLids",
+        "autoDepositHeldBare", "setDetectorCarry", "hud-detector", "detectorCarryMs",
+        "emissiveIsColor", "TRAY_COLS", "TRAY_ROWS", "TRAY_LAYERS",
     ]
     missing = [marker for marker in required_markers if marker not in html]
     if missing:
-        fail("built HTML missing v0.7.5 markers: " + ", ".join(missing))
+        fail("built HTML missing v0.7.6 markers: " + ", ".join(missing))
     for gone in ("outsideAlley", "alleySnow", "alleyGlow", "autoRates", "magnetCheckPiecesPerSec",
                  "shortBeltBody", "conveyorSlats", "conveyorGuardRails", "conveyorSupports",
-                 "shortBeltProxy", "buildHands", "drawMagicHand", "composeHands", "handSprites"):
+                 "shortBeltProxy", "buildHands", "drawMagicHand", "composeHands", "handSprites",
+                 "OPEN_BOX_SCALE", "OPEN_BOX_GRID"):
         if gone in html:
-            fail(f"built HTML still contains obsolete v0.7.4 marker: {gone}")
+            fail(f"built HTML still contains obsolete marker: {gone}")
 
     # ---- demo contract ----------------------------------------------------
     demo = (tuning.get("demo") or {}).get("state") or {}
@@ -364,7 +376,7 @@ def main() -> int:
 
     print(f"[copy] OK: {target.relative_to(ROOT) if target.is_relative_to(ROOT) else target}")
     print(f"[copy] {size:,} bytes; 1 inline <script>; facts=5; credits tokens={len(CREDIT_TOKENS)}; cursor-control guards={len(FORBIDDEN_CURSOR_CONTROL)}")
-    print(f"[copy] nodes={len(nodes)}; pile=50x8x60; save v6; 2 FOIL; C1 15 manual; C2 156; table 7.4; east iron window (belt data-only); copy keys={len(copy)}")
+    print(f"[copy] nodes={len(nodes)}; pile=50x8x60; save v6; 2 FOIL; C1 15 manual; C2 156; table 7.4; east iron window (belt data-only); crate 1.20x0.82x0.50 2x2x2; tray 72; handheld detector; copy keys={len(copy)}")
     return 0
 
 

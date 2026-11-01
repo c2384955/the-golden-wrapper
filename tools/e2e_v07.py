@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Golden Wrapper - independent v0.7.2 browser acceptance harness (v0.7.2: save v4 / pour-to-pile / drag chocolate / occlusion).
+"""The Golden Wrapper - independent v0.7.6 browser acceptance harness (static v0.7.6 gate; browser suites HELD).
 
 Runs the single-file build in headless Chrome / Edge through the same minimal
 standard-library Chrome DevTools Protocol client used by the historical M1-M3
@@ -80,7 +80,9 @@ missing.
 
 ``--static-only`` runs only the browser-free static build gate (single file /
 one inline script / no external resources / size / F1-F5 / credits / ?qa=1
-gate / v0.7.2 copy+tuning+API markers) and never launches a browser.
+gate / v0.7.2 copy+tuning+API markers / v0.7.6 crate-true-2x2x2, tray-72,
+auto-tray-deposit, handheld-detector and golden-bright markers) and never
+launches a browser.
 
 SAFETY: every non-static suite launches Chrome/Edge with a fresh temporary
 browser profile (inherited from the historical harness).  Only run the browser
@@ -166,7 +168,8 @@ EXPECTED_BOX_SLOTS = (
     (-2.65, 0.95), (-1.60, 0.95), (-0.55, 0.95), (0.50, 0.95), (1.55, 0.95),
 )
 EXPECTED_TRAY_HOME = (3.35, 0.45)
-EXPECTED_TRAY_CAPACITY = 24
+# docs/19 §4: tray capacity 72 (6 x 4 x 3 visual); v1-v6 saves keep old counts.
+EXPECTED_TRAY_CAPACITY = 72
 # docs/17 §3: the short belt render is REMOVED; legacy belt math stays data-only
 # and the east iron window is the direct pick/pour target.
 EXPECTED_CONVEYOR = {
@@ -206,8 +209,9 @@ EXPECTED_LOOK = {
     "fallbackPitchRate": 1.2,
 }
 EXPECTED_INTERACT = {"range": 2.6, "raycastEveryNFrames": 2, "dragInset": 0.06}
-EXPECTED_CRATE = (1.19, 0.74, 0.49)
+EXPECTED_CRATE = (1.20, 0.82, 0.50)  # docs/19 §4 (w=z width, h=y height, d=x depth)
 EXPECTED_CHOCOLATE_BOX = (0.572, 0.35, 0.222)
+EXPECTED_CHOCOLATE_BOX_LID_H = 0.028  # full box height 0.378 = body 0.35 + lid 0.028
 EXPECTED_CHOCOLATE = (0.18, 0.032, 0.095)
 EXPECTED_WRAPPED_CHOCOLATE = (0.182, 0.034, 0.097)
 EXPECTED_PILE = {
@@ -219,14 +223,14 @@ EXPECTED_PILE = {
     "exposedInitial": 18,
 }
 EXPECTED_PILE_ORIGIN = {"x": -5.505, "z": -3.0, "gap": 0.01}
-EXPECTED_PILE_FIRST_CENTER = (-5.505, 0.37, -3.0)
-EXPECTED_PILE_PITCH = {"x": 0.50, "y": 0.75, "z": 1.20}
+EXPECTED_PILE_FIRST_CENTER = (-5.505, 0.41, -3.0)  # y = CRATE.h / 2 (1.20x0.82x0.50 crate)
+EXPECTED_PILE_PITCH = {"x": 0.51, "y": 0.83, "z": 1.21}  # crate + 0.01 gap per axis
 EXPECTED_HEAP_LAYERS = (6, 6, 6, 6, 6, 6, 6, 6, 6, 6)
 EXPECTED_HEAP_TOTAL = 60
 EXPECTED_STACKS = {"maxFree": 8, "capacity": 60, "mergeRadius": 0.4, "fixedSlots": 5}
 EXPECTED_HAND = {"baseCapacity": 1, "stackBonuses": (1, 3, 5), "capacityMax": 6}
 EXPECTED_HAND_CAPS = (2, 4, 6)
-EXPECTED_VISIBLE_CHOCOLATES = 822  # 13x60 stacks + 24 tray + 6 hand + 12 flying
+EXPECTED_VISIBLE_CHOCOLATES = 870  # docs/19 §4: 780 stacks + 72 tray + 6 hand + 12 flying
 EXPECTED_MESH_BUDGET = 130
 EXPECTED_DRAW_CALL_BUDGET = 120
 EXPECTED_TRIANGLE_BUDGET = 60000
@@ -303,6 +307,8 @@ EXPECTED_TIMINGS = {
     "goldenSlowScale": 0.35,
     "goldenRevealMs": 380,
     "openCrateSettleMs": 320,
+    "detectorCarryMs": 240,
+    "detectorStowMs": 220,
     "eatMs": 500,
     "buyMs": 375,
 }
@@ -359,7 +365,8 @@ SIM_EXPECTED = {
 }
 
 EXPECTED_TITLE_CONTROLS = ("WASD walk · Mouse look · Left click work / hold to unwrap or pour · "
-                           "Right click pick up / put down / take box · Right-drag tray to carry it "
+                           "Right click pick up / put down / take box · Right click the detector "
+                           "to carry it · Right-drag tray to carry it "
                            "· release on the iron window or table")
 EXPECTED_COPY_MARKERS = (
     "Recycle Tray",
@@ -401,8 +408,15 @@ EXPECTED_COPY_MARKERS = (
     "AUTOMATION PAUSED",
     "FOIL DETECTOR INSTALLED",
     "NOT REACHABLE",
+    # docs/19 §5.4 v0.7.6 copy (handheld detector + auto-tray deposit).
+    "PUT THE DETECTOR DOWN",
+    "HANDS FULL · PUT IT DOWN FIRST",
+    "TO THE TRAY",
+    "DETECTOR IN HAND",
+    "DETECTOR BACK ON THE TABLE",
     "WASD walk · Mouse look · Left click work / hold to unwrap or pour · "
-    "Right click pick up / put down / take box · Right-drag tray to carry it "
+    "Right click pick up / put down / take box · Right click the detector "
+    "to carry it · Right-drag tray to carry it "
     "· release on the iron window or table",
 )
 EXPECTED_TUNING_MARKERS = (
@@ -2019,7 +2033,8 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
                        {"w": EXPECTED_CRATE[0], "h": EXPECTED_CRATE[1], "d": EXPECTED_CRATE[2]})
         _compare_block(tuning_errors, "chocolateBox", tuning.get("chocolateBox"),
                        {"w": EXPECTED_CHOCOLATE_BOX[0], "h": EXPECTED_CHOCOLATE_BOX[1],
-                        "d": EXPECTED_CHOCOLATE_BOX[2]})
+                        "d": EXPECTED_CHOCOLATE_BOX[2],
+                        "lidH": EXPECTED_CHOCOLATE_BOX_LID_H})
         _compare_block(tuning_errors, "chocolate", tuning.get("chocolate"),
                        {"w": EXPECTED_CHOCOLATE[0], "h": EXPECTED_CHOCOLATE[1],
                         "d": EXPECTED_CHOCOLATE[2]})
@@ -2074,12 +2089,13 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
              "tuning v6 mismatches: " + "; ".join(tuning_errors))
     else:
         mark("static.v074_tuning", True,
-             "embedded tuning v6 matches docs/16 + docs/17 (7.4 m table at (0.4,0.6), "
+             "embedded tuning v6 matches docs/16 + docs/17 + docs/19 (7.4 m table at (0.4,0.6), "
              "east iron window targets, legacy belt math retained data-only "
              "6.3-7.5 / pour 6.9,0.6, no dock/alley keys, detector/golden/workTriangle, "
-             "save v6, 2-FOIL economy (sugar 1.6/1.25), 11 nodes, timings incl "
-             "emptyBoxFade 500 + auto 3000/380/420 + goldenRevealMs 380 + "
-             "openCrateSettleMs 320, demo v6)", "")
+             "save v6, 2-FOIL economy (sugar 1.6/1.25), 11 nodes, v0.7.6 crate "
+             "1.20x0.82x0.50 + chocolateBox lidH 0.028 + tray 72 + detectorCarryMs 240/"
+             "detectorStowMs 220, timings incl emptyBoxFade 500 + auto 3000/380/420 + "
+             "goldenRevealMs 380 + openCrateSettleMs 320, demo v6)", "")
     if tuning is not None:
         root_version = tuning.get("version")
         mark("static.v074_root_version", root_version == 6,
@@ -2142,6 +2158,8 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
         # docs/17 §3/§8: the belt meshes and the magic hands are deleted.
         "shortBeltBody", "conveyorSlats", "conveyorGuardRails", "conveyorSupports",
         "shortBeltProxy", "buildHands", "drawMagicHand", "composeHands", "handSprites",
+        # docs/19 §5.1: the fake 4x2 display scale/grid constants are removed.
+        "OPEN_BOX_SCALE", "OPEN_BOX_GRID",
     )
     still_present = [marker for marker in removed_markers if marker in text]
     mark("static.v074_removed_systems", not still_present,
@@ -2229,6 +2247,27 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
         "hold pour": "holdPour",
         "hold unwrap": "holdUnwrap",
         "scene animation scale": "setAnimationScale",
+        # docs/19 §5.1/§5.2/§5.3 (v0.7.6 frozen API surface).
+        "core autoDepositHeldBare": "autoDepositHeldBare",
+        "magic setDetectorCarry": "setDetectorCarry",
+        "magic isDetectorCarried": "isDetectorCarried",
+        "interaction getDetectorHeld": "getDetectorHeld",
+        "interaction onPause": "onPause",
+        "interaction autoDepositHeldBare": "GW.interaction.autoDepositHeldBare",
+        "hud getDetectorText": "getDetectorText",
+        "hud detector line": "hud-detector",
+        "rig isCrateBoxPresent": "isCrateBoxPresent",
+        "rig getCrateBoxSlots": "getCrateBoxSlots",
+        "rig getCrateOpenState": "getCrateOpenState",
+        "crate layout 2x2x2": "2x2x2",
+        "crate box slots": "crateBoxSlots",
+        "crate pried panels": "openCrateFrontPanels",
+        "crate pried lids": "openCrateLids",
+        "tray cols": "TRAY_COLS",
+        "tray rows": "TRAY_ROWS",
+        "tray layers": "TRAY_LAYERS",
+        "golden emissive color": "emissiveIsColor",
+        "golden additive rim": "goldenBarRim",
     }
     missing_surface = [name for name, marker in surface_v074.items() if marker not in text]
     if not select_api_ok:
@@ -2236,13 +2275,15 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
     if "proxy" not in text:
         missing_surface.append("invisible pick proxies")
     mark("static.v074_api_surface", not missing_surface,
-         "v0.7.4/v0.7.5 data/core/select/rig/magic/target/input markers present "
+         "v0.7.4/v0.7.5/v0.7.6 data/core/select/rig/magic/target/input markers present "
          "(manual/exported/cratesCleared/golden/automation, takeTableBox + magic automation "
          "primitives + exportTray + golden spots, rig takeTableBoxVisual/pourTrayToWindow/"
          "window target/crate-open/pour facts, drag hand carry/window aim/return, magic "
          "detector hint/state + box/wrapped/bare carrier models, detector target, "
-         "onPrimaryUp/onPrimaryCancel, holdPour/holdUnwrap, setAnimationScale)",
-         "missing v0.7.4/v0.7.5 markers: " + ", ".join(missing_surface))
+         "onPrimaryUp/onPrimaryCancel, holdPour/holdUnwrap, setAnimationScale; v0.7.6 "
+         "crate 2x2x2 slots/panels/lids + tray 72 + autoDepositHeldBare + handheld "
+         "detector carry API + #hud-detector + golden emissive Color/rim)",
+         "missing v0.7.4/v0.7.5/v0.7.6 markers: " + ", ".join(missing_surface))
 
     # docs/16 §6: the old mechanical automation visuals are gone; only tolerant
     # no-op compat stubs may keep legacy method names. Assert the mechanical
@@ -2279,11 +2320,16 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
          "missing 2-FOIL markers: " + ", ".join(missing_economy)
          + ("" if conservation else "; missing 24,000 conservation marker"))
 
-    # docs/16 §10: stable open-crate box indexing crateIndex * 8 + boxIndex.
-    stable_index = re.search(r"crateIndex\s*\*\s*8\s*\+\s*boxIndex", text)
-    mark("static.v074_stable_box_index", bool(stable_index),
-         "open-crate boxes use the stable instanceId crateIndex*8+boxIndex (0..399)",
-         "missing stable crate-box instanceId formula (crateIndex * 8 + boxIndex)")
+    # docs/19 §5.1: stable open-crate box indexing crateIndex * BOXES_PER_CRATE +
+    # boxIndex (the old literal `* 8` became the named BOXES_PER_CRATE constant;
+    # the reverse instanceId -> (crateIndex, boxIndex) mapping must stay too).
+    stable_index = re.search(r"crateIndex\s*\*\s*(?:8|BOXES_PER_CRATE)\s*\+\s*boxIndex", text)
+    stable_reverse = (re.search(r"Math\.floor\s*\(\s*instanceId\s*/\s*BOXES_PER_CRATE\s*\)", text)
+                      or re.search(r"instanceId\s*%\s*BOXES_PER_CRATE", text))
+    mark("static.v074_stable_box_index", bool(stable_index) and bool(stable_reverse),
+         "open-crate boxes use the stable instanceId crateIndex * BOXES_PER_CRATE + "
+         "boxIndex (0..399) with the reverse slot mapping (docs/19 §5.1)",
+         "missing stable crate-box instanceId formula / reverse mapping")
 
     # docs/16 §10 visible-instance caps: open shells 50, open boxes 400; the
     # 60-per-box contents mesh is per-slot capped at 60.
@@ -2333,13 +2379,59 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
          "right-drag tray hand carry is wired (carry/place prompts, lift time, "
          "beginReturnTo smooth settle, window aim)",
          "missing tray hand-carry markers: " + ", ".join(missing_tray))
-    crate_markers = ("crateOpenState", "rearVisible", "topOpen", "shellOccluders",
-                     "openCrateBoxes", "OPEN_BOX_SCALE")
+    # docs/19 §5.1 (v0.7.6) replaces the v0.7.5 "8 readable / 0.40 inset" fake
+    # display: TRUE 2x2x2 crate + slot facts + complete-frame shell + pried
+    # front panel/lid; the OPEN_BOX_SCALE/OPEN_BOX_GRID constants must be gone.
+    crate_markers = ("2x2x2", "crateBoxSlots", "priedPanel", "openCrateFrontPanels",
+                     "openCrateLids", "isCrateBoxPresent", "getCrateBoxSlots",
+                     "buildOpenShellGeometry", "buildCrateBoxPropGeometry",
+                     "CRATE_BOX_SLOTS", "frontVisibleBoxes", "topVisibleLids",
+                     "rearVisibleBottom", "boxesInsideInterior", "boxShellOverlap",
+                     "closedAndShellSameFrame", "shellVertexCount")
     missing_crate = [marker for marker in crate_markers if marker not in text]
-    mark("static.v075_crate_readability", not missing_crate,
-         "open crate exposes eight readable boxes with no shell/liner blocker "
-         "(crateOpenState/rearVisible/topOpen/shellOccluders/openCrateBoxes)",
-         "missing crate-readability markers: " + ", ".join(missing_crate))
+    stale_crate = [marker for marker in ("OPEN_BOX_SCALE", "OPEN_BOX_GRID") if marker in text]
+    mark("static.v076_crate_true_2x2x2", not missing_crate and not stale_crate,
+         "real 2x2x2 crate: 8 true-size slots, complete-frame open shell, pried "
+         "front panel/lid instanced meshes, truthful visibility facts; the fake "
+         "OPEN_BOX_SCALE/OPEN_BOX_GRID display constants are removed (docs/19 §5.1)",
+         "missing v0.7.6 crate markers: " + ", ".join(missing_crate)
+         + ("; stale fake-display markers: " + ", ".join(stale_crate) if stale_crate else ""))
+    tray72_markers = ("TRAY_COLS", "TRAY_ROWS", "TRAY_LAYERS", "TRAY_CAP_VIS = 72",
+                      "VISIBLE_CHOCO_CAP = 870", "trayLayout")
+    missing_tray72 = [marker for marker in tray72_markers if marker not in text]
+    tray72_capacity = re.search(r"capacity:\s*72", text) is not None
+    mark("static.v076_tray_72", not missing_tray72 and tray72_capacity,
+         "tray fits 72 (6x4x3) with the frozen 1.14x0.44 frame and "
+         "VISIBLE_CHOCO_CAP = 870 (docs/19 §4/§5.1)",
+         "missing tray-72 markers: " + ", ".join(missing_tray72)
+         + ("" if tray72_capacity else "; no capacity: 72 literal"))
+    auto_tray_markers = ("autoDepositHeldBare", "autoTray", "chocolatesPlaced",
+                         "trayFull")
+    missing_auto_tray = [marker for marker in auto_tray_markers if marker not in text]
+    mark("static.v076_auto_tray_deposit", not missing_auto_tray,
+         "bare chocolate auto-tray deposit primitives/events wired "
+         "(core+interaction autoDepositHeldBare, COPY.autoTray, chocolatesPlaced, "
+         "trayFull refusal) docs/19 §5.2/§5.3",
+         "missing auto-tray-deposit markers: " + ", ".join(missing_auto_tray))
+    detector_hand_markers = ("setDetectorCarry", "isDetectorCarried", "getDetectorHeld",
+                             "detectorHeld", "hud-detector", "getDetectorText",
+                             "detectorCarryMs", "detectorStowMs",
+                             "detectorHandsFull", "putDetectorDown",
+                             "DETECTOR IN HAND", "DETECTOR BACK ON THE TABLE")
+    missing_detector_hand = [marker for marker in detector_hand_markers if marker not in text]
+    mark("static.v076_detector_hand", not missing_detector_hand,
+         "handheld detector wired: setDetectorCarry/isDetectorCarried/getDetectorHeld, "
+         "carry/stow timings 240/220, #hud-detector + getDetectorText, hands-full/"
+         "put-it-down copy (docs/19 §5.3/§5.4)",
+         "missing handheld-detector markers: " + ", ".join(missing_detector_hand))
+    golden_bright_markers = ("emissiveIsColor", "goldFoil", "goldenBarBody",
+                             "goldenBarRim", "emissiveIntensity", "0xffc24a")
+    missing_golden_bright = [marker for marker in golden_bright_markers if marker not in text]
+    mark("static.v076_golden_bright", not missing_golden_bright,
+         "golden wrapper material facts wired: THREE.Color emissive "
+         "(emissiveIsColor), warm 0xffc24a, goldFoil map, additive rim "
+         "(docs/19 §5.1/§7 golden_bright)",
+         "missing golden-bright markers: " + ", ".join(missing_golden_bright))
     box_markers = ("contentsBelowLid", "lidUndersideY", "openTop", "buildOpenTrayGeometry")
     missing_box = [marker for marker in box_markers if marker not in text]
     mark("static.v075_open_top_box", not missing_box,

@@ -226,7 +226,10 @@
       grain(ctx, w, h, rng, 2600, 0.05);
     },
 
-    /* Boarded crate faces: vertical planks with nails and grime. */
+    /* Boarded crate faces: vertical planks with nails and grime. v0.7.6
+     * (docs/19 §5.1): the old ugly large dark splotches (16-52 px @ alpha .16)
+     * are replaced with 4 small 6-18 px @ alpha .08 patches, plus fine plank
+     * seams / nail lines so a close-up reads as boards, not black blotches. */
     woodCrate(ctx, w, h, rng) {
       ctx.fillStyle = "#6b3f24";
       ctx.fillRect(0, 0, w, h);
@@ -238,23 +241,35 @@
         ctx.fillStyle = tints[p % tints.length];
         ctx.fillRect(x, 0, plankW, h);
         woodGrain(ctx, w, h, rng, x + 4, x + plankW - 4, "rgba(40,22,11,0.4)", 22, 4);
+        /* fine plank seam: one dark gap + one lit lip, no big blotch */
         ctx.fillStyle = "rgba(30,16,8,0.55)";
         ctx.fillRect(x + plankW - 2, 0, 2, h);
-        ctx.fillStyle = "rgba(178,120,72,0.12)";
+        ctx.fillStyle = "rgba(178,120,72,0.14)";
         ctx.fillRect(x, 0, 1, h);
+        /* nail lines down both sides of each board */
         for (let y = 26; y < h; y += 56) {
-          ctx.fillStyle = "rgba(24,16,10,0.7)";
-          ctx.beginPath();
-          ctx.arc(x + 8, y, 2.1, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = "rgba(220,210,190,0.18)";
-          ctx.beginPath();
-          ctx.arc(x + 7.4, y - 0.8, 1.1, 0, Math.PI * 2);
-          ctx.fill();
+          for (const nx of [x + 7, x + plankW - 9]) {
+            ctx.fillStyle = "rgba(24,16,10,0.7)";
+            ctx.beginPath();
+            ctx.arc(nx, y, 2.1, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "rgba(220,210,190,0.2)";
+            ctx.beginPath();
+            ctx.arc(nx - 0.6, y - 0.8, 1.1, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
       }
-      splotches(ctx, w, h, rng, 10, [34, 18, 8], 16, 52, 0.16);
-      splotches(ctx, w, h, rng, 6, [200, 150, 96], 14, 40, 0.05);
+      /* subtle horizontal batten seams (like the trim rails) */
+      for (const fy of [0.27, 0.73]) {
+        const y = Math.round(h * fy);
+        ctx.fillStyle = "rgba(28,15,7,0.28)";
+        ctx.fillRect(0, y, w, 1.4);
+        ctx.fillStyle = "rgba(196,140,92,0.1)";
+        ctx.fillRect(0, y + 1.4, w, 1);
+      }
+      splotches(ctx, w, h, rng, 4, [34, 18, 8], 6, 18, 0.08);
+      splotches(ctx, w, h, rng, 3, [200, 150, 96], 6, 16, 0.04);
       grain(ctx, w, h, rng, 1800, 0.06);
     },
 
@@ -1045,22 +1060,24 @@
       ctx.fillRect(0, 0, w, h);
     },
 
-    /* Crinkled gold foil for the golden wrapper (breathing emissive gold). */
+    /* Crinkled gold foil for the golden wrapper (breathing emissive gold).
+     * v0.7.6 (docs/19 §5.1): brightened — no near-black edge bands, brighter
+     * gold / champagne creases so the bar no longer reads dark/black. */
     goldFoil(ctx, w, h, rng) {
       const grad = ctx.createLinearGradient(0, 0, w, h);
-      grad.addColorStop(0, "#8f6a12");
-      grad.addColorStop(0.22, "#d9a92c");
-      grad.addColorStop(0.46, "#ffe59a");
-      grad.addColorStop(0.66, "#d8a62a");
-      grad.addColorStop(0.86, "#f7d374");
-      grad.addColorStop(1, "#8a6510");
+      grad.addColorStop(0, "#d9a92c");
+      grad.addColorStop(0.22, "#f2c95a");
+      grad.addColorStop(0.46, "#fff3c4");
+      grad.addColorStop(0.66, "#f4cf62");
+      grad.addColorStop(0.86, "#ffe7a0");
+      grad.addColorStop(1, "#cfa230");
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
       for (let i = 0; i < 80; i += 1) {
         const x = rng() * w;
         const y = rng() * h;
         const size = 4 + rng() * 20;
-        ctx.fillStyle = rng() > 0.5 ? "rgba(255,248,205,0.22)" : "rgba(112,80,10,0.2)";
+        ctx.fillStyle = rng() > 0.45 ? "rgba(255,251,224,0.34)" : "rgba(196,148,44,0.22)";
         ctx.beginPath();
         ctx.moveTo(x, y);
         ctx.lineTo(x + size * (0.4 + rng()), y + size * rng() * 0.6);
@@ -1068,7 +1085,7 @@
         ctx.closePath();
         ctx.fill();
       }
-      ctx.strokeStyle = "rgba(255,252,224,0.5)";
+      ctx.strokeStyle = "rgba(255,253,235,0.62)";
       ctx.lineWidth = 1;
       for (let i = 0; i < 22; i += 1) {
         ctx.beginPath();
@@ -1076,12 +1093,16 @@
         ctx.lineTo(rng() * w, rng() * h);
         ctx.stroke();
       }
-      ctx.fillStyle = "rgba(255,240,190,0.35)";
+      /* bright champagne folded edge bands (never dark) */
+      ctx.fillStyle = "rgba(255,246,205,0.55)";
       ctx.fillRect(0, 0, 6, h);
       ctx.fillRect(w - 6, 0, 6, h);
-      ctx.strokeStyle = "rgba(90,64,8,0.55)";
+      ctx.fillStyle = "rgba(255,240,190,0.18)";
+      ctx.fillRect(0, Math.round(h * 0.18), w, 2);
+      ctx.fillRect(0, Math.round(h * 0.62), w, 2);
+      ctx.strokeStyle = "rgba(214,168,58,0.4)";
       ctx.strokeRect(0, 0, w, h);
-      grain(ctx, w, h, rng, 700, 0.06);
+      grain(ctx, w, h, rng, 500, 0.04);
     },
 
     /* Illuminated EXIT sign above the door. */
@@ -1147,6 +1168,8 @@
     if (!painter) return null;
     const size = TEXTURE_SIZES[resolved] || [256, 256];
     TEXTURES[resolved] = makeCanvasTexture(size[0], size[1], painter, { seed: 1000 + Object.keys(TEXTURES).length * 37 });
+    /* stable texture names so QA can report e.g. map === "goldFoil" */
+    try { TEXTURES[resolved].name = resolved; } catch (error) { /* ignore */ }
     return TEXTURES[resolved];
   }
 
@@ -1223,8 +1246,8 @@
       lambert({
         map: repeated("goldFoil", 1, 1),
         color: 0xffffff,
-        emissive: 0x4c3408,
-        emissiveIntensity: 0.55,
+        emissive: 0xffc24a,
+        emissiveIntensity: 0.35,
       }),
     windowGlass: () =>
       basic({ color: 0xcfe0f2, transparent: true, opacity: 0.085, depthWrite: false }),
@@ -1345,7 +1368,17 @@
 
   function clone(name, overrides) {
     const material = get(name).clone();
-    if (overrides) Object.assign(material, overrides);
+    if (overrides) {
+      /* docs/19 §5.1: Object.assign()-ing a numeric colour/emissive onto a
+       * material replaces its THREE.Color with a raw number; three's
+       * Color.copy(number) then produces {r:undefined,...} => NaN uniform =>
+       * black (and QA only detects a Color). Convert numbers up-front. */
+      const next = {};
+      for (const key of Object.keys(overrides)) next[key] = overrides[key];
+      if (typeof next.color === "number") next.color = new THREE.Color(next.color);
+      if (typeof next.emissive === "number") next.emissive = new THREE.Color(next.emissive);
+      Object.assign(material, next);
+    }
     return material;
   }
 

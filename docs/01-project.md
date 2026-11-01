@@ -1,6 +1,6 @@
 # 项目文档 — Winter Concert AI Project
 
-版本 v0.7.5 · 2026-11-01 · 状态：M1–M3 已完成；M4 暂停；v0.7.5 视觉/交互相位完成；检查点 tag `v0.7.5-checkpoint` 已保存；Chrome/Edge 运行验收 HELD；人工验收未做
+版本 v0.7.6 · 2026-11-01 · 状态：M1–M3 已完成；M4 暂停；v0.7.6 真实 2×2×2/开箱/托盘 72/手持探测器/明亮金券完成；检查点 tag `v0.7.6-checkpoint` 已保存；Chrome/Edge 运行验收 HELD；人工验收未做
 
 ## 1. 项目背景
 
@@ -93,9 +93,10 @@ EAP AI Foundations 课程的 Winter Concert AI Project，个人作业。学生�
 |---|---|
 | 游戏文件 | Edge/Chrome 双击可玩；3 个挑战可完成；4 条事实 + 1 条指路句可见；控制台无报错；断网可运行；教室机器 fps ≥ 30（未测） |
 | v0.7.4 专项 | 7.4 m 桌；东墙短传送带 + 黑蒙版、无墙外；2 FOIL/块；11 节点/C2 156；save v6；真实库存魔法自动线；探测器/最后一箱；手/壳/label/巧克力箱/空箱/倒箱修复；无旧 autoRates/旧 T3/机械自动线 |
-| v0.7.5 专项 | **删短传送带，铁窗本体直选**；右键托盘**拿在手上**、铁窗/桌面释放；托盘倾倒从实际盘沿出发；板条箱打开后 **8 个箱子全部可见**；巧克力箱改**开顶托盘 + 后铰链盖**；金券**箱外安全位**出现；魔法改**光点 + 巧克力/箱模型载体**，无魔法手；模型/动画穿模清理 |
-| 代码/静态门禁 | `check_copy` OK；core 634/0；select 134/0；automation 339/0；interaction **186/186（23 groups）**；scene_probe **469/469（21 groups）**；e2e static **45/0/0**；`node --check`/`py_compile` 干净；build **1,446,840 B**（v0.7.5 当时 ≤1,450,000；当前项目上限 5,000,000） |
-| 平衡 | lower-bound normal p50 **3:46.1**、fast **3:03.0**；4–6 分钟 band **未证明**（p95/slow p95/100%/全清 2.8–3.3 h 达标）；真人 5 局未做，不伪造 PASS |
+| v0.7.5 专项 | **删短传送带，铁窗本体直选**；右键托盘**拿在手上**、铁窗/桌面释放；托盘倾倒从实际盘沿出发；板条箱打开后 **8 个箱子全部可见**；巧克力箱改**开顶托盘 + 后铰链盖**；金券**箱外安全位**出现；魔法改**光点 + 巧克力/箱模型载体**，无魔法手；模型/动画穿模清理（历史） |
+| v0.7.6 专项 | **真实 2×2×2 板条箱**（1.20×0.82×0.50、8 个全尺寸箱）；开箱**完整框架 + 拆下前板/顶盖实体**；**winding 反向根因修复（418 三角形）**；**托盘 72**（6×4×3）；**裸糖自动进托盘**；**手持探测器**（右键拿起/再右键收起、HUD 实时箭头）；**金券 emissive NaN 修复 + 提亮 + 细亮边** |
+| 代码/静态门禁 | `check_copy` OK；core **655/0**；select **163/0**；automation **339/0**；interaction **300/300（25 groups）**；scene_probe **728/728（26 groups）**；e2e static **49/0/0**；`node --check`/`py_compile` 干净；build **1,502,397 B**（项目上限 5,000,000） |
+| 平衡 | lower-bound（非真人）normal p50 **4:24.5**、fast **3:30.7**（fast 余量 0.68 s）；slow p95 5:52.5；100%；全清 2.90–2.94 h；band 在模型内 PASS，**真人 5 局未做，不声称真人达标** |
 | 运行验收 | **HELD**：用户手动或明确授权既有/持久 profile 后验证；未通过不 tag、不宣布最终完成 |
 | 人工项 | 真人 5 局、教室 fps、M4、M1/M2 手工修改**未做，不得代填** |
 
@@ -113,11 +114,11 @@ EAP AI Foundations 课程的 Winter Concert AI Project，个人作业。学生�
 | v0.7.3 `v0.7.3-checkpoint` | 10-31 | 代码/静态完成（build 1,234,597 B；浏览器 HELD） |
 | **v0.7.4** | **11-01** | 代码/静态完成（build 1,396,815 B / `d48e52b9…`）；2 FOIL/自动线/save v6/探测器+最后一箱；浏览器 HELD；不 tag |
 | **v0.7.5** | **11-01** | 视觉/交互相位完成（build 1,446,840 B / `13f538cc…`）；删短带/铁窗直选/托举手提/8 箱可见/开顶箱/金券外置/光点载体；保存检查点 `v0.7.5-checkpoint`；浏览器 HELD |
-| v0.7.6 | 待定 | 下一轮提示词 [docs/18](18-next-conversation-prompt-v0.7.6.md)：2×2×2 箱/开箱建模/托盘 72/手持探测器/金券亮度；计划未批准，未实现 |
+| **v0.7.6** | **11-01** | 真实 2×2×2/完整开箱框架/前板盖/托盘 72/裸糖自动进托盘/手持探测器/明亮金券/winding 根因（build 1,502,397 B / `2f32f94c…`）；保存检查点 `v0.7.6-checkpoint`；浏览器 HELD |
 | 提交/演讲 | 待定 | 未完成 |
 
-- 当前 tag 保留：`v0.4-vertical-slice` → `v0.5-tech-tree` → `v0.6-inspection` → `v0.7.1-checkpoint` → `v0.7.3-checkpoint` → **`v0.7.5-checkpoint`**（阶段性检查点）。
-- `v0.7.5-checkpoint` **不是**最终验收/release；只有用户手动/授权浏览器验收通过后才考虑 release tag。
+- 当前 tag 保留：`v0.4-vertical-slice` → `v0.5-tech-tree` → `v0.6-inspection` → `v0.7.1-checkpoint` → `v0.7.3-checkpoint` → `v0.7.5-checkpoint` → **`v0.7.6-checkpoint`**（阶段性检查点）。
+- `v0.7.6-checkpoint` **不是**最终验收/release；只有用户手动/授权浏览器验收通过后才考虑 release tag。
 
 ## 7. 风险
 
@@ -128,18 +129,18 @@ EAP AI Foundations 课程的 Winter Concert AI Project，个人作业。学生�
 | R3 | 指针锁定/浏览器差异 | 操作 | 工程加固 + 键盘转向 fallback；真实用户环境未验证 |
 | R4 | 自动线与玩家抢占/金券边界 | 物品重复/丢失 | 按块事务、下一 tick 重验、唯一金券/守恒测试（core/automation） |
 | R5 | 真人 5 局/教室 fps 未做 | 验收 | **HELD**；不代填、不声称 |
-| R6 | 4–6 分钟 band 未证明 | 设计目标 | 如实记录 lower-bound 3:46/3:03；需要真人数据后再决定是否调整成本/目标 |
+| R6 | 4–6 分钟 band 只有下界模型 | 设计目标 | v0.7.6 下界 normal 4:24.5/fast 3:30.7（fast 余量 0.68 s），**非真人证明**；需要真人数据后再决定是否调整成本/目标 |
 | R7 | 存档迁移破坏旧进度 | 玩家进度 | v1–v6 迁移测试、退款/旧 C3 映射、幂等 normalize、1000-op fuzz |
 | R8 | 浏览器账号安全 | 账号被锁 | **不新建 profile、不 `--user-data-dir`、不自动登录**；默认不启动浏览器 |
 
 ## 8. 课程 4 项交付物状态
 
-1. **最终产品**：`game/the-golden-wrapper.html` 1,446,840 B；代码/静态门禁全绿；**Chrome/Edge 运行验收 HELD**。
-2. **Prompt log**：docs/04 已记录 M1–M3 + v0.7.1–v0.7.5 真实交互；M1/M2 手工修改仍待用户。
+1. **最终产品**：`game/the-golden-wrapper.html` 1,502,397 B；代码/静态门禁全绿；**Chrome/Edge 运行验收 HELD**。
+2. **Prompt log**：docs/04 已记录 M1–M3 + v0.7.1–v0.7.6 真实交互；M1/M2 手工修改仍待用户。
 3. **Design rationale**：**本人撰写**；AI 只做结构/语病检查（不得代写）。
 4. **Presentation**：提纲/排练未完成；现场演示需用户手动打开 build。
 - **人工项**：真人 5 局、教室 fps、M4、M1/M2 手工修改未做；不得代填或声称已验证。
-- 当前合同：[docs/17-v0.7.5-polish-contract.md](17-v0.7.5-polish-contract.md)（规则仍以 [docs/16](16-v0.7.4-contract.md) 为基础）；下一轮提示词 [docs/18](18-next-conversation-prompt-v0.7.6.md)；设计 [docs/03](03-gdd.md)；需求/待办 [docs/06](06-v0.7-revision-backlog.md)；历史 [docs/13](13-history.md)。
+- 当前合同：[docs/19-v0.7.6-contract.md](19-v0.7.6-contract.md)（规则仍以 [docs/16](16-v0.7.4-contract.md) 为基础）；设计 [docs/03](03-gdd.md)；需求/待办 [docs/06](06-v0.7-revision-backlog.md)；历史 [docs/13](13-history.md)。
 
 ## 9. AI 协作方式与诚信边界
 
@@ -153,6 +154,7 @@ EAP AI Foundations 课程的 Winter Concert AI Project，个人作业。学生�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.7.6 | 2026-11-01 | 真实 2×2×2 板条箱/完整开箱框架/前板盖/托盘 72/裸糖自动进托盘/手持探测器/明亮金券/winding 根因（418 三角形）；build 1,502,397 B / `2f32f94c…`；浏览器无关门禁全绿（core 655/0、select 163/0、automation 339/0、interaction 300/300、scene_probe 728/728、static 49/0/0）；balance 下界 PASS；检查点 `v0.7.6-checkpoint`；浏览器 HELD，不 tag |
 | v0.7.5 | 2026-11-01 | 视觉/交互相位：删短传送带，东墙铁窗本体直选；右键托盘拿在手上/铁窗或桌面释放；8 箱可见；开顶巧克力箱；金券箱外安全位；魔法光点+巧克力/箱模型载体，无魔法手；穿模清理；build 1,446,840 B；浏览器无关门禁全绿；浏览器 HELD，不 tag |
 | v0.7.4 | 2026-11-01 | 2 FOIL/块；11 节点；真实库存魔法自动线；save v6；探测器/最后一箱 C3；7.4 m 桌 + 短传送带窗口 + 托盘倾倒回位；手/壳/label/巧克力箱/空箱/倒箱修复；build 1,396,815 B；浏览器无关门禁全绿；balance lower-bound normal 3:46/fast 3:03（band 未达成）；浏览器 HELD，不 tag |
 | v0.7.3 | 2026-10-31 | 右→左桌面流程、东墙传送带舱门、单托盘、长按拆糖、堆叠、撬棍、选中代理、14 节点/C2 156、save v5；浏览器 HELD |

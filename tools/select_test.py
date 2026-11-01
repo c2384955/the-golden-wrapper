@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Pure selection policy test runner for THE GOLDEN WRAPPER (v0.7.4).
+"""Pure selection policy test runner for THE GOLDEN WRAPPER (v0.7.6).
 
 Standard library only on the Python side: it scans `src/core/select.js` for the
-forbidden browser dependencies and the v0.7.4 contract markers, then writes a
+forbidden browser dependencies and the v0.7.6 contract markers, then writes a
 small Node harness to `.tmp/select_test/run.js` and runs it against the real
 `src/core/select.js` (plus the v6 state factories for a few fallback cases).
 
-Coverage (docs/16 §7/§9.4):
+Coverage (docs/16 §7/§9.4 + docs/19 §5.1):
   * select API shape: classify/pick/classifyAll, verdict constants, lookahead
   * kept hit types: crate-pile, crate-box, table-box (long-hold pour),
     table-stack, tray, conveyor (the SHORT belt / window), golden (only while
@@ -15,6 +15,12 @@ Coverage (docs/16 §7/§9.4):
     left-click action)
   * removed types stay ignored: tear-pad, wrapped-chocolate, press,
     pile-chocolate
+  * v0.7.6 crate-box slot presence: ctx.isCrateBoxPresent(crateIndex, boxIndex)
+    is authoritative over the box COUNT, so the 8 physical slots stay takeable
+    after the front slots are taken; the old boxes>boxIndex count heuristic is
+    the fallback only when the callback is absent/undefined; crateClosed and
+    badMapping still win; the presence target also flows through the shell
+    same-crate lookahead
   * classify targets: exposed crate, open-crate box, closed table box ->
     "pour", table stack, unlocked tray, short belt -> "deposit", revealed
     golden -> "golden", detector -> "detector", tech board, table with items
@@ -26,7 +32,10 @@ Coverage (docs/16 §7/§9.4):
   * pick order: first target wins, first blocker stops, ignores are skipped
   * shell same-crate lookahead (frozen v0.7.3 rule): a shell hit does not stop
     the walk while a crate-box proxy of the SAME crate classifies as a target
-    within the lookahead window; otherwise the shell keeps occluding
+    within the lookahead window; otherwise the shell keeps occluding. v0.7.6
+    makes it opt-out: ctx.shellLookahead === false blocks immediately (the real
+    solid open-crate shell must not be transparent, the "透视" bug), while an
+    absent/true flag keeps the legacy behaviour for pure/unit callers
   * instance mappings: crateIndexFromInstance / boxFromOpenInstance /
     stackFromInstance (hit fields win over callbacks)
   * context callbacks and bare-data fallbacks; policy never mutates the hits
@@ -74,6 +83,8 @@ REQUIRED_MARKERS = (
     '"tray"',
     '"occluder"',
     "goldenRevealed",
+    "isCrateBoxPresent",
+    "shellLookahead",
 )
 
 REMOVED_TYPES = ('"tear-pad"', '"wrapped-chocolate"', '"press"', '"pile-chocolate"')
@@ -101,6 +112,24 @@ def build_scan_checks() -> list[tuple]:
     checks.append(("select.js golden hit needs state revealed", 'state === "revealed"' in scan))
     checks.append(("select.js table-box action is pour", 'setTarget(result, "pour")' in scan))
     checks.append(("select.js detector action", 'setTarget(result, "detector")' in scan))
+    # docs/19 §5.1: slot presence is authoritative; the count heuristic is only
+    # the backwards-compatible fallback (and must stay for pure callers).
+    checks.append(("select.js keeps the boxes>boxIndex fallback", "boxes > mapped.boxIndex" in scan))
+    presence_index = scan.find("isCrateBoxPresent")
+    fallback_index = scan.find("boxes > mapped.boxIndex")
+    checks.append(
+        (
+            "select.js checks slot presence before the count fallback",
+            presence_index >= 0 and fallback_index >= 0 and presence_index < fallback_index,
+        )
+    )
+    # docs/19 §5.1: the shell through-lookahead must be opt-out for production.
+    checks.append(
+        (
+            "select.js shell lookahead is opt-out (ctx.shellLookahead === false)",
+            "ctx.shellLookahead === false" in scan and "shellLookaheadEnabled" in scan,
+        )
+    )
     for gone in REMOVED_TYPES:
         checks.append((f"select.js removed v0.7.2 type {gone}", gone not in scan))
     for stale in REMOVED_V073:
@@ -351,6 +380,69 @@ expectBlocker('shell occluder blocks', hit('occluder', { occluderType: 'shell' }
 expectBlocker('empty-box occluder blocks', hit('occluder', { occluderType: 'empty-box' }), fixtureCtx());
 
 // --------------------------------------------------------------------- //
+setGroup('crate-box-presence');
+// v0.7.6 docs/19 §5.1: a crate has 8 PHYSICAL box slots, but data.pile[crate]
+// is only the remaining box COUNT. The rig's slot-presence callback is the
+// truth; the old count>boxIndex heuristic survives as the fallback only.
+function boxPresenceCtx(present, pileCount) {
+  const ctx = fixtureCtx({ isCrateOpen: function () { return true; } });
+  ctx.data.pile[0] = pileCount === undefined ? 6 : pileCount;
+  if (present !== undefined) {
+    ctx.isCrateBoxPresent = function (crateIndex, boxIndex) {
+      return typeof present === 'function' ? present(crateIndex, boxIndex) : present;
+    };
+  }
+  return ctx;
+}
+// The real bug: after taking slots 0,1 the count is 6 but the rear slots exist.
+expectTarget('count 6 with present slot 6 -> takeBox', hit('crate-box', { crateIndex: 0, boxIndex: 6 }), boxPresenceCtx(true));
+expectTarget('count 6 with present slot 7 -> takeBox', hit('crate-box', { crateIndex: 0, boxIndex: 7 }), boxPresenceCtx(true));
+expectTarget('count 6 with present front slot 0 -> takeBox', hit('crate-box', { crateIndex: 0, boxIndex: 0 }), boxPresenceCtx(true));
+eq('present rear slot action is takeBox', select.classify(hit('crate-box', { crateIndex: 0, boxIndex: 6 }), boxPresenceCtx(true)).action, 'takeBox');
+// An already-taken front slot is genuinely absent and must stay blocked.
+const absentFrontCtx = boxPresenceCtx(function (crateIndex, boxIndex) {
+  return !(crateIndex === 0 && (boxIndex === 0 || boxIndex === 1));
+});
+requireReason('absent slot 0 -> boxEmpty', select.classify(hit('crate-box', { crateIndex: 0, boxIndex: 0 }), absentFrontCtx), 'boxEmpty');
+expectTarget('absent slot 0 does not block present slot 6', hit('crate-box', { crateIndex: 0, boxIndex: 6 }), absentFrontCtx);
+// No callback: the frozen count>boxIndex heuristic still applies.
+requireReason('no presence callback -> count fallback blocks slot 6', select.classify(hit('crate-box', { crateIndex: 0, boxIndex: 6 }), boxPresenceCtx(undefined, 6)), 'boxEmpty');
+expectTarget('no presence callback -> count fallback allows slot 5', hit('crate-box', { crateIndex: 0, boxIndex: 5 }), boxPresenceCtx(undefined, 6));
+// A callback that cannot answer (undefined/null) falls back instead of hiding slots.
+requireReason('undefined presence falls back to count', select.classify(hit('crate-box', { crateIndex: 0, boxIndex: 6 }), boxPresenceCtx(function () { return undefined; }, 6)), 'boxEmpty');
+requireReason('null presence falls back to count', select.classify(hit('crate-box', { crateIndex: 0, boxIndex: 6 }), boxPresenceCtx(function () { return null; }, 6)), 'boxEmpty');
+// Frozen pre-checks still win over the presence callback.
+requireReason('presence does not bypass crateClosed', select.classify(hit('crate-box', { crateIndex: 0, boxIndex: 6 }), Object.assign({}, boxPresenceCtx(true), { isCrateOpen: function () { return false; } })), 'crateClosed');
+requireReason('presence does not bypass badMapping', select.classify(hit('crate-box', {}), fixtureCtx({ isCrateBoxPresent: function () { return true; } })), 'badMapping');
+// The callback receives the resolved (crateIndex, boxIndex).
+(function presenceArgs() {
+  const ctx = boxPresenceCtx(true, 8);
+  let seen = null;
+  ctx.isCrateBoxPresent = function (crateIndex, boxIndex) { seen = [crateIndex, boxIndex]; return true; };
+  select.classify(hit('crate-box', { crateIndex: 1, boxIndex: 2 }), ctx);
+  eq('presence callback receives (crateIndex, boxIndex)', seen, [1, 2]);
+})();
+// Shell lookahead uses the same classification, so a present rear slot breaks
+// the shell exactly like a present front slot would.
+(function presenceLookahead() {
+  const ctx = Object.assign({}, fixtureCtx({ isCrateOpen: function () { return true; } }), {
+    isCrateBoxPresent: function () { return true; },
+  });
+  ctx.data.pile[0] = 6;
+  const throughShell = select.pick([
+    hit('occluder', { occluderType: 'shell', crateIndex: 0, distance: 0.9 }),
+    hit('crate-box', { crateIndex: 0, boxIndex: 6, distance: 1.1 }),
+  ], ctx);
+  eq('shell lookahead sees a present rear slot', throughShell.verdict, TARGET);
+  eq('shell lookahead target index', throughShell.index, 1);
+  const absentThroughShell = select.pick([
+    hit('occluder', { occluderType: 'shell', crateIndex: 0, distance: 0.9 }),
+    hit('crate-box', { crateIndex: 0, boxIndex: 6, distance: 1.1 }),
+  ], Object.assign({}, ctx, { isCrateBoxPresent: function () { return false; } }));
+  eq('shell lookahead rejects an absent slot', absentThroughShell.verdict, BLOCKED);
+})();
+
+// --------------------------------------------------------------------- //
 setGroup('classify-ignores');
 expectIgnore('table-stack bad mapping ignored', hit('table-stack', {}), fixtureCtx());
 expectIgnore('stale table-stack ignored', hit('table-stack', { stackId: 4 }), fixtureCtx());
@@ -452,6 +544,32 @@ const shellClipped = select.pick([
   hit('crate-box', { crateIndex: 0, boxIndex: 7, distance: 1.1 }),
 ], Object.assign({}, lookaheadCtx, { data: (function () { const data = { pile: (function () { const pile = new Array(50).fill(8); pile[0] = 3; return pile; })(), openCrates: [0], table: [] }; return data; })() }));
 eq('empty box proxy does not break the shell', shellClipped.verdict, BLOCKED);
+// v0.7.6 docs/19 §5.1: the open crate has a REAL solid shell, so production
+// interaction passes shellLookahead:false and a crate-box behind the shell must
+// never be taken through a wall (the "透视" bug). Absent/true keeps the legacy
+// lookahead for pure/unit callers (all tests above stay unchanged).
+const productionCtx = Object.assign({}, lookaheadCtx, { shellLookahead: false });
+const shellBehindProduction = select.pick([
+  hit('occluder', { occluderType: 'shell', crateIndex: 0, distance: 0.9 }),
+  hit('crate-box', { crateIndex: 0, boxIndex: 2, distance: 1.1 }),
+], productionCtx);
+eq('shellLookahead:false does not look through the shell', shellBehindProduction.verdict, BLOCKED);
+eq('shellLookahead:false stops on the shell hit', shellBehindProduction.index, 0);
+eq('shellLookahead:false never adopts the box behind the shell', shellBehindProduction.target, null);
+eq('shellLookahead:false blocker is the shell occluder', shellBehindProduction.blockedBy && shellBehindProduction.blockedBy.type, 'occluder');
+const frontBoxProduction = select.pick([
+  hit('crate-box', { crateIndex: 0, boxIndex: 2, distance: 0.9 }),
+], productionCtx);
+eq('shellLookahead:false still takes the nearest crate-box', frontBoxProduction.verdict, TARGET);
+eq('shellLookahead:false box action', (frontBoxProduction.target || {}).action, 'takeBox');
+eq('shellLookahead:true keeps the legacy lookahead', select.pick([
+  hit('occluder', { occluderType: 'shell', crateIndex: 0, distance: 0.9 }),
+  hit('crate-box', { crateIndex: 0, boxIndex: 2, distance: 1.1 }),
+], Object.assign({}, lookaheadCtx, { shellLookahead: true })).verdict, TARGET);
+eq('shellLookahead:false keeps non-shell blocker semantics', select.pick([
+  hit('occluder', { occluderType: 'empty-box', crateIndex: 0, distance: 0.9 }),
+  hit('crate-box', { crateIndex: 0, boxIndex: 2, distance: 1.1 }),
+], productionCtx).verdict, BLOCKED);
 
 // --------------------------------------------------------------------- //
 setGroup('instance-mapping');
@@ -566,7 +684,7 @@ def print_checks(title: str, checks: list[tuple], verbose: bool) -> tuple[int, i
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run the v0.7.4 pure selection policy tests.")
+    parser = argparse.ArgumentParser(description="Run the v0.7.6 pure selection policy tests.")
     parser.add_argument("--node", default=None, help="path to the Node executable (default: found on PATH)")
     parser.add_argument("--verbose", action="store_true", help="print every passing check")
     args = parser.parse_args(argv)
@@ -635,7 +753,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[select_test] node policy: {js_pass} pass / {js_fail} fail across {len(groups)} groups")
     print(f"[select_test] TOTAL: {total_pass} pass / {total_fail} fail")
     if total_fail == 0:
-        print("[select_test] PASS - v0.7.4 selection policy matches docs/16 §7/§9.4")
+        print("[select_test] PASS - v0.7.6 selection policy matches docs/16 §7/§9.4 + docs/19 §5.1")
         return 0
     print("[select_test] FAIL - see failing checks above", file=sys.stderr)
     return 1

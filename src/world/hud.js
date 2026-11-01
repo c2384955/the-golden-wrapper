@@ -12,6 +12,11 @@
  *     autoPaused / goldenReveal / detectorInstalled;
  *   - hand/tray/sugar lines are unchanged.
  *
+ * docs/19 §5.3 (v0.7.6): #hud-detector is a HAND-ONLY line — visible only while
+ * GW.interaction.getDetectorHeld() is true, refreshed every frame from
+ * world.magic.getDetectorHint() with COPY.detector.hint ({arrow}/{range}).
+ * GW.hud.getDetectorText() exposes the line for QA.  Still no new buttons.
+ *
  * The shell owns the crosshair ring markup/CSS (#crosshair-ring /
  * #crosshair-ring-progress); this module only writes the SVG dash offset and the
  * .active class.  Text stays COPY-driven; no new DOM elements or buttons.
@@ -21,7 +26,7 @@
   GW.hud = GW.hud || {};
   const COPY = GW.COPY;
   const T = GW.TUNING;
-  const TRAY_CAPACITY = (T.layout && T.layout.tray && T.layout.tray.capacity) || 24;
+  const TRAY_CAPACITY = (T.layout && T.layout.tray && T.layout.tray.capacity) || 72;
   const CHALLENGE1_BARS = typeof T.challenge1Bars === "number" ? T.challenge1Bars : 15;
   const CHALLENGE2_NODES =
     (Array.isArray(T.challenge2Nodes) && T.challenge2Nodes.length
@@ -42,6 +47,7 @@
   let lastAutoText = "";
   let toastTimer = 0;
   let unwrapRatio = 0;
+  let lastDetectorText = "";
 
   function el(id) {
     return document.getElementById(id);
@@ -122,6 +128,7 @@
       rate: el("hud-rate"),
       hand: el("hud-hand"),
       tray: el("hud-tray"),
+      detector: el("hud-detector"),
       challengeTitle: el("hud-challenge-title"),
       challengeProgress: el("hud-challenge-progress"),
       time: el("hud-time-value"),
@@ -146,6 +153,7 @@
     lastFoil = 0;
     foilPrimed = false;
     lastAutoText = "";
+    lastDetectorText = "";
   };
 
   GW.hud.setVisible = function setVisible(visible) {
@@ -283,6 +291,86 @@
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Carried detector line (docs/19 §5.3): #hud-detector is HAND-ONLY and shows
+  // the live COPY.detector.hint template with world.magic's arrow/range.  The
+  // line is refreshed every frame while held and hidden otherwise.
+  // ---------------------------------------------------------------------------
+
+  function detectorHeldNow() {
+    const interaction = GW.interaction;
+    if (interaction && typeof interaction.getDetectorHeld === "function") {
+      try {
+        return !!interaction.getDetectorHeld();
+      } catch (error) {
+        // fall through to magic
+      }
+    }
+    const magic = GW.world && GW.world.magic;
+    if (magic && typeof magic.isDetectorCarried === "function") {
+      try {
+        return !!magic.isDetectorCarried();
+      } catch (error) {
+        // fall through
+      }
+    }
+    if (magic && typeof magic.getDetectorState === "function") {
+      try {
+        const value = magic.getDetectorState();
+        return !!(value && value.carried);
+      } catch (error) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  function detectorHintNow(state) {
+    const magic = GW.world && GW.world.magic;
+    if (!magic || typeof magic.getDetectorHint !== "function") return null;
+    let player = null;
+    if (GW.interaction && typeof GW.interaction.getPlayer === "function") {
+      try {
+        player = GW.interaction.getPlayer();
+      } catch (error) {
+        player = null;
+      }
+    }
+    try {
+      return magic.getDetectorHint(state, player) || null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function detectorLineText(state) {
+    const copy = (COPY && COPY.detector) || {};
+    const hint = detectorHintNow(state);
+    if (!hint || hint.available === false) return copy.noSignal || "DETECTOR · NO SIGNAL";
+    const template = copy.hint || "DETECTOR · {arrow} · {range}";
+    const arrow = typeof hint.arrow === "string" && hint.arrow ? hint.arrow : "·";
+    let range = typeof hint.range === "string" && hint.range ? hint.range : "";
+    if (!range && typeof hint.near === "boolean") range = hint.near ? copy.near || "NEAR" : copy.far || "FAR";
+    if (!range && typeof hint.distance === "number") range = hint.distance <= 3 ? copy.near || "NEAR" : copy.far || "FAR";
+    if (!range) range = copy.far || "FAR";
+    return template.replace("{arrow}", arrow).replace("{range}", range);
+  }
+
+  function updateDetectorLine(state) {
+    if (!elements) return;
+    const node = elements.detector;
+    if (!detectorHeldNow()) {
+      lastDetectorText = "";
+      if (node && !node.hidden) node.hidden = true;
+      return;
+    }
+    const text = detectorLineText(state);
+    lastDetectorText = text;
+    if (!node) return;
+    node.hidden = false;
+    setText(node, text);
+  }
+
   function updateFoilFlash(data, nowMs) {
     if (elements.flash) {
       elements.flash.style.opacity = nowMs < flashUntil ? "1" : "0";
@@ -386,6 +474,7 @@
     lastAutoText = autoText;
     setText(elements.rate, autoText);
     updateHandAndTray(state, derived);
+    updateDetectorLine(state);
 
     const challengeName = readChallengeName(data.challenge);
     setText(
@@ -494,5 +583,9 @@
   };
   GW.hud.getChallengeProgressText = function getChallengeProgressText() {
     return elements && elements.challengeProgress ? elements.challengeProgress.textContent : "";
+  };
+  // docs/19 §5.3/§6: text of the #hud-detector line ("" while not carried).
+  GW.hud.getDetectorText = function getDetectorText() {
+    return lastDetectorText;
   };
 })();

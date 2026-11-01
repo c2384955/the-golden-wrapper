@@ -1,5 +1,5 @@
 /* OWNER: core-rules (rules) - pure crosshair hit classification / pick policy
- * (v0.7.4).
+ * (v0.7.6).
  *
  * Contract docs/16 §7/§9.4: interaction walks the nearest-first raycast hits
  * and asks this pure module which hit wins:
@@ -8,16 +8,29 @@
  *     EXCEPT the shell same-crate lookahead below;
  *   - "ignore" hits are skipped (stale / pouring / invalid-proxy instances).
  *
+ * v0.7.6 fix (docs/19 §5.1/§5.2): a crate holds 8 physical box slots but
+ * data.pile[crate] is only the remaining box COUNT, not a high-water slot
+ * index. The old `boxes > boxIndex` rule therefore hid rear slots once the
+ * front slots were taken (a crate with 6 boxes left still has slots 6,7). A
+ * "crate-box" hit now prefers the rig's real slot-presence callback
+ * ctx.isCrateBoxPresent(crateIndex, boxIndex) when the caller supplies it, so
+ * every remaining slot stays takeable; without the callback the old count
+ * heuristic stays as the backwards-compatible fallback for pure/unit callers.
+ *
  * v0.7.4 types: crate-pile, crate-box, table-box (long-hold pour), table-stack,
  * tray, conveyor (the SHORT belt / window), golden (only while revealed),
  * detector (the fixed desk prop: prompt-only, no left-click action), tech-board,
  * table, occluder. Removed: tear-pad, wrapped-chocolate, press, pile-chocolate.
  *
- * Shell lookahead (docs/14 §6, unchanged): when the nearest hit is the open-shell
- * occluder of crate C, and a later crate-box proxy of the SAME crate C
- * classifies as a target within the lookahead window, that box wins. Otherwise
- * the shell keeps occluding. This is the frozen fix for "right-click always
- * picks the inner crate instead of the box inside the opened crate".
+ * Shell lookahead (docs/14 §6): when the nearest hit is the open-shell occluder
+ * of crate C, and a later crate-box proxy of the SAME crate C classifies as a
+ * target within the lookahead window, that box wins (the legacy fake-shell fix
+ * for "right-click always picks the inner crate instead of the box inside the
+ * opened crate"). v0.7.6 (docs/19 §5.1) makes the open crate REAL: a solid
+ * back/side shell must never be transparent to a box behind it (the "透视"
+ * complaint), so pick() runs the lookahead only when ctx.shellLookahead is not
+ * explicitly false. Absent flag = legacy true for pure/unit callers and
+ * backward compatibility; production interaction passes shellLookahead:false.
  *
  * No THREE / DOM / window: hits are plain objects supplied by interaction and
  * every rig mapping is either already resolved on the hit or passed through a
@@ -31,7 +44,10 @@
  *   { state, data, derived, hand, handCount, handItems, handCapacity,
  *     trayUnlocked, trayCount, golden: {state}, goldenRevealed,
  *     stackCount(stackId), stackExists(stackId), stackAt(stackId),
- *     isExposed(index), isCrateOpen(index), isSlotPouring(slot), pouring,
+ *     isExposed(index), isCrateOpen(index), isCrateBoxPresent(crateIndex, boxIndex),
+ *     isSlotPouring(slot), pouring,
+ *     shellLookahead (boolean: false disables the legacy shell through-lookahead,
+ *                     absent/true keeps it; production passes false),
  *     crateIndexFromInstance(id), boxFromOpenInstance(id),
  *     stackFromInstance(id), detectorAvailable(), has(nodeId), phase }
  *
@@ -361,6 +377,15 @@
         const pile = data && Array.isArray(data.pile) ? data.pile : null;
         const boxes = pile ? Math.max(0, Math.floor(Number(pile[mapped.crateIndex]) || 0)) : 0;
         if (!open) return setBlocker(result, "crateClosed");
+        // docs/19 §5.1: `boxes` is a COUNT, not a high-water slot index. Prefer
+        // the rig's physical-slot truth; only fall back to the old count rule
+        // when the callback is absent (or returns undefined/null) so pure
+        // callers and older tests keep working.
+        const present = isObject(ctx) && typeof ctx.isCrateBoxPresent === "function"
+          ? callOr(ctx.isCrateBoxPresent, null, [mapped.crateIndex, mapped.boxIndex])
+          : null;
+        if (present === false) return setBlocker(result, "boxEmpty");
+        if (present === true) return setTarget(result, "takeBox");
         if (!(boxes > mapped.boxIndex)) return setBlocker(result, "boxEmpty");
         return setTarget(result, "takeBox");
       }
@@ -427,6 +452,13 @@
     return occluderTypeOf(hit) === "shell";
   }
 
+  // v0.7.6 (docs/19 §5.1): the open crate now has a real solid shell, so
+  // production must not look a box through a wall. The flag is opt-out only:
+  // absent/true keeps the legacy lookahead (pure/unit callers), false blocks.
+  function shellLookaheadEnabled(ctx) {
+    return !(isObject(ctx) && ctx.shellLookahead === false);
+  }
+
   // docs/14 §6: a shell hit does not stop the walk while a same-crate box proxy
   // is still ahead in the window; otherwise the shell keeps occluding.
   function shellLookaheadIndex(hits, startIndex, hit, ctx) {
@@ -481,7 +513,7 @@
       const result = classify(hit, ctx);
       if (result.verdict === TARGET) return targetResult(index, hit, result);
       if (result.verdict === BLOCKER) {
-        if (isShellBlocker(hit, result)) {
+        if (shellLookaheadEnabled(ctx) && isShellBlocker(hit, result)) {
           const boxIndex = shellLookaheadIndex(hits, index, hit, ctx);
           if (boxIndex >= 0) {
             const boxHit = hits[boxIndex];

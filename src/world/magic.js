@@ -9,13 +9,21 @@
  *            bare chocolate to the output stack / tray;
  *   stage 3  bare-chocolate carrier flies from stack/tray to the iron window
  *            mouth and vanishes into the hatch.
- * Stage 2 and 3 run concurrently on a small carrier pool. The foil detector is
- * unchanged: fixed brass/glass/Canvas-dial prop at (2.65, 0.15) with exactly
- * ONE raycast target (invisible proxy, userData.type="detector").
+ * Stage 2 and 3 run concurrently on a small carrier pool.
+ *
+ * v0.7.6 (docs/19 §5.3): the SAME foil-detector group is now hand-held. On the
+ * table it keeps the frozen brass/glass/Canvas-dial prop at (2.65, 0.15) with
+ * exactly ONE raycast target (invisible proxy, userData.type="detector");
+ * setDetectorCarry(state, true) reuses that group as a held prop in the lower
+ * right of the view (camera-space (0.34,-0.30,-0.62), dial facing the camera,
+ * screen-relative needle from the core golden hint), hides the table proxy and
+ * removes it from getInteractables(); stowing eases it back in 220 ms and
+ * restores the proxy. No duplicate model, no extra draw call, no save fields.
  *
  * Public API (frozen): init / reset / update / getState / isBusy /
  * getInteractables / getDetectorHint / getDetectorState / setAutomation /
  * onNodeBought / setActionTimeScale / isInitialized / isBuilt / NODES.
+ * v0.7.6 additions: setDetectorCarry(state, carried) / isDetectorCarried().
  */
 (() => {
   const GW = window.GW;
@@ -52,6 +60,24 @@
   const num = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const isObject = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+  const smoothstep = (value) => {
+    const t = clamp(value, 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  /* v0.7.6 (docs/19 §5.3) handheld pose: position = camera.position +
+   * camera.quaternion * CARRY_OFFSET (camera looks down -z); orientation =
+   * camera.quaternion * dialQuat^-1 so the dial normal points AT the camera and
+   * the dial +y stays screen-up. 240 ms lift / 220 ms stow (docs/19 §4).
+   * The Lead tuned the pose after the audit render: the first literal
+   * (0.34,-0.30,-0.62) put the dial centre on the bottom frame edge, and the
+   * raised variant still projected the base 0.21 NDC below the frame. This
+   * lower-right pose (0.791 m from the eye) keeps every detector vertex inside
+   * the fov-70 / 16:9 frame while remaining a hand-held tool. */
+  const CARRY_OFFSET = { x: 0.28, y: -0.12, z: -0.73 };
+  const TIMINGS = TUNING.timings || {};
+  const CARRY_MS = num(TIMINGS.detectorCarryMs, 240);
+  const STOW_MS = num(TIMINGS.detectorStowMs, 220);
+  const IDENTITY_QUAT = { x: 0, y: 0, z: 0, w: 1 };
 
   const M = {
     built: false, scene: null, elapsed: 0,
@@ -62,11 +88,25 @@
     boxCarrier: null, cocoaCarriers: [], sparks: [], sparkSerial: 0,
     stackCache: Object.create(null), counts: { motes: 0, trails: 0 },
     lastInfo: null,
-    detector: { group: null, proxy: null, glassMesh: null, needlePivot: null, dialQuat: null, needleAngle: 0, targetBearing: 0, hasTarget: false, sparkUntil: 0 },
+    detector: {
+      group: null, proxy: null, glassMesh: null, dialMesh: null, needlePivot: null, dialQuat: null, dialQuatInv: null,
+      needleMesh: null, needleMaterial: null, needleAngle: 0, needleScreenAngle: 0,
+      targetBearing: 0, targetDistance: null, targetKnown: false, hasTarget: false, sparkUntil: 0,
+      /* v0.7.6 carry state (never saved): carried/mode + lift/stow blends. */
+      carried: false, mode: "table", carryT: 0, carryBlend: 0, carrySettled: false,
+      stowT: 0, stowBlend: 0, carryFrom: null, stowFrom: null, tablePose: null,
+      carryPose: { x: CARRY_OFFSET.x, y: CARRY_OFFSET.y, z: CARRY_OFFSET.z },
+      heldQuat: null,
+    },
   };
   const dummy = new THREE.Object3D();
   const colorScratch = new THREE.Color();
   const quatScratch = new THREE.Quaternion();
+  const quatScratchB = new THREE.Quaternion();
+  const quatScratchC = new THREE.Quaternion();
+  const eulerScratch = new THREE.Euler();
+  const cameraPosScratch = new THREE.Vector3();
+  const carryPosScratch = new THREE.Vector3();
   const zAxis = new THREE.Vector3(0, 0, 1);
 
   /* ------------------------- procedural helpers ------------------------------ */
@@ -280,6 +320,75 @@
     }
     return { x: num(position.x, 0.9), y: num(position.y, 1.6), z: num(position.z, -1.9), yaw: num(yaw, Math.PI) };
   }
+  /* ----------------------- v0.7.6 camera / hand pose ------------------------- */
+  /* The carried detector follows the LIVE world camera (GW.world.camera), the
+   * same source drag.js uses for the tray hand-carry pose.  View yaw/pitch are
+   * canonically mirrored by interaction.applyView -> GW.world.setView. */
+  function cameraWorld() {
+    const cam = GW.world && GW.world.camera;
+    return cam && isObject(cam.position) ? cam : null;
+  }
+  function cameraQuaternion(cam, target) {
+    const source = cam || cameraWorld();
+    if (source && source.quaternion && typeof source.quaternion.copy === "function") {
+      target.copy(source.quaternion);
+      return target;
+    }
+    let view = null;
+    if (GW.world && typeof GW.world.getView === "function") {
+      try { view = GW.world.getView(); } catch (error) { view = null; }
+    }
+    eulerScratch.set(num(view && view.pitch, 0), num(view && view.yaw, Math.PI), 0, "YXZ");
+    target.setFromEuler(eulerScratch);
+    return target;
+  }
+  /* Player pose handed to core.golden.hint so the carried needle bearing is the
+   * same screen-relative bearing the HUD arrow uses. */
+  function cameraPoseForHint(cam) {
+    const source = cam || cameraWorld();
+    if (!source) return playerPose(null);
+    const quaternion = cameraQuaternion(source, quatScratchC);
+    eulerScratch.setFromQuaternion(quaternion, "YXZ");
+    return {
+      x: num(source.position.x, 0.9),
+      y: num(source.position.y, 1.6),
+      z: num(source.position.z, -1.9),
+      yaw: num(eulerScratch.y, playerPose(null).yaw),
+    };
+  }
+  /* Lower-right carried pose: writes the target world position/quaternion into
+   * the supplied vectors (both are module scratch objects in updateDetector). */
+  function handTargetPose(cam, positionTarget, quaternionTarget) {
+    const source = cam || cameraWorld();
+    if (!source || !positionTarget || !quaternionTarget || !M.detector.dialQuatInv) return false;
+    const quaternion = cameraQuaternion(source, quatScratchB);
+    const motion = M.reduceMotion ? 0 : 1;
+    carryPosScratch.set(
+      CARRY_OFFSET.x + Math.sin(M.elapsed * 1.7) * 0.008 * motion,
+      CARRY_OFFSET.y + Math.sin(M.elapsed * 2.3) * 0.01 * motion,
+      CARRY_OFFSET.z
+    ).applyQuaternion(quaternion);
+    positionTarget.copy(source.position).add(carryPosScratch);
+    /* dial normal -> camera; dial +y -> screen +y (docs/19 §5.3). */
+    quaternionTarget.copy(quaternion).multiply(M.detector.dialQuatInv);
+    return true;
+  }
+  function detectorPoseSnapshot(object) {
+    if (!object) return null;
+    return {
+      position: { x: object.position.x, y: object.position.y, z: object.position.z },
+      quaternion: { x: object.quaternion.x, y: object.quaternion.y, z: object.quaternion.z, w: object.quaternion.w },
+    };
+  }
+  function applyDetectorTablePose() {
+    const detector = M.detector;
+    const table = detector.tablePose;
+    if (!detector.group || !table) return;
+    detector.group.position.set(table.x, table.y, table.z);
+    detector.group.quaternion.set(IDENTITY_QUAT.x, IDENTITY_QUAT.y, IDENTITY_QUAT.z, IDENTITY_QUAT.w);
+    detector.group.visible = !!M.flags.detector;
+  }
+
   function bearingTo(eye, target) {
     const dx = target.x - eye.x;
     const dz = target.z - eye.z;
@@ -474,7 +583,16 @@
     pivot.add(cap);
     group.add(pivot);
     M.scene.add(group);
-    Object.assign(M.detector, { group, glassMesh, needlePivot: pivot, dialQuat });
+    Object.assign(M.detector, {
+      group, glassMesh, dialMesh, needlePivot: pivot, dialQuat,
+      /* v0.7.6: inverse dial frame for the carried "dial faces the camera"
+       * orientation, needle material for the NEAR glow, and the frozen table
+       * pose the stow animation eases back to (same group, reused model). */
+      dialQuatInv: new THREE.Quaternion().copy(dialQuat).invert(),
+      needleMesh: needle,
+      needleMaterial: needle.material,
+      tablePose: { x: spot.x, y: top, z: spot.z, position: { x: spot.x, y: top, z: spot.z }, quaternion: { x: 0, y: 0, z: 0, w: 1 } },
+    });
     const proxy = mesh(boxGeo(0.34, 0.24, 0.3), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, visible: false }), "detectorTarget");
     proxy.position.set(spot.x, top + 0.13, spot.z);
     Object.assign(proxy.userData, { type: "detector", id: "detector", kind: "detector", draggable: false });
@@ -753,18 +871,62 @@
   }
 
   /* -------------------------------- per-frame -------------------------------- */
-  function updateDetector(dt, state) {
+  /* v0.7.6 (docs/19 §5.3) detector modes:
+   *   table    frozen desk prop at (2.65,0.15); needle = world compass bearing.
+   *   carrying lift animation from the table pose into the hand pose (240 ms).
+   *   hand     held lower-right of the view; dial faces the camera.
+   *   stowing  220 ms ease back to the exact table pose, then proxy restored.
+   * `needleAngle` is the frozen contract value (carried: -hint.bearing);
+   * `needleScreenAngle` is the rendered dial angle clockwise from screen-up, so
+   * the needle reads the same direction as the HUD arrow. */
+  function updateNeedleGlow(near) {
     const detector = M.detector;
-    if (!detector.group) return;
-    const installed = M.flags.detector;
-    detector.group.visible = installed;
-    if (detector.proxy) {
-      detector.proxy.visible = installed;
-      detector.proxy.userData.draggable = false;
+    if (detector.glassMesh && detector.glassMesh.material) {
+      detector.glassMesh.material.opacity = 0.14 + Math.max(0, Math.sin(M.elapsed * 4.2)) * 0.06 +
+        (M.elapsed < detector.sparkUntil ? 0.08 : 0) + (near ? 0.06 : 0);
     }
-    if (!installed) { detector.needleAngle = 0; detector.hasTarget = false; return; }
+    if (detector.needleMaterial && detector.needleMaterial.color) {
+      detector.needleMaterial.color.setHex(near ? 0xff8a5f : 0xff5a3c);
+    }
+  }
+  function applyNeedleRotation() {
+    const detector = M.detector;
+    if (!detector.needlePivot || !detector.dialQuat) return;
+    quatScratch.setFromAxisAngle(zAxis, -detector.needleScreenAngle);
+    detector.needlePivot.quaternion.copy(detector.dialQuat).multiply(quatScratch);
+  }
+  /* Screen-relative 8-direction arrow bearing is the source of truth; no target
+   * -> slow idle swing (docs/19 §5.3). */
+  function updateCarriedNeedle(dt, state, snap) {
+    const detector = M.detector;
+    const hint = getDetectorHint(state, cameraPoseForHint());
+    const known = !!(hint && hint.known === true && Number.isFinite(Number(hint.bearing)));
+    const bearing = known ? Number(hint.bearing) : 0;
+    detector.targetKnown = known;
+    detector.hasTarget = known;
+    detector.targetBearing = known ? bearing : hint && Number.isFinite(Number(hint.bearing)) ? Number(hint.bearing) : 0;
+    detector.targetDistance = known && Number.isFinite(Number(hint.distance)) ? Number(hint.distance) : null;
+    const idle = Math.sin(M.elapsed * 0.9) * 0.45;
+    let desired = known ? bearing : idle;
+    if (snap) {
+      detector.needleScreenAngle = desired;
+    } else {
+      let delta = desired - detector.needleScreenAngle;
+      while (delta > Math.PI) delta -= Math.PI * 2;
+      while (delta < -Math.PI) delta += Math.PI * 2;
+      detector.needleScreenAngle += delta * Math.min(1, dt * 12);
+    }
+    detector.needleAngle = -detector.needleScreenAngle;
+    updateNeedleGlow(known && detector.targetDistance !== null && detector.targetDistance <= NEAR_METERS);
+    applyNeedleRotation();
+  }
+  /* Desktop behaviour is unchanged: needle = world compass bearing to the golden
+   * target with the historical -needleAngle dial rotation, glass pulse. */
+  function updateTableNeedle(dt, state) {
+    const detector = M.detector;
     const target = goldenTarget(state);
     detector.hasTarget = !!target;
+    detector.targetKnown = !!target;
     const spot = detectorSpot();
     const targetBearing = target ? Math.atan2(target.x - spot.x, -(target.z - spot.z)) : Math.sin(M.elapsed * 0.7) * 1.1;
     let delta = targetBearing - detector.needleAngle;
@@ -772,13 +934,116 @@
     while (delta < -Math.PI) delta += Math.PI * 2;
     detector.needleAngle += delta * Math.min(1, dt * 7);
     detector.targetBearing = targetBearing;
-    if (detector.needlePivot && detector.dialQuat) {
-      quatScratch.setFromAxisAngle(zAxis, -detector.needleAngle);
-      detector.needlePivot.quaternion.copy(detector.dialQuat).multiply(quatScratch);
+    detector.needleScreenAngle = detector.needleAngle;
+    if (target) {
+      const eye = cameraPoseForHint();
+      detector.targetDistance = Math.hypot(target.x - eye.x, target.z - eye.z);
+    } else {
+      detector.targetDistance = null;
     }
-    if (detector.glassMesh && detector.glassMesh.material) {
-      detector.glassMesh.material.opacity = 0.14 + Math.max(0, Math.sin(M.elapsed * 4.2)) * 0.06 + (M.elapsed < detector.sparkUntil ? 0.08 : 0);
+    updateNeedleGlow(false);
+    applyNeedleRotation();
+  }
+  function hideDetectorVisual() {
+    const detector = M.detector;
+    if (detector.group) detector.group.visible = false;
+    if (detector.proxy) detector.proxy.visible = false;
+  }
+  function updateDetector(dt, state) {
+    const detector = M.detector;
+    if (!detector.group) return;
+    if (detector.proxy) detector.proxy.userData.draggable = false;
+    if (!M.flags.detector) {
+      /* Not bought (or reset to a state without t3-detector): no model, no proxy,
+       * and any carried/stow animation is dropped back onto the frozen table
+       * pose so a later purchase starts clean. */
+      detector.carried = false;
+      detector.mode = "table";
+      detector.carryT = 0; detector.carryBlend = 0; detector.carrySettled = false;
+      detector.stowT = 0; detector.stowBlend = 0; detector.carryFrom = null; detector.stowFrom = null;
+      detector.needleAngle = 0; detector.needleScreenAngle = 0;
+      detector.targetBearing = 0; detector.targetDistance = null; detector.targetKnown = false; detector.hasTarget = false;
+      applyDetectorTablePose();
+      hideDetectorVisual();
+      return;
     }
+    if (detector.carried) {
+      const camera = cameraWorld();
+      const handPosition = cameraPosScratch;
+      const handQuaternion = quatScratchB;
+      if (!handTargetPose(camera, handPosition, handQuaternion)) {
+        /* Camera-less harness fallback: return to the frozen table pose. */
+        detector.carried = false;
+        detector.mode = "table";
+        applyDetectorTablePose();
+        if (detector.proxy) detector.proxy.visible = true;
+        updateTableNeedle(dt, state);
+        return;
+      }
+      detector.carryT += dt;
+      detector.carryBlend = clamp(detector.carryT / Math.max(0.001, CARRY_MS / 1000), 0, 1);
+      const blend = smoothstep(detector.carryBlend);
+      const from = detector.carryFrom;
+      const settling = detector.carryBlend >= 1 && !detector.carrySettled;
+      if (blend >= 1 || !from) {
+        detector.group.position.copy(handPosition);
+        detector.group.quaternion.copy(handQuaternion);
+      } else {
+        detector.group.position.set(
+          from.position.x + (handPosition.x - from.position.x) * blend,
+          from.position.y + (handPosition.y - from.position.y) * blend,
+          from.position.z + (handPosition.z - from.position.z) * blend
+        );
+        quatScratch.set(from.quaternion.x, from.quaternion.y, from.quaternion.z, from.quaternion.w);
+        detector.group.quaternion.copy(quatScratch).slerp(handQuaternion, blend);
+      }
+      detector.carrySettled = detector.carryBlend >= 1;
+      detector.mode = detector.carrySettled ? "hand" : "carrying";
+      /* contract §5.3 fact: the carried dial-facing world orientation. */
+      detector.heldQuat = {
+        x: handQuaternion.x, y: handQuaternion.y, z: handQuaternion.z, w: handQuaternion.w,
+      };
+      detector.group.visible = true;
+      if (detector.proxy) detector.proxy.visible = false;
+      /* The needle locks onto the hint bearing as soon as the lift completes
+       * (snap), then tracks smoothly every frame. */
+      updateCarriedNeedle(dt, state, settling);
+      return;
+    }
+    if (detector.mode === "stowing") {
+      detector.stowT += dt;
+      detector.stowBlend = clamp(detector.stowT / Math.max(0.001, STOW_MS / 1000), 0, 1);
+      const blend = smoothstep(detector.stowBlend);
+      const from = detector.stowFrom || detectorPoseSnapshot(detector.group);
+      const table = detector.tablePose || { x: detectorSpot().x, y: tableTop(), z: detectorSpot().z };
+      if (from) {
+        detector.group.position.set(
+          from.position.x + (table.x - from.position.x) * blend,
+          from.position.y + (table.y - from.position.y) * blend,
+          from.position.z + (table.z - from.position.z) * blend
+        );
+        quatScratch.set(from.quaternion.x, from.quaternion.y, from.quaternion.z, from.quaternion.w);
+        quatScratchB.set(IDENTITY_QUAT.x, IDENTITY_QUAT.y, IDENTITY_QUAT.z, IDENTITY_QUAT.w);
+        detector.group.quaternion.copy(quatScratch).slerp(quatScratchB, blend);
+      }
+      detector.group.visible = true;
+      if (detector.proxy) detector.proxy.visible = false;
+      updateCarriedNeedle(dt, state, false);
+      if (detector.stowBlend >= 1) {
+        detector.mode = "table";
+        detector.carryFrom = null;
+        detector.stowFrom = null;
+        detector.carryT = 0; detector.carryBlend = 0; detector.carrySettled = false;
+        detector.stowT = 0; detector.stowBlend = 0;
+        applyDetectorTablePose();
+        if (detector.proxy) detector.proxy.visible = true;
+        detector.heldQuat = null;
+      }
+      return;
+    }
+    detector.group.visible = true;
+    if (detector.proxy) detector.proxy.visible = true;
+    updateTableNeedle(dt, state);
   }
   function ambientMotes(state) {
     const entries = [];
@@ -832,7 +1097,7 @@
         target.z + Math.sin(t * 0.9 + phase) * 0.09,
       ], () => 0xffd76a);
     }
-    if (M.flags.detector) {
+    if (M.flags.detector && !M.detector.carried && M.detector.mode !== "stowing") {
       const spot = detectorSpot();
       addSet(3, 2.1, (phase) => [
         spot.x + Math.cos(t * 0.8 * motion + phase) * 0.18,
@@ -883,9 +1148,18 @@
     M.stackCache = Object.create(null);
     M.lastInfo = null;
     syncFlags(state);
-    Object.assign(M.detector, { needleAngle: 0, hasTarget: false, sparkUntil: 0 });
+    Object.assign(M.detector, {
+      needleAngle: 0, needleScreenAngle: 0, targetBearing: 0, targetDistance: null,
+      targetKnown: false, hasTarget: false, sparkUntil: 0,
+      /* v0.7.6: reset/pause/CONTINUE always put the detector back on the table
+       * (cleared carry/stow state; no save field exists for either). */
+      carried: false, mode: "table", carryT: 0, carryBlend: 0, carrySettled: false,
+      stowT: 0, stowBlend: 0, carryFrom: null, stowFrom: null, heldQuat: null,
+    });
+    applyDetectorTablePose();
     if (M.detector.group) M.detector.group.visible = !!M.flags.detector;
     if (M.detector.proxy) M.detector.proxy.visible = !!M.flags.detector;
+    if (M.detector.needleMaterial && M.detector.needleMaterial.color) M.detector.needleMaterial.color.setHex(0xff5a3c);
     for (const pool of [M.motes, M.trails]) {
       if (!pool) continue;
       pool.count = 0;
@@ -917,9 +1191,55 @@
     M.counts.motes = writeParticles(M.motes, composed.motes);
     M.counts.trails = writeParticles(M.trails, composed.trails);
   }
+  /* v0.7.6 (docs/19 §5.3): reusable handheld detector.
+   * setDetectorCarry(state, true)  -> hide the table proxy, lift the SAME group
+   *                                   into the lower-right hand pose (240 ms);
+   * setDetectorCarry(state, false) -> 220 ms stow back to the frozen table pose,
+   *                                   then restore the raycast proxy.
+   * Returns {ok, carried, reason?}; refuses when t3-detector is not owned. The
+   * detector never occupies hand capacity and never writes a save field. */
+  function setDetectorCarry(state, carried) {
+    if (!M.detector.group) init(M.scene || (GW.world && GW.world.scene) || null);
+    if (!M.detector.group) return { ok: false, carried: false, reason: "notBuilt" };
+    syncFlags(state);
+    const detector = M.detector;
+    if (!M.flags.detector) return { ok: false, carried: false, reason: "notOwned" };
+    const want = !!carried;
+    if (want === detector.carried && detector.mode !== "stowing") return { ok: true, carried: want };
+    if (want) {
+      detector.carried = true;
+      detector.mode = "carrying";
+      detector.carryFrom = detectorPoseSnapshot(detector.group);
+      detector.carryT = 0;
+      detector.carryBlend = 0;
+      detector.carrySettled = false;
+      detector.stowT = 0;
+      detector.stowBlend = 0;
+      detector.stowFrom = null;
+      detector.group.visible = true;
+      if (detector.proxy) detector.proxy.visible = false;
+      return { ok: true, carried: true };
+    }
+    detector.carried = false;
+    detector.mode = "stowing";
+    detector.stowFrom = detectorPoseSnapshot(detector.group);
+    detector.stowT = 0;
+    detector.stowBlend = 0;
+    detector.carryT = 0;
+    detector.carryBlend = 0;
+    detector.carrySettled = false;
+    if (detector.proxy) detector.proxy.visible = false;
+    return { ok: true, carried: false };
+  }
+  function isDetectorCarried() {
+    return !!M.detector.carried;
+  }
   function getInteractables() {
     const proxy = M.detector.proxy;
-    return proxy && M.flags.detector ? [proxy] : [];
+    if (!proxy || !M.flags.detector) return [];
+    /* Carried (or mid-stow) -> the table proxy is hidden AND not raycastable. */
+    if (M.detector.carried || M.detector.mode === "stowing") return [];
+    return [proxy];
   }
   function getDetectorHint(state, player) {
     const data = dataOf(state);
@@ -955,18 +1275,77 @@
   function getDetectorState() {
     const spot = detectorSpot();
     const installed = !!M.flags.detector;
+    const detector = M.detector;
+    const group = detector.group;
+    const round = (value) => Math.round(Number(value) * 1000) / 1000;
+    const table = detector.tablePose || {
+      x: spot.x, y: tableTop(), z: spot.z,
+      position: { x: spot.x, y: tableTop(), z: spot.z }, quaternion: IDENTITY_QUAT,
+    };
+    const tablePose = {
+      x: table.x, y: table.y, z: table.z,
+      position: { x: table.x, y: table.y, z: table.z },
+      quaternion: { x: table.quaternion.x, y: table.quaternion.y, z: table.quaternion.z, w: table.quaternion.w },
+    };
+    const carried = !!detector.carried;
+    const mode = detector.mode || "table";
+    const livePosition = group
+      ? { x: round(group.position.x), y: round(group.position.y), z: round(group.position.z) }
+      : { x: spot.x, y: tableTop(), z: spot.z };
+    /* v0.7.6 handPose: the ACTUAL world pose of the reused group (camera-space
+     * offset + distance from the camera) while carried/stowing; null on table. */
+    let handPose = null;
+    if (group && mode !== "table") {
+      const position = livePosition;
+      const quaternion = { x: round(group.quaternion.x), y: round(group.quaternion.y), z: round(group.quaternion.z), w: round(group.quaternion.w) };
+      const camera = cameraWorld();
+      let cameraSpace = null;
+      let distance = null;
+      if (camera && camera.quaternion) {
+        const inverse = new THREE.Quaternion().copy(camera.quaternion).invert();
+        const offset = new THREE.Vector3(
+          group.position.x - num(camera.position.x, 0),
+          group.position.y - num(camera.position.y, 1.6),
+          group.position.z - num(camera.position.z, 0)
+        ).applyQuaternion(inverse);
+        cameraSpace = { x: round(offset.x), y: round(offset.y), z: round(offset.z) };
+        distance = round(Math.hypot(offset.x, offset.y, offset.z));
+      }
+      handPose = {
+        x: position.x, y: position.y, z: position.z,
+        position, quaternion, cameraSpace, distance, carried, mode,
+      };
+    }
     return {
       installed, owned: installed, draggable: false,
-      visible: !!(M.detector.group && M.detector.group.visible),
-      position: { x: spot.x, y: tableTop(), z: spot.z },
-      proxyType: "detector", proxy: !!M.detector.proxy,
+      visible: !!(group && group.visible),
+      position: livePosition,
+      proxyType: "detector", proxy: !!detector.proxy,
+      proxyVisible: !!(detector.proxy && detector.proxy.visible),
       dial: "canvas", dialCanvas: true,
-      glass: !!M.detector.glassMesh, needle: !!M.detector.needlePivot,
-      needleAngle: Math.round(M.detector.needleAngle * 1000) / 1000,
-      bearing: Math.round(M.detector.targetBearing * 1000) / 1000,
-      hasGoldenTarget: !!M.detector.hasTarget,
+      glass: !!detector.glassMesh, needle: !!detector.needlePivot,
+      needleAngle: round(detector.needleAngle),
+      needleScreenAngle: round(detector.needleScreenAngle),
+      bearing: round(detector.targetBearing),
+      targetBearing: round(detector.targetBearing),
+      targetDistance: detector.targetDistance === null || detector.targetDistance === undefined ? null : round(detector.targetDistance),
+      targetKnown: !!detector.targetKnown,
+      hasGoldenTarget: !!detector.hasTarget,
+      /* v0.7.6 carry facts (docs/19 §5.3) */
+      carried,
+      mode,
+      tablePose,
+      handPose,
+      carryBlend: round(detector.carryBlend),
+      stowBlend: round(detector.stowBlend),
+      carryMs: CARRY_MS,
+      stowMs: STOW_MS,
+      carryPose: { x: detector.carryPose.x, y: detector.carryPose.y, z: detector.carryPose.z },
+      heldQuat: detector.heldQuat
+        ? { x: round(detector.heldQuat.x), y: round(detector.heldQuat.y), z: round(detector.heldQuat.z), w: round(detector.heldQuat.w) }
+        : null,
       baseY: tableTop(),
-      spark: M.elapsed < M.detector.sparkUntil,
+      spark: M.elapsed < detector.sparkUntil,
     };
   }
   function activeStageInfo() {
@@ -1101,5 +1480,7 @@
   GW.world.magic = {
     init, reset, update, getState, isBusy, isInitialized, isBuilt,
     getInteractables, getDetectorHint, getDetectorState, setAutomation, onNodeBought, setActionTimeScale, NODES,
+    /* v0.7.6 handheld detector (docs/19 §5.3) */
+    setDetectorCarry, isDetectorCarried,
   };
 })();

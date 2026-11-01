@@ -46,7 +46,7 @@
   const INSET = typeof I.dragInset === "number" ? I.dragInset : 0.06;
   const CENTER = new THREE.Vector2(0, 0);
   const TABLE_SLOTS = 5;
-  const TRAY_CAPACITY = (L.tray && typeof L.tray.capacity === "number" && L.tray.capacity) || 24;
+  const TRAY_CAPACITY = (L.tray && typeof L.tray.capacity === "number" && L.tray.capacity) || 72;
   // Frozen v0.7.5 east-window fallbacks (docs/16 §2 + docs/17 §3): the belt is
   // gone; the pick target is the iron window.  GW.world.hatchOpening /
   // GW.world.hatch are authoritative once the scene owner lands its file.
@@ -98,6 +98,10 @@
     goldenClose: "THE GOLDEN WRAPPER IS CLOSE",
     pileEmpty: "EMPTY PILE",
     crateEmpty: "EMPTY",
+    // v0.7.6 (docs/19 §5.3/§5.4): carried-detector prompts + auto-tray flash.
+    putDetectorDown: "PUT THE DETECTOR DOWN",
+    detectorHandsFull: "HANDS FULL · PUT IT DOWN FIRST",
+    autoTray: "TO THE TRAY",
   };
   const DETECTOR_FALLBACKS = {
     hint: "DETECTOR · {arrow} · {range}",
@@ -106,6 +110,8 @@
     near: "NEAR",
     far: "FAR",
     installed: "FOIL DETECTOR INSTALLED",
+    carry: "DETECTOR IN HAND",
+    stow: "DETECTOR BACK ON THE TABLE",
   };
 
   function numOr(value, fallback) {
@@ -177,6 +183,12 @@
   let rigStateFrame = -1;
   let lastAutoStatus = null;
   let lastDetectorHint = null;
+  // v0.7.6 (docs/19 §5.3): the detector is carried in the lower-right camera
+  // hand pose but never occupies hand capacity and never touches save data.
+  // magic owns the model/proxy/hint; this layer owns the input state machine,
+  // the prompts and the HUD routing.
+  let detectorHeld = false;
+  let lastAutoDeposit = null; // {ok,moved,reason} of the last auto-tray attempt (QA)
   const apiGaps = Object.create(null);
 
   // ---------------------------------------------------------------------------
@@ -653,6 +665,90 @@
     if (!range && typeof hint.distance === "number") range = hint.distance <= 3 ? copy.near || fallback.near : copy.far || fallback.far;
     if (typeof hint.text === "string" && hint.text) return hint.text;
     return template.replace("{arrow}", arrow).replace("{range}", range || fallback.far);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Carried detector state machine (docs/19 §5.3)
+  // ---------------------------------------------------------------------------
+
+  // COPY.detector.carry/stow with the local fallbacks above (copy.json may be
+  // mid-landing while this file is tested in isolation).
+  function detectorCopy(key) {
+    const copy = (COPY && COPY.detector) || {};
+    const value = copy[key];
+    if (typeof value === "string" && value) return value;
+    return DETECTOR_FALLBACKS[key] || "";
+  }
+
+  // world-scene's QA facts (carried/mode/handPose/needle...); {} until it lands.
+  function magicDetectorState() {
+    const magic = magicApi();
+    if (typeof magic.getDetectorState === "function") {
+      const value = call(magic, "getDetectorState");
+      if (value && typeof value === "object") return value;
+    }
+    return {};
+  }
+
+  // magic is authoritative once it lands (boot/magic can stow the detector
+  // without going through this layer); until then the local flag is the truth.
+  function syncDetectorCarried() {
+    const magic = magicApi();
+    if (typeof magic.isDetectorCarried === "function") {
+      const carried = call(magic, "isDetectorCarried");
+      if (typeof carried === "boolean") detectorHeld = carried;
+    }
+    return detectorHeld;
+  }
+
+  function detectorCarriedNow() {
+    const magic = magicApi();
+    if (typeof magic.isDetectorCarried === "function") {
+      const carried = call(magic, "isDetectorCarried");
+      if (typeof carried === "boolean") return carried;
+    }
+    return detectorHeld;
+  }
+
+  // docs/19 §5.3: RMB on the owned detector picks it up when the hands are
+  // empty.  The detector is NOT a hand item: core data/derived are untouched.
+  function startDetectorCarry() {
+    if (!state || state.ended) return false;
+    if (detectorHeld) return false;
+    if (handCount() > 0) {
+      toast(P("detectorHandsFull"));
+      return false;
+    }
+    const magic = magicApi();
+    if (typeof magic.setDetectorCarry !== "function") {
+      // world-scene has not landed yet: never fake a carried detector.
+      noteApiGap("magic.setDetectorCarry");
+      return false;
+    }
+    const result = call(magic, "setDetectorCarry", state, true);
+    if (!(result === true || (result && result.ok === true))) return false;
+    detectorHeld = true;
+    forcedRay = true;
+    prompt = "";
+    clearHover();
+    flash(detectorCopy("carry"));
+    return true;
+  }
+
+  // Put the detector back on its table pose.  RMB anywhere consumes the click
+  // and flashes COPY.detector.stow; pause/reset/end-of-run pass quiet:true.
+  function stowDetector(options) {
+    const quiet = !!(options && options.quiet);
+    const wasCarried = detectorCarriedNow();
+    const magic = magicApi();
+    if (typeof magic.setDetectorCarry === "function") {
+      call(magic, "setDetectorCarry", state, false);
+    }
+    detectorHeld = false;
+    forcedRay = true;
+    prompt = "";
+    if (wasCarried && !quiet) flash(detectorCopy("stow"));
+    return wasCarried;
   }
 
   function automationStatus() {
@@ -1179,12 +1275,27 @@
       hasNode,
       has: hasNode,
       mode: "look",
+      // v0.7.6 (docs/19 §5.1): the open crate now has a REAL front opening and
+      // solid back/side walls, so the v0.7.4 through-shell lookahead must be
+      // disabled in production.  core/select.js reads this flag (absent/true
+      // keeps its v0.7.4 unit-test behaviour) — a player must never take a box
+      // through a solid side/back wall.
+      shellLookahead: false,
       crateIndexFromInstance: function (id) {
         const rig = rigApi();
         return typeof rig.crateIndexFromInstance === "function" ? call(rig, "crateIndexFromInstance", id) : id;
       },
       boxFromOpenInstance: function (id) {
         return openBoxMapping(id, {});
+      },
+      // docs/19 §5.1 (2x2x2 = 8 physical slots): pile[crate] is a COUNT, not a
+      // high-water slot index.  Expose the rig's per-slot presence so
+      // core/select.js can classify crate-box proxies truthfully.  undefined
+      // (rig not landed) lets select.js keep its old count-based fallback.
+      isCrateBoxPresent: function (crateIndex, boxIndex) {
+        const rig = rigApi();
+        if (!rig || typeof rig.isCrateBoxPresent !== "function") return undefined;
+        return call(rig, "isCrateBoxPresent", crateIndex, boxIndex);
       },
       stackFromInstance: function (id) {
         const rig = rigApi();
@@ -1205,11 +1316,19 @@
       return crateBoxCount(item.crateIndex) > 0 ? "target" : "blocker";
     }
     if (type === "crate-box") {
+      // docs/19 §5.1: pile[crate] is a COUNT, not a high-water slot index (the
+      // open crate has 8 real slots).  Prefer the rig's authoritative per-slot
+      // presence; fall back to "count > 0" only while the rig has not landed.
+      const rig = rigApi();
+      const rigPresent =
+        rig && typeof rig.isCrateBoxPresent === "function"
+          ? call(rig, "isCrateBoxPresent", item.crateIndex, item.boxIndex)
+          : null;
       const valid =
         item.crateIndex >= 0 &&
         item.boxIndex >= 0 &&
         isCrateOpen(item.crateIndex) &&
-        crateBoxCount(item.crateIndex) > item.boxIndex;
+        (rigPresent === true || (rigPresent === null && crateBoxCount(item.crateIndex) > 0));
       return valid ? "target" : "blocker";
     }
     if (type === "table-box") {
@@ -1323,11 +1442,26 @@
       if (item.verdict === "blocker") {
         // docs/14 §6 shell lookahead: if this shell is the nearest hit but a
         // crate-box proxy of the SAME crate follows, prefer the box.
-        if (item.type === "occluder" && item.occluderType === "shell" && item.couldLookahead) {
+        // v0.7.6 (docs/19 §5.1): the open crate now has a REAL front opening and
+        // solid shell/panels, so the lookahead is only a tolerant fallback — it
+        // must honour the production ctx.shellLookahead:false switch AND never
+        // pick a box that is actually BEHIND the occluding shell hit.
+        const lookaheadAllowed = !(ctx && ctx.shellLookahead === false);
+        if (
+          lookaheadAllowed &&
+          item.type === "occluder" &&
+          item.occluderType === "shell" &&
+          item.couldLookahead
+        ) {
           for (let next = index + 1; next < hits.length; next += 1) {
             const candidate = hits[next];
             if (candidate.type !== "crate-box") continue;
             if (candidate.crateIndex !== item.crateIndex) continue;
+            const behindShell =
+              typeof candidate.distance === "number" &&
+              typeof item.distance === "number" &&
+              candidate.distance > item.distance + 1e-6;
+            if (behindShell) continue;
             candidate.verdict = classifyVerdict(candidate, ctx);
             if (candidate.verdict === "target") {
               return { hit: candidate, index: next, blocked: false, blockedBy: "", occluderType: "" };
@@ -1830,6 +1964,9 @@
     const count = Math.max(1, Math.floor(numOr(result && result.count, 1)));
     const pickedWrapped = result && typeof result.wrapped === "boolean" ? result.wrapped : wrapped;
     rigCall(["pickChocolateVisual"], [{ source: "stack", stackId, count, wrapped: pickedWrapped }]);
+    // docs/19 §5.2/§5.3: a BARE stack picked into the hand flies on into an
+    // unlocked tray with room.  The wrapped pick stays manual (toggle + hold).
+    if (pickedWrapped !== true) autoDepositHeldBare();
     return true;
   }
 
@@ -1907,6 +2044,34 @@
     forcedRay = true;
     const count = Math.max(1, Math.floor(numOr(result && result.count, total)));
     rigCall(["beginConveyorDeposit", "conveyorDepositVisual"], [{ count }]);
+    return true;
+  }
+
+  // docs/19 §5.2/§5.3 auto-tray QoL: any time the hand holds BARE chocolate and
+  // the tray is unlocked with room, the core primitive moves it over.  This
+  // layer only routes the visual ("placeChocolatesVisual" target tray) and the
+  // single COPY.prompt.autoTray flash.  Failure is SILENT on purpose (the
+  // manual RMB paths already explain tray locked/full), and it never adds FOIL.
+  function autoDepositHeldBare() {
+    if (!state || state.ended) return false;
+    const core = GW.core || {};
+    if (typeof core.autoDepositHeldBare !== "function") {
+      // core-rules has not landed yet: quiet no-op (never fake the hand move).
+      noteApiGap("core.autoDepositHeldBare");
+      lastAutoDeposit = { ok: false, moved: 0, reason: "unavailable" };
+      return false;
+    }
+    const result = call(core, "autoDepositHeldBare", state);
+    const ok = okResult(result);
+    const moved = ok ? Math.max(0, Math.floor(numOr(result && result.moved, numOr(result && result.count, 0)))) : 0;
+    lastAutoDeposit = { ok: ok && moved > 0, moved, reason: reasonOf(result) };
+    if (!ok || moved <= 0) return false;
+    noteAction();
+    forcedRay = true;
+    rigCall(["placeChocolatesVisual", "placeChocolateVisual"], [
+      { target: { kind: "tray" }, count: moved, wrapped: false, auto: true },
+    ]);
+    flash(P("autoTray"));
     return true;
   }
 
@@ -2103,6 +2268,9 @@
         golden: !!(result && result.golden),
       },
     ]);
+    // docs/19 §5.2/§5.3: bare chocolate that stayed in hand auto-flies into a
+    // free tray; locked/full/golden stay quiet and keep the manual RMB flow.
+    autoDepositHeldBare();
     return true;
   }
 
@@ -2392,9 +2560,41 @@
     return false;
   }
 
+  // docs/19 §5.3: while the detector is carried the LMB targets keep their
+  // original prompt; RMB-only targets read PUT THE DETECTOR DOWN; empty air has
+  // no prompt (the #hud-detector line shows the arrow/range instead).
+  function detectorHeldPrompt() {
+    if (!hit) {
+      // docs/19 §5.3: with an empty hand the tabletop classifies as a blocker,
+      // but RMB there still stows the carried detector, so say so explicitly.
+      if (blocked && blockedBy === "table") return P("putDetectorDown");
+      return "";
+    }
+    const type = hit.type;
+    if (type === "tech-board") return boardPromptFor(hit.nodeId);
+    if (type === "golden") {
+      if (goldenClaimed || state.ended) return "";
+      return goldenRevealed() ? P("claim") : "";
+    }
+    if (type === "table-box") {
+      if (!Number.isInteger(hit.slot) || hit.slot < 0) return "";
+      if (isSlotPouring(hit.slot)) return P("boxPouring");
+      const box = tableBoxAt(hit.slot);
+      return box && box.open !== true ? P("holdPour") : "";
+    }
+    if (type === "table-stack") return stackPrompt(hit);
+    if (type === "tray") return trayPrompt();
+    if (type === "crate-pile") return cratePrompt(hit);
+    if (type === "crate-box" || type === "table" || type === "conveyor" || type === "detector") {
+      return P("putDetectorDown");
+    }
+    return "";
+  }
+
   function computePrompt() {
     if (!state) return "";
     if (hold.active) return hold.mode === "pour" ? P("holdPour") : P("holdUnwrap");
+    if (detectorHeld) return detectorHeldPrompt();
     if (trayPouring()) {
       const type = hit ? hit.type : "";
       if (!hit || type === "tray" || type === "conveyor") return P("windowRunning");
@@ -2532,6 +2732,8 @@
     rigStateFrame = -1;
     lastAutoStatus = null;
     lastDetectorHint = null;
+    detectorHeld = false;
+    lastAutoDeposit = null;
     resetHold();
     hold.targetType = "";
     clearHover();
@@ -2560,6 +2762,9 @@
     state = nextState || null;
     cycleReset();
     call(dragApi(), "cancel");
+    // docs/19 §5.3: a new game / CONTINUE never inherits a carried detector; the
+    // reset is silent (no toast/flash, no save write).
+    stowDetector({ quiet: true });
     syncWorldSpeed();
     resetPlayer();
   };
@@ -2603,6 +2808,9 @@
     updatePrySettles(dtMs);
     syncWorldSpeed();
     refreshRigState(true);
+    // docs/19 §5.3: magic owns the carried pose; mirror its flag so an external
+    // reset/stow can never leave the interaction layer believing it is held.
+    syncDetectorCarried();
 
     updateHold(dtMs);
     if (hold.active && phase !== "holding") phase = "holding";
@@ -2712,7 +2920,20 @@
     inputInterrupted();
     if (dragging || hold.active) return;
     if (!stampDispatch()) return;
+    // docs/19 §5.3 (a): while the detector is carried, RMB ANYWHERE stows it and
+    // consumes this click (it must never fall through to the aimed target).
+    if (detectorHeld || syncDetectorCarried()) {
+      stowDetector();
+      return;
+    }
     const fresh = dispatchTarget();
+    // docs/19 §5.3 (b): RMB on the detector picks it up; hands must be empty
+    // (the detector never occupies hand capacity itself).
+    if (fresh && fresh.type === "detector") {
+      startDetectorCarry();
+      forcedRay = true;
+      return;
+    }
     if (fresh) {
       const type = fresh.type;
       if (type === "crate-box") {
@@ -2929,6 +3150,26 @@
 
   function detectorSnapshot() {
     const hint = detectorHint();
+    const magicState = magicDetectorState();
+    const carried = detectorHeld || magicState.carried === true;
+    // world-scene exposes the live held pose as {position,quaternion,cameraSpace,
+    // distance,carried,mode}; tolerate a flat {x,y,z} pose too (QA stubs).
+    const pose = magicState.handPose && typeof magicState.handPose === "object" ? magicState.handPose : null;
+    let handPose = null;
+    if (pose) {
+      if (typeof pose.x === "number" && typeof pose.y === "number" && typeof pose.z === "number") {
+        handPose = copyPoint(pose);
+      } else {
+        handPose = {
+          position: copyPoint(pose.position),
+          cameraSpace: pose.cameraSpace ? copyPoint(pose.cameraSpace) : null,
+          distance: numOr(pose.distance, -1),
+          quaternion: pose.quaternion && typeof pose.quaternion === "object" ? pose.quaternion : null,
+          carried: pose.carried === true,
+          mode: typeof pose.mode === "string" ? pose.mode : "",
+        };
+      }
+    }
     return {
       owned: detectorOwned(),
       available: !!(hint && hint.available !== false),
@@ -2937,6 +3178,17 @@
       distance: hint && typeof hint.distance === "number" ? hint.distance : -1,
       text: detectorHintText(hint),
       onDetector: !!(hit && hit.type === "detector"),
+      // v0.7.6 (docs/19 §5.3): held facts for QA + the HUD line.
+      held: detectorHeld,
+      carried,
+      mode: typeof magicState.mode === "string" ? magicState.mode : carried ? "hand" : "table",
+      handPose,
+      needleScreenAngle: magicState.needleScreenAngle,
+      targetBearing: magicState.targetBearing,
+      targetDistance: magicState.targetDistance,
+      targetKnown: magicState.targetKnown === true,
+      carryBlend: magicState.carryBlend,
+      stowBlend: magicState.stowBlend,
     };
   }
 
@@ -3170,6 +3422,7 @@
     const trayInfoSnap = traySnapshot();
     const stackInfo = stacksSnapshot();
     const dragInfo = dragSnapshot();
+    const detectorInfo = detectorSnapshot();
     const d = data();
     const counts = dataCounts(d);
     const pourLeft = pouring.length ? Math.max(0, Math.round(pouring[0].leftMs)) : 0;
@@ -3217,7 +3470,10 @@
       auto: autoSnapshot(),
       automationPaused: automationPaused(),
       linePaused: linePaused(),
-      detector: detectorSnapshot(),
+      detector: detectorInfo,
+      detectorHeld,
+      detectorText: detectorInfo.text,
+      autoDeposit: lastAutoDeposit,
       pry: prySnapshot(),
       dragging,
       drag: dragInfo,
@@ -3324,11 +3580,27 @@
   GW.interaction.getWindowAim = windowAimInfo;
   GW.interaction.getWindow = conveyorSnapshot;
 
+  // v0.7.6 public API (docs/19 §6).
+  GW.interaction.getDetectorHeld = function getDetectorHeld() {
+    return detectorHeld;
+  };
+
+  // boot calls this on pointer-lock loss / visibility change / showEnd; a held
+  // detector goes back to its table pose (presentation only, no save write).
+  GW.interaction.onPause = function onPause() {
+    if (detectorHeld || detectorCarriedNow()) stowDetector();
+  };
+
+  // boot calls this after buying t1-tray and after CONTINUE starts (docs/19
+  // §5.4); returns true only when bare chocolate actually moved into the tray.
+  GW.interaction.autoDepositHeldBare = autoDepositHeldBare;
+
   GW.interaction.getDebug = function getDebug() {
     const handInfo = handSnapshot();
     const trayInfoSnap = traySnapshot();
     const dragInfo = dragSnapshot();
     const counts = dataCounts(data());
+    const detectorInfo = detectorSnapshot();
     return {
       frame,
       rayCount,
@@ -3367,7 +3639,10 @@
       auto: autoSnapshot(),
       automationPaused: automationPaused(),
       linePaused: linePaused(),
-      detector: detectorSnapshot(),
+      detector: detectorInfo,
+      detectorHeld,
+      detectorText: detectorInfo.text,
+      autoDeposit: lastAutoDeposit,
       pry: prySnapshot(),
       openCrates: openCrateList(),
       golden: goldenSnapshot(),

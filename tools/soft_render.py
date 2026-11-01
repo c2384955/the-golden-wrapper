@@ -49,13 +49,17 @@ validates the environment, builds the job JSON and parses the manifest.
 
 Pose presets and QA states
 --------------------------
-poses: pile (open crate), table (closed chocolate box), table-pour (pour
-animation), tray (tray + bare chocolates), tray-pour (tray pour animation),
-magic (automation motes/carriers + detector), golden (revealed golden ticket),
-window (east cargo window/hatch), overview (player-eye room frame).
-``--all`` renders pile, table, tray, magic, golden, window.
-qa states: default, open-crate, table-box, table-pour, tray, tray-pour, magic,
-golden, window (each pose has a default QA state; ``--qa`` overrides it).
+poses: pile (open crate), crate-front, crate-corner, crate-top, table (closed
+chocolate box), table-pour (pour animation), tray (tray + bare chocolates),
+tray-72 (full 72 tray), tray-pour (tray pour animation), magic (automation
+motes/carriers + detector), detector-hand (handheld detector at the camera),
+golden (revealed golden ticket), window (east cargo window/hatch), overview
+(player-eye room frame).
+``--all`` renders pile, crate-front, crate-corner, crate-top, table, tray,
+tray-72, magic, detector-hand, golden, window.
+qa states: default, open-crate, crate-2x2x2, crate-top, table-box, table-pour,
+tray, tray-72, tray-pour, magic, detector-hand, golden, window (each pose has a
+default QA state; ``--qa`` overrides it).
 
 Exit code: 0 when every requested pose rendered and the manifest is complete,
 1 otherwise. Requires only Node.js (stdlib) on the Python side.
@@ -103,24 +107,34 @@ POSE_ALIASES = {
     "pile": "pile",
     "pile-open-crate": "pile",
     "open-crate": "pile",
-    "crate": "pile",
+    "crate": "crate-front",
+    "crate-front": "crate-front",
+    "crate-side": "crate-corner",
+    "crate-corner": "crate-corner",
+    "crate-top": "crate-top",
     "table": "table",
     "table-box": "table",
     "chocolate-box": "table",
     "table-pour": "table-pour",
     "pour": "table-pour",
     "tray": "tray",
+    "tray-72": "tray-72",
     "tray-pour": "tray-pour",
     "magic": "magic",
     "automation": "magic",
     "magic-automation": "magic",
+    "detector-hand": "detector-hand",
+    "detector": "detector-hand",
     "golden": "golden",
     "window": "window",
     "east-window": "window",
     "overview": "overview",
 }
-ALL_POSES = ("pile", "table", "tray", "magic", "golden", "window")
-QA_STATES = ("default", "open-crate", "table-box", "table-pour", "tray", "tray-pour", "magic", "golden", "window")
+ALL_POSES = ("pile", "crate-front", "crate-corner", "crate-top", "table", "tray", "tray-72", "magic", "detector-hand", "golden", "window")
+QA_STATES = (
+    "default", "open-crate", "crate-2x2x2", "crate-top", "table-box", "table-pour",
+    "tray", "tray-72", "tray-pour", "magic", "detector-hand", "golden", "window",
+)
 
 
 def find_node(explicit: str | None) -> str | None:
@@ -240,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.list_poses:
         print("pose presets:")
-        for name in ("pile", "table", "table-pour", "tray", "tray-pour", "magic", "golden", "window", "overview"):
+        for name in ("pile", "crate-front", "crate-corner", "crate-top", "table", "table-pour", "tray", "tray-72", "tray-pour", "magic", "detector-hand", "golden", "window", "overview"):
             print(f"  {name}")
         print("aliases: " + ", ".join(sorted(POSE_ALIASES.keys())))
         print("qa states: " + ", ".join(QA_STATES))

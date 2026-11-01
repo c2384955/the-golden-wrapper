@@ -1,7 +1,7 @@
 # 历史记录（归档）— v0.7.2 之前
 
 > 本文件只存放历史版本、历史验收修改、历史模拟/测试与检查点。**除本文件与 [docs/04-prompt-log.md](04-prompt-log.md) 外，其他文档只记录当前状态。**
-> 当前实现合同：[docs/17-v0.7.5-polish-contract.md](17-v0.7.5-polish-contract.md)；规则基础 [docs/16-v0.7.4-contract.md](16-v0.7.4-contract.md)；v0.7.3 及更早合同为历史。
+> 当前实现合同：[docs/19-v0.7.6-contract.md](19-v0.7.6-contract.md)；规则基础 [docs/16-v0.7.4-contract.md](16-v0.7.4-contract.md)；v0.7.5 视觉合同为历史。
 > 历史专项文档（保留）：[docs/10-v0.7.1-acceptance-changes.md](10-v0.7.1-acceptance-changes.md)（v0.7.1 验收，已归档）、[docs/08-mouse-diagnosis.md](08-mouse-diagnosis.md)（鼠标诊断记录）。
 
 ## 1. GDD 版本变更（v0.1–v0.5.1）
@@ -114,7 +114,7 @@
 - 平衡：lower-bound efficient 1000×3：normal p50 3:46.1/p95 3:47.3；slow 5:20.4/5:22.4；fast 3:03.0/3:03.9；100% 完成；全清 slow 2.93 h / normal 2.91 h / fast 2.89 h（2.8–3.3 h 内）。**4–6 分钟 band 未达成/未证明**；tray-min normal 4:05 但 fast 3:17；未改冻结成本，未伪造 PASS。
 - 未做：Chrome/Edge 运行验收 HELD；真人 5 局、教室 fps、M4、M1/M2 手工修改；本轮不打 tag。
 
-## 11. v0.7.5 变更摘要（当前 → 下一轮归档）
+## 11. v0.7.5 变更摘要（历史）
 
 - 世界：东墙短传送带删除；铁窗框/窗扇/窗洞代理成为直接回收目标（内部 `conveyor`/`kind:"window"`），窗口嘴 (7.21,1.35,0.60)；无短带碰撞、无墙外模型。
 - 托盘：右键拿起为相机右下**手托姿态**（260 ms 抬起、连续跟随、轻摆）；铁窗释放=倾倒并回桌位；桌面释放=放回；其他=连续还原；快速点按保留旧放/拿语义；倾倒从实际盘沿出发。
@@ -126,5 +126,20 @@
 - 浏览器无关门禁：check_copy OK；core 634/0；select 134/0；automation 339/0；interaction **186/186（23 groups）**；scene_probe **469/469（21 groups）**；e2e static **45/0/0**；`node --check`/`py_compile` 干净。
 - 平衡沿用 v0.7.4 的 lower-bound 数据：**4–6 分钟 band 未达成/未证明**；未改冻结成本，未伪造 PASS。
 - 检查点：用户 2026-11-01 要求保存 **`v0.7.5-checkpoint`**（阶段性检查点，非 release/acceptance tag）；下一轮提示词 [docs/18](18-next-conversation-prompt-v0.7.6.md)。
+- 未做：Chrome/Edge 运行验收 HELD；真人 5 局、教室 fps、M4、M1/M2 手工修改；不宣布最终完成。
+
+## 12. v0.7.6 变更摘要（当前）
+
+- 世界/rig：板条箱 **1.20×0.82×0.50**、内部 1.156×0.768×0.456；开箱按 **2×2×2** 摆 8 个全尺寸箱（0.572×0.378×0.222 含盖）；开箱完整框架 + 拆下前板/顶盖实体落在堆脚；闭合箱角木/压条；`priedPanelRestsOnFloor/Settled`；空箱 200 ms 塌缩 + 500 ms ghost 淡出；箱堆 7.26×3.31×2.04 m。
+- **winding 根因**：`addQuad` 三角形顺序 `[a,b,c,a,c,d]` 与法线反向，FrontSide 在浏览器剔除所有自定义面（“少面/透视”根因）；改为 `[a,c,b,a,d,c]`，修复 418 三角形（openShell 132 / crateBoxProp 120 / crateTrim 96 / tableBoxTray 60 / tableBoxLiner 10）；`scene_probe` 永久断言。
+- 托盘：容量 **72**，视觉 6×4×3（0.182/0.099/0.033），HUD /72，VISIBLE_CHOCO_CAP 870；72 块分批 12 在飞倾倒。
+- 裸糖自动进托盘：`GW.core.autoDepositHeldBare`（拆糖/裸堆拿起/补买托盘触发；托盘→手→窗口保留；满/锁留手；不 +FOIL；golden 防御）。
+- 探测器：桌上固定 prop，空手右键拿起（相机右下 (0.28,−0.12,−0.73)，完整表盘+指针实时指向），再右键任意位置放回；手持右键其它目标先收起；HUD `DETECTOR · 箭头 · NEAR/FAR`；暂停/失焦/CONTINUE 回桌；不写存档、不占手容量。
+- 金券：修复 `clonedMaterial` numeric emissive → THREE.Color（原先 NaN uniform → 浏览器发黑）；goldWrapper emissive 0xffc24a×0.35、提亮 goldFoil、细亮边（EdgesGeometry additive）、主体 0.19×0.034×0.10。
+- 规则：select `crate-box` 用 rig 物理槽 presence（`isCrateBoxPresent`）替代 `count > boxIndex`；生产禁用 through-shell lookahead（`ctx.shellLookahead:false`）；save v6/21 字段不变。
+- 最终 build：`game/the-golden-wrapper.html` **1,502,397 B / 25,910 lines / sha256 `2f32f94c15da33ddc6aef7d4e01909b005a3328dde4bc9b2b3101fca756a9dfc`**；1 inline script/0 external；预算 5,000,000 B（不压缩）。
+- 浏览器无关门禁：check_copy OK；core **655/0（27）**；select **163/0（9）**；automation **339/0（13）**；interaction **300/300（25）**；scene_probe **728/728（26）**；e2e static **49/0/0**；`node --check`/`py_compile` 干净。
+- 平衡：下界 1000×3 **band PASS**（normal 4:24.5/4:25.9、slow 5:50.3/5:52.5、fast 3:30.7/3:31.6、100%、全清 2.90–2.94 h；fast 余量 0.68 s）；比 v0.7.5 更慢是冻结模拟器托盘批处理伪影；**非真人 5 局**，未改成本。
+- 检查点：**`v0.7.6-checkpoint`**（阶段性，非 release/acceptance tag）。
 - 未做：Chrome/Edge 运行验收 HELD；真人 5 局、教室 fps、M4、M1/M2 手工修改；不宣布最终完成。
 

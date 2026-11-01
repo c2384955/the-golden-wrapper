@@ -104,7 +104,9 @@
 
   function trayInfo(data) {
     if (!data || !data.tray) return { count: 0, capacity: 0, unlocked: false };
-    let capacity = 24;
+    // v0.7.6 (docs/19 §4): frozen tray capacity is 72; the dynamic read below
+    // is authoritative once state.js is loaded, this is only a safe fallback.
+    let capacity = 72;
     if (GW.core.tray && Number.isFinite(Number(GW.core.tray.capacity))) capacity = Math.floor(Number(GW.core.tray.capacity));
     const count = Math.max(0, Math.floor(finiteNumber(data.tray.chocolates, 0)));
     return { count, capacity, unlocked: true };

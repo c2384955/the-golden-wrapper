@@ -122,6 +122,11 @@
     GW.world.board.update(state);
     GW.hud.setVisible(true);
     GW.hud.update(state, "", []);
+    // v0.7.6 (docs/19 §5.3): a loaded CONTINUE with bare chocolate in hand and
+    // a free tray auto-deposits once (CONTINUE must not persist a "stuck" hand).
+    if (GW.interaction && typeof GW.interaction.autoDepositHeldBare === "function") {
+      try { GW.interaction.autoDepositHeldBare(); } catch (error) { /* quiet QoL pass */ }
+    }
     $("title-screen").hidden = true;
     $("end-screen").hidden = true;
     $("pause-screen").hidden = true;
@@ -161,6 +166,9 @@
     playing = false;
     paused = false;
     animScaleUntil = 0;
+    if (GW.interaction && typeof GW.interaction.onPause === "function") {
+      try { GW.interaction.onPause(); } catch (error) { /* presentation only */ }
+    }
     if (GW.world && typeof GW.world.setAnimationScale === "function") GW.world.setAnimationScale(1);
     GW.input.leaveGame();
     document.body.classList.remove("is-locked");
@@ -199,6 +207,11 @@
         if (m && typeof m.onNodeBought === "function") m.onNodeBought(state, event.id);
         GW.world.board.update(state);
         saveNow();
+        // v0.7.6 (docs/19 §5.3): buying the tray while bare chocolate is held
+        // auto-deposits it (core owns the rule; interaction only routes it).
+        if (event.id === "t1-tray" && GW.interaction && typeof GW.interaction.autoDepositHeldBare === "function") {
+          try { GW.interaction.autoDepositHeldBare(); } catch (error) { /* quiet QoL pass */ }
+        }
       } else if (event.type === "detectorInstalled") {
         const m = magic();
         if (m && typeof m.setAutomation === "function") m.setAutomation(state);
@@ -434,6 +447,9 @@
       onPointerLockLost: () => {
         if (!playing || ended) return;
         if (GW.interaction && GW.interaction.onPrimaryCancel) GW.interaction.onPrimaryCancel();
+        if (GW.interaction && typeof GW.interaction.onPause === "function") {
+          try { GW.interaction.onPause(); } catch (error) { /* presentation only */ }
+        }
         document.body.classList.remove("is-locked");
         paused = true;
         $("pause-screen").hidden = false;
@@ -465,6 +481,9 @@
     document.addEventListener("visibilitychange", () => {
       if (document.hidden && playing && !ended && !GW.input.isFallback()) {
         if (GW.interaction && GW.interaction.onPrimaryCancel) GW.interaction.onPrimaryCancel();
+        if (GW.interaction && typeof GW.interaction.onPause === "function") {
+          try { GW.interaction.onPause(); } catch (error) { /* presentation only */ }
+        }
         paused = true;
         $("pause-screen").hidden = false;
       }

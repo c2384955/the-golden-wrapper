@@ -62,8 +62,12 @@
 | 37 | 测试 | 11-01 | DeepSeek Harness Lead（无浏览器） | 用户批准 1.45 MB 后要求继续完成；本轮不启动浏览器。 | Lead/qa 独立复跑最终 build（`13f538cc…`，1,446,840 B）：check_copy OK；core **634/0**；select **134/0**；automation **339/0**；interaction **186/186（23 groups）**；scene_probe **469/469（21 groups）**；e2e static **45/0/0**；`node --check`/`py_compile` 干净。balance 沿用 v0.7.4 lower-bound：normal p50 3:46.1/fast 3:03.0，band 未达成。soft_render.py 生成 pile/table/tray/magic/golden/window 审查渲染。 | 接受门禁数据；不把软件渲染/浏览器无关 probe 当 Chrome/Edge 验收；不声称最终完成。 | 用户手动打开 build 做视觉冒烟；Chrome/Edge、真人 5 局、教室 fps、M4、M1/M2 手工修改仍 HELD/未做。 |
 | 38 | 检查点/下一轮 | 11-01 | 用户 → DeepSeek Harness Lead | "保存阶段性检查点，写下一轮新对话优化提示词：1.板条箱按2*2*2箱子大小真实建模，箱子也按照长宽高各二来摆。2.继续优化检查开箱的建模和动画，会穿模和透视。而且箱子建模视觉不正确，感觉少了一两个面。3.手上拿着已拆封巧克力时自动放到托盘。4.托盘的巧克力上限*3。5.探测器要可以右键拿在手上，实时指示金奖券位置。6.优化金奖券的建模，目前是偏黑偏暗。" | Lead 只更新 docs/README/checkpoint 记录：写 `docs/18-next-conversation-prompt-v0.7.6.md`、docs/06 §5、README/01/02/13/17 检查点与提示词链接；创建 annotated `v0.7.5-checkpoint`。6 项优化本轮不实现。 | 接受“只保存检查点、不实现下一轮”；计划批准前不改 src/game；不启动浏览器、不 tag release。 | 新对话按 docs/18 先只读探索，计划批准后实现 6 点。 |
 | 39 | 预算变更 | 11-01 | 用户 → DeepSeek Harness Lead | "大小预算改到5M" | Lead 把项目单文件上限从 1.45 MB 改为 **5,000,000 B**：更新 `tools/build_game.py`、`check_copy.py`、`e2e_test.py`、`e2e_v07.py` SIZE_BUDGET 与 messages；docs/18 提示词/README/01/02/03/06/13/17 记录预算；build 产物不变（1,446,840 B / `13f538cc…`），未压缩。 | 接受 5 MB 预算；不压缩/不 gzip；仍保留人工项/浏览器 HELD；本轮不改游戏代码。 | 重新跑 build/check_copy/e2e static；checkpoint tag 与预算文档同步。 |
+| 40 | 需求变更/计划 | 11-01 | 用户 → DeepSeek Harness Lead | 用户 v0.7.6 任务提示词全文（docs/18）：1.板条箱按2*2*2箱子大小真实建模，箱子也按照长宽高各二来摆。2.继续优化检查开箱的建模和动画，会穿模和透视。而且箱子建模视觉不正确，感觉少了一两个面。3.手上拿着已拆封巧克力时自动放到托盘。4.托盘的巧克力上限*3。5.探测器要可以右键拿在手上，实时指示金奖券位置。6.优化金奖券的建模，目前是偏黑偏暗。 | Lead 只读探索 + 基线门禁（check_copy OK；core 634/0；select 134/0；automation 339/0；interaction 186/186；scene_probe 469/469；e2e static 45/0/0；build 1,446,840 B）；复现 6 问题根因：0.40 缩放/4×2 假展示、开壳缺前/顶面、裸糖留手无原语、托盘 24 多处硬编码、探测器固定无手持、golden numeric emissive → NaN。给计划并请用户确认 7 项设计选择。 | 接受用户 6 点与 7 项 A 组决策（真实 2×2×2 / 完整框架+拆下板件 / 裸糖随时自动进托盘 / 6×4×3 托盘 72 / 右键拿起再右键收起 / 箭头 NEAR-FAR / 金糖纸条修 emissive+提亮+细亮边）；不启动浏览器、不 tag release。 | 批准后建 docs/19、分 Agent Teams。 |
+| 41 | 分工/实施 | 11-01 | DeepSeek Harness Lead → core-rules / world-rig / world-scene / interaction-dev / qa-dev | 六个共享任务 task-1..task-6（完整 description 在 task board；均指向 docs/19）：tuning/state 容量与 autoDepositHeldBare；pile 真实 2×2×2/完整开箱框架/前板盖/托盘 72/金券；magic 手持探测器；interaction 拿起放下/HUD/自动进托盘；QA 更新 scene_probe/interaction/e2e。写作用域不重叠、组员不 commit/不写 game/docs。 | 五个 teammate 真实交付；中途发现并修复：crate-box 取箱 `count > boxIndex` 破坏后方槽（select/interaction presence API）；**自定义 quad winding 反向（418 三角形）**——软件渲染不剔除所以此前漏检，qa-dev 用真实 three FrontSide 复现；detector 手持姿态按 NDC 从 (0.34,−0.30,−0.62) 调到 (0.28,−0.12,−0.73) 使完整表盘入画。 | 接受组员交付与两处 Lead 集成修正（桌面 putDetectorDown 提示、24→72 兜底注释）；不把 probe 当浏览器验收。 | 全量门禁 + 平衡 + 文档 + 检查点。 |
+| 42 | 测试/平衡 | 11-01 | DeepSeek Harness Lead（无浏览器） | 用户要求"详细调试、逐项对齐、真实验证、不伪造"；本轮不启动浏览器。 | Lead 独立复跑最终 build（`2f32f94c…`，1,502,397 B）：check_copy OK；core **655/0**（27）；select **163/0**（9）；automation **339/0**（13）；interaction **300/300（25）**；scene_probe **728/728（26）**；e2e static **49/0/0**；`node --check`/`py_compile` 干净。balance 1000×3 REAL：normal p50 4:24.5/p95 4:25.9、slow 5:50.3/5:52.5、fast 3:30.7/3:31.6、100%、全清 2.90–2.94 h；band 在下界模型 PASS（fast 余量 0.68 s），但**不是真人**。 | 接受门禁/平衡数据；不把下界当真人 band 证明；不声称浏览器/人工项。 | 保存检查点 v0.7.6-checkpoint；用户手动验收。 |
+| 43 | 检查点/下一轮 | 11-01 | 用户 → DeepSeek Harness Lead | 用户在 v0.7.6 任务中要求"v0.7.6 完成后保存阶段性检查点；不宣布最终完成、不打 release tag。" | Lead 提交 v0.7.6 源码/工具/构建/文档并保存 annotated **`v0.7.6-checkpoint`**（非 release/acceptance）；Chrome/Edge 验收、真人 5 局、教室 fps、M4、M1/M2 手工修改继续留白。 | 接受"阶段检查点、不最终验收"；不伪造未做项。 | 用户手动打开 build 验收；通过后再决定 release tag。 |
 
-**v0.7.5 状态说明**：第 35–39 条为本轮真实记录；最终 build 1,446,840 B / `13f538cc…`；浏览器无关门禁全绿，但 **4–6 分钟 band 未达成（lower-bound 3:46/3:03）**，**Chrome/Edge 运行验收 HELD**，M1/M2 手工修改仍未发生（保持“待用户手改”）。检查点 tag `v0.7.5-checkpoint` 已保存（非 release/acceptance）；用户随后把项目预算改为 5,000,000 B。
+**v0.7.6 状态说明**：第 40–43 条为本轮真实记录；最终 build 1,502,397 B / `2f32f94c…`；浏览器无关门禁全绿；balance 下界 1000×3 PASS（normal 4:24.5、fast 3:30.7，fast 余量 0.68 s，**非真人 5 局**）；**Chrome/Edge 运行验收 HELD**，M1/M2 手工修改仍未发生（保持"待用户手改"）。检查点 tag `v0.7.6-checkpoint`（非 release/acceptance）。
 
 阶段取值建议：`垂直切片` / `交互` / `手感` / `数值` / `内容` / `修复` / `测试` / `需求变更` / `需求确认` / `设计/决策` / `诊断` / `分工`。
 
@@ -77,6 +81,8 @@
 | 03 | R2 | 初始 TUNING 下 `balance_sim.py` normal p50 12:53，远超 3:20–3:40；原因是 543 FOIL 的 C2 成本墙。 | 要求先跑 `--sweep` 给具体建议，再由 Lead 只改 `src/tuning.json`：T2 14/24/35/51/77、pBase 0.0007、guard 220/170；同步 GDD 6.4/8.2/9.3/附录 B/C。 | 1000 局×3 seeds：normal p50 3:31/p95 3:38，slow p95 4:47，fast p50 2:52，GDD 5 项 PASS。 |
 | 02 + 07 | R3 | 早期 QA 的 pointer lock/WASD/pitch 检查出现假阴性（headless 页面未聚焦、输入方式不对），不能据此判 bug。 | 在 QA prompt 中明确 `Page.bringToFront`、可信 CDP 输入、冻结 build hash；交互层也把锁定目标改为 canvas 并处理首次 mousemove。 | Chrome/Edge 130/130，pointer lock 在 CANVAS 成功，fallback 与六动作均可用。 |
 | 20 + 23 | R4（v0.7，用户已要求停止排查） | 直接按猜测改鼠标/直接调灵敏度：M3 使用默认 pointer lock + `ignoreNextMove`，未验证 Windows 鼠标加速与首事件尖峰，用户环境仍报“闪烁/受限”。 | 先做 headed Chrome/Edge + Win32 物理输入复现；改为单一 canvas、raw `unadjustedMovement` 优先、raw 灵敏度、400ms 忽略 + settle + 启动视角预算 + 尖峰/噪声过滤、CSS 隐藏光标、瞬态失败 CLICK TO LOOK 重试、Q/E/R/F 仅真实失败；用户已明确“不用继续排查这个”，只保留工程加固与“不主动移动/夹取光标”的静态守卫。 | 本机 headed 数据：raw 40→40、默认 40→106；首尖峰 410；曾见 22 个小事件/334° 锁定后跳变；Chrome/Edge 锁 canvas/隐藏光标；用户可视症状未复现；不声称修复；`check_copy` 12 cursor-control guards PASS。 |
+| 40 + 42 | R5（v0.7.6 winding） | 软件审查渲染不做背面剔除，v0.7.5 的 crate/桌箱/内衬自定义面在 PNG 里“看起来正常”，但真实浏览器 FrontSide 会剔除所有反向 winding 的外表面；此前只按 6 面法线/包围盒断言，漏检。 | 用真实 three r158 以三角形叉积·法线 > 0 + 从外侧的 raycast 正面命中做严格断言；发现 `addQuad` 三角形顺序与法线反向 → 改为 `[a,c,b,a,d,c]`（418 三角形），并在 `scene_probe` 永久断言；明确“软件渲染不能证明 winding”。 | 修复后 openShell 132/132、crateBoxProp 120/120、crateTrim 96/96、tableBoxTray 60/60、tableBoxLiner 10/10 全部 CCW；外侧 raycast 命中近面；这正是用户“少面/透视”根因。 |
+| 40 + 42 | R6（v0.7.6 手持姿态） | 第一版 detector 手持偏移 (0.34,−0.30,−0.62) 在 fov 70/16:9 下把表盘中心压在画面底边，只有上半可见；NDC 全模型检查还发现底部越界 0.206 NDC。 | 用 soft_render 渲染 + scene_probe 的 NDC 投影反复校准：先抬到 −0.12，再移到 (0.28,−0.12,−0.73)（0.793 m），完整 bezel/dial/needle 入画且仍在右下；QA 增加“完整模型在画面内 + 表盘法线对相机 + 指针与 HUD 箭头一致”断言。 | 手持探测器完整可见、指针实时指向；`detector_hand` 73/73 通过。 |
 
 ## 3. 手工修改记录（必须 ≥ 2 条）
 
@@ -87,8 +93,8 @@
 
 ## 4. 提交前自检
 
-- [x] 主表 ≥ 8 条（当前 39 条；v0.7.4 条目 32–34、v0.7.5 条目 35–39 为真实记录）
-- [x] 迭代记录 ≥ 3 条（R1–R4；R4 为用户环境未验证的工程迭代）
+- [x] 主表 ≥ 8 条（当前 43 条；v0.7.4 条目 32–34、v0.7.5 条目 35–39、v0.7.6 条目 40–43 为真实记录）
+- [x] 迭代记录 ≥ 3 条（R1–R6；R4 为用户环境未验证的工程迭代，R5 为 winding 根因迭代，R6 为手持姿态迭代）
 - [ ] 手工修改 ≥ 2 条（M1–M2）——**待用户亲手做**，当前未完成
 - [x] 所有 prompt 均为原文，没有事后补写（节选处标注原文节选/任务板 description 引用）
-- [x] 与最终代码对得上（v0.7.5 视觉/交互相位完成；build `13f538cc…`；检查点 `v0.7.5-checkpoint`；浏览器验收 HELD）
+- [x] 与最终代码对得上（v0.7.6：真实 2×2×2/开箱/托盘 72/手持探测器/明亮金券；build `2f32f94c…`；检查点 `v0.7.6-checkpoint`；浏览器验收 HELD）

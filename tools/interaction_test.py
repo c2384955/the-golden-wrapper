@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Golden Wrapper - browser-free interaction harness for v0.7.4 (tools/interaction_test.py).
+"""The Golden Wrapper - browser-free interaction harness for v0.7.6 (tools/interaction_test.py).
 
 Writes a Node harness to ``.tmp/interaction_test/run.js`` and runs it with the
 local Node.  Loads the real ``src/tuning.json`` + ``src/copy.json`` +
@@ -11,10 +11,15 @@ hit list, the tabletop placement plane and the automation status.
 
 v0.7.4 groups (docs/16 §10): long-press pour 700 ms + 1.4 s settle, right-click
 take table box, short press performs no action, wrapped-hand + table-box pour
-priority, tray drag to the short belt (export + rig pour, data position stays),
+priority, tray drag to the iron window (export + rig pour, data position stays),
 empty tray / invalid restore, detector prompt/hint, automation pause + slow-mo
 speed signal, player steal / golden claim only when revealed, no global lock,
 1-frame dedupe, HUD copy / FOIL x.5, magic interactables, 24,000 conservation.
+v0.7.6 groups (docs/19 §7): detector_hand (empty-hand RMB carries/stows the same
+detector, hands-full refusal, carried RMB stows instead of acting, pause/reset
+stow, putDetectorDown prompt, #hud-detector text) and auto_tray_deposit (bare
+hand chocolate -> unlocked tray automatically with no FOIL change and 24,000
+conserved; wrapped/tray-picked/full-tray/locked/golden cases stay in hand).
 
 Usage:  python tools/interaction_test.py [--node PATH] [--verbose]
 Exit 0 iff every group passes; 1 otherwise (failing checks printed).
@@ -239,8 +244,10 @@ const TABLE_TOP = typeof TABLE.topY === "number" ? TABLE.topY : 0.95;
 const TABLE_CENTER = TABLE.center || { x: 0.4, z: 0.6 };
 const TABLE_LENGTH = typeof TABLE.length === "number" ? TABLE.length : 7.4;
 const TABLE_WIDTH = typeof TABLE.width === "number" ? TABLE.width : 1.6;
-const TRAY_HOME = TABLE.tray || { x: 3.35, z: 0.45, capacity: 24 };
-const TRAY_CAPACITY = TRAY_HOME.capacity || 24;
+const TRAY_HOME = TABLE.tray || { x: 3.35, z: 0.45, capacity: 72 };
+/* docs/19 §4: tray capacity 72 (old v1-v6 saves keep their tray count). */
+const TRAY_CAPACITY = TRAY_HOME.capacity || 72;
+const tuningTimings = TUNING.timings || {};
 /* docs/17 §3: the short belt is gone; the east iron window is the direct pick
  * target (tolerant internal type "conveyor", kind "window", id "east-window"). */
 const WINDOW_CFG = { x: 7.49, y: 1.45, z: 0.60, width: 1.2, height: 0.95 };
@@ -600,19 +607,54 @@ const rig = rigStub;
 const detectorProxy = makeObject("detector");
 detectorProxy.position.set(2.65, TABLE_TOP + 0.12, 0.15);
 detectorProxy.visible = false;
-const magicLog = { getInteractables: 0, getDetectorHint: 0, setActionTimeScale: [] };
+const magicLog = { getInteractables: 0, getDetectorHint: 0, setActionTimeScale: [], setCarry: [] };
+/* v0.7.6 (docs/19 §5.3/§6): the frozen magic carry API interaction.js is coded
+ * against. The stub keeps the detector on the same group; carried hides the
+ * table proxy exactly like the real module. */
+const magicCarry = { carried: false };
 const magicStub = {
   getInteractables() {
     magicLog.getInteractables += 1;
-    return detectorOwned() ? [detectorProxy] : [];
+    if (!detectorOwned() || magicCarry.carried) return [];
+    return [detectorProxy];
   },
+  setDetectorCarry(_state, carried) {
+    const want = carried === true;
+    if (!detectorOwned()) return { ok: false, carried: false, reason: "notOwned" };
+    magicCarry.carried = want;
+    magicLog.setCarry.push(want);
+    detectorProxy.visible = detectorOwned() && !want;
+    return { ok: true, carried: want };
+  },
+  isDetectorCarried() { return magicCarry.carried; },
   getDetectorHint() {
     magicLog.getDetectorHint += 1;
     if (!detectorOwned()) return null;
-    return { available: true, arrow: "\u2197", range: "NEAR", distance: 1.2 };
+    return { available: true, known: true, arrow: "\u2197", range: "NEAR", distance: 1.2, bearing: 0.4 };
   },
-  getDetectorState() { return { visible: detectorOwned(), position: { x: 2.65, y: TABLE_TOP + 0.12, z: 0.15 } }; },
-  init() {}, reset() {}, update() {},
+  getDetectorState() {
+    const carried = magicCarry.carried;
+    return {
+      visible: detectorOwned(), installed: detectorOwned(), owned: detectorOwned(),
+      position: { x: 2.65, y: TABLE_TOP + 0.12, z: 0.15 },
+      proxyVisible: detectorOwned() && !carried,
+      carried,
+      mode: carried ? "hand" : "table",
+      needleScreenAngle: carried ? 0.4 : 0,
+      targetBearing: 0.4,
+      targetKnown: carried,
+      targetDistance: carried ? 1.2 : null,
+      handPose: carried ? {
+        position: { x: 1.06, y: 1.44, z: -2.5 },
+        cameraSpace: { x: 0.28, y: -0.12, z: -0.6 },
+        distance: 0.673,
+        carried: true,
+        mode: "hand",
+      } : null,
+      tablePose: { x: 2.65, y: TABLE_TOP, z: 0.15, position: { x: 2.65, y: TABLE_TOP, z: 0.15 }, quaternion: { x: 0, y: 0, z: 0, w: 1 } },
+    };
+  },
+  init() {}, reset() { magicCarry.carried = false; }, update() {},
   setActionTimeScale(mult) { magicLog.setActionTimeScale.push(Number(mult)); return true; },
 };
 GW.world.magic = magicStub;
@@ -747,6 +789,8 @@ function newState(options) {
   inputStub.secondaryInterrupt = false;
   inputStub.interrupted = false;
   inputStub.pendingLook = null;
+  magicCarry.carried = false;
+  detectorProxy.visible = false;
   CAMERA.position.set(0.9, 1.6, -1.9);
   GW.world.setView(Math.PI, 0);
   refs.tray.position.set(TRAY_HOME.x, TABLE_TOP, TRAY_HOME.z);
@@ -792,6 +836,7 @@ function hold(seconds) {
 }
 function movePlayer(x, z) { CAMERA.position.x = x; CAMERA.position.z = z; }
 function lastToast() { return toasts.length ? toasts[toasts.length - 1] : ""; }
+function lastFlash() { return flashes.length ? flashes[flashes.length - 1] : ""; }
 function hit(object, extra) { return Object.assign({ object }, extra || {}); }
 function cratePileHit(index, instanceId) {
   const id = typeof instanceId === "number" ? instanceId : 900 + index;
@@ -866,6 +911,18 @@ group("load", () => {
     "rig exposes the v0.7.5 window target/zone facts");
   ok(Array.isArray(core.STATE_FIELDS) && core.STATE_FIELDS.length === 21,
     "STATE_FIELDS has the 21 v6 fields", { count: core.STATE_FIELDS && core.STATE_FIELDS.length });
+  /* docs/19 §5.2/§5.3/§6 v0.7.6 frozen API surface. */
+  ok(typeof core.autoDepositHeldBare === "function", "GW.core.autoDepositHeldBare exported");
+  ok(typeof magicStub.setDetectorCarry === "function" && typeof magicStub.isDetectorCarried === "function",
+    "magic standalone API exposes setDetectorCarry/isDetectorCarried", { keys: Object.keys(magicStub) });
+  ok(typeof interaction.getDetectorHeld === "function", "GW.interaction.getDetectorHeld exported");
+  ok(typeof interaction.onPause === "function", "GW.interaction.onPause exported (lock loss/visibility/CONTINUE)");
+  ok(typeof interaction.autoDepositHeldBare === "function", "GW.interaction.autoDepositHeldBare exported (boot hook)");
+  ok(typeof hud.getDetectorText === "function", "GW.hud.getDetectorText exported (#hud-detector QA line)");
+  eq(TRAY_CAPACITY, 72, "tuning tray capacity is 72");
+  eq(Number((core.trayHome(state) || {}).capacity), 72, "core.trayHome().capacity is 72");
+  eq(Number((tuningTimings || {}).detectorCarryMs), 240, "tuning detectorCarryMs 240");
+  eq(Number((tuningTimings || {}).detectorStowMs), 220, "tuning detectorStowMs 220");
 });
 
 group("same_frame", () => {
@@ -1305,6 +1362,155 @@ group("detector", () => {
     { hit: hiddenHit });
 });
 
+/* docs/19 §5.3/§7 detector_hand: empty-hand RMB carries the SAME detector, the
+ * hand/HUD/carry state is truthful, hands-full refuses, RMB on any target while
+ * carried stows instead of acting, and pause/reset stow silently. */
+group("detector_hand", () => {
+  newState({ nodes: ["t3-detector"], challenge: 3, table: [closedTableBox(), null, null, null, null] });
+  setHits([detectorHit()]);
+  refreshHit();
+  eq(interaction.getDetectorHeld(), false, "detector starts not carried");
+  eq(manual().detectorHeld, false, "getManualState reports detectorHeld:false");
+  ok(!!manual().detector && manual().detector.carried === false, "detector snapshot starts carried:false");
+  resetLogs();
+  secondaryDown();
+  secondaryUp();
+  eq(interaction.getDetectorHeld(), true, "empty-hand RMB on the detector carries it");
+  eq(magicCarry.carried, true, "magic.setDetectorCarry(state,true) was called");
+  eq(magicLog.setCarry[magicLog.setCarry.length - 1], true, "the last magic carry call is true");
+  eq(magicStub.isDetectorCarried(), true, "magic.isDetectorCarried() is true while carried");
+  eq(state.data.hand.length, 0, "carrying the detector adds no hand item");
+  eq(manual().hand, 0, "IN HAND stays 0 while carrying the detector");
+  eq(manual().detectorHeld, true, "getManualState exposes detectorHeld:true");
+  ok(!!manual().detector && manual().detector.carried === true && manual().detector.held === true,
+    "getDebug detector snapshot reports held/carried", { detector: manual().detector });
+  ok(!!manual().detector && !!manual().detector.handPose
+    && Math.abs(Number(manual().detector.handPose.cameraSpace.z) + 0.6) <= 1e-6,
+    "detector snapshot carries the lower-right handPose", { handPose: manual().detector && manual().detector.handPose });
+  eq(lastFlash(), COPY.detector.carry, "carry flash = COPY.detector.carry");
+  eq(rigLog.takeTableBoxVisual.length, 0, "carrying the detector takes nothing");
+
+  /* prompts while carried: LMB targets keep their prompt, reachable RMB-only
+   * targets read PUT THE DETECTOR DOWN, empty air shows nothing.  (The carried
+   * detector's own hidden proxy is not raycastable, so it can never be the aim.) */
+  setHits([tableBoxHit(0)]);
+  refreshHit();
+  eq(manual().prompt, COPY.prompt.holdPour, "carried + closed table-box keeps the LMB pour prompt");
+  state.data.openCrates = [0];
+  setHits([crateBoxHit(0, 0)]);
+  refreshHit();
+  eq(manual().prompt, COPY.prompt.putDetectorDown, "carried + open crate-box shows PUT THE DETECTOR DOWN");
+  state.data.openCrates = [];
+  setHits([conveyorHit()]);
+  refreshHit();
+  eq(manual().prompt, COPY.prompt.putDetectorDown, "carried + east window shows PUT THE DETECTOR DOWN");
+  setHits([detectorHit()]);
+  refreshHit();
+  ok(!hitInfo() || hitInfo().type !== "detector",
+    "carried: the hidden detector proxy is not a target", { hit: hitInfo() });
+  setHits([]);
+  refreshHit();
+  eq(manual().prompt, "", "carried + empty air shows no prompt");
+
+  /* #hud-detector is a HAND-ONLY line with the COPY.detector.hint template. */
+  hud.update(state, manual().prompt, []);
+  const expectedDetectorText = String(COPY.detector.hint)
+    .replace("{arrow}", "\u2197").replace("{range}", "NEAR");
+  eq(hud.getDetectorText(), expectedDetectorText, "#hud-detector shows COPY.detector.hint with the hint arrow/range");
+  eq(hudText("hud-detector"), expectedDetectorText, "#hud-detector DOM line matches getDetectorText()");
+
+  /* RMB on a crate-box while carried: stow only, never take the box. */
+  setHits([crateBoxHit(0, 0)]);
+  refreshHit();
+  const takeBoxCalls = rigLog.takeBoxVisual.length;
+  secondaryDown();
+  secondaryUp();
+  eq(interaction.getDetectorHeld(), false, "RMB on a crate-box while carried stows the detector");
+  eq(rigLog.takeBoxVisual.length, takeBoxCalls, "the carried-detector RMB takes no crate box");
+  eq(state.data.hand.length, 0, "stowing never takes a box into the hand");
+  eq(lastFlash(), COPY.detector.stow, "stow flash = COPY.detector.stow");
+  hud.update(state, "", []);
+  eq(hud.getDetectorText(), "", "HUD detector line hidden after the stow");
+  eq(manual().prompt, "", "no prompt after the stow");
+
+  /* RMB on a table-box while carried: stow only, never take the table box. */
+  setHits([detectorHit()]);
+  refreshHit();
+  secondaryDown();
+  eq(interaction.getDetectorHeld(), true, "detector carried again for the table-box stow test");
+  setHits([tableBoxHit(0)]);
+  refreshHit();
+  const tableBoxCalls = rigLog.takeTableBoxVisual.length;
+  const tableBoxHand = state.data.hand.length;
+  secondaryDown();
+  eq(interaction.getDetectorHeld(), false, "RMB on a table-box while carried stows the detector");
+  eq(rigLog.takeTableBoxVisual.length, tableBoxCalls, "the carried-detector RMB takes no table box");
+  eq(state.data.hand.length, tableBoxHand, "no table box enters the hand while stowing");
+  ok(!!state.data.table[0], "the table box stays on the table", { table: state.data.table[0] });
+
+  /* RMB on a bare table-stack while carried: stow only, never pick chocolate. */
+  newState({
+    nodes: ["t3-detector"], challenge: 3,
+    stacks: [{ slot: 0, wrapped: false, remaining: FULL60, x: 0, z: 0.4, seed: 1 }],
+  });
+  setHits([detectorHit()]);
+  refreshHit();
+  secondaryDown();
+  eq(interaction.getDetectorHeld(), true, "detector carried before the stack stow test");
+  setHits([stackHit(0)]);
+  refreshHit();
+  const pickCalls = rigLog.pickChocolateVisual.length;
+  secondaryDown();
+  eq(interaction.getDetectorHeld(), false, "RMB on a bare stack while carried stows the detector");
+  eq(rigLog.pickChocolateVisual.length, pickCalls, "the carried-detector RMB picks no chocolate");
+  eq(state.data.hand.length, 0, "the bare stack keeps its chocolates in the stack", { hand: state.data.hand });
+  const stackEntry = (state.data.stacks || [])[0] || null;
+  ok(stackEntry && stackCount(stackEntry) === 60, "the bare stack is untouched", { stack: stackEntry });
+
+  /* onPause (lock loss/visibility/CONTINUE) and reset both stow. */
+  newState({ nodes: ["t3-detector"], challenge: 3 });
+  setHits([detectorHit()]);
+  refreshHit();
+  secondaryDown();
+  eq(interaction.getDetectorHeld(), true, "carried before onPause");
+  interaction.onPause();
+  eq(interaction.getDetectorHeld(), false, "onPause stows the carried detector");
+  eq(magicCarry.carried, false, "onPause asks magic to stow the detector");
+  eq(magicLog.setCarry[magicLog.setCarry.length - 1], false, "the last carry call after onPause is false");
+
+  newState({ nodes: ["t3-detector"], challenge: 3 });
+  setHits([detectorHit()]);
+  refreshHit();
+  secondaryDown();
+  eq(interaction.getDetectorHeld(), true, "carried before reset");
+  const flashCountBeforeReset = flashes.length;
+  interaction.reset(state);
+  eq(interaction.getDetectorHeld(), false, "reset clears the carried detector");
+  eq(magicCarry.carried, false, "reset asks magic to stow the detector");
+  eq(flashes.length, flashCountBeforeReset, "the reset stow is silent (no flash)");
+  eq(interaction.getDebug().detectorHeld, false, "getDebug().detectorHeld is false after reset");
+
+  /* Hands full: refuse carry + COPY.prompt.detectorHandsFull toast. */
+  newState({ nodes: ["t3-detector"], challenge: 3, hand: [{ kind: "chocolate", wrapped: true }] });
+  setHits([detectorHit()]);
+  refreshHit();
+  secondaryDown();
+  eq(interaction.getDetectorHeld(), false, "hands full: the detector is NOT carried");
+  eq(magicCarry.carried, false, "hands full: magic never receives the carry");
+  eq(lastToast(), COPY.prompt.detectorHandsFull, "hands-full toast = COPY.prompt.detectorHandsFull");
+  eq(state.data.hand.length, 1, "the held chocolate is untouched by the refused carry");
+
+  /* Not owned: no carry, no toast, nothing carried. */
+  newState({ nodes: [], challenge: 1 });
+  setHits([detectorHit()]);
+  refreshHit();
+  resetLogs();
+  secondaryDown();
+  eq(interaction.getDetectorHeld(), false, "an unowned detector cannot be carried");
+  eq(magicCarry.carried, false, "unowned: magic never carried the detector");
+  eq(toasts.length, 0, "unowned detector RMB is silent");
+});
+
 group("automation_pause", () => {
   newState({ nodes: ["t2-auto-pry"] });
   autoState.installed = true; autoState.paused = true; autoState.reason = "outputFull";
@@ -1475,6 +1681,160 @@ group("invariants", () => {
   near(tray.x, TRAY_HOME.x, 1e-6, "exportTray leaves the data tray on the table (x)");
   near(tray.z, TRAY_HOME.z, 1e-6, "exportTray leaves the data tray on the table (z)");
   eq(Number(tray.chocolates), 0, "exportTray empties the tray data");
+});
+
+/* docs/19 §5.2/§5.3/§7 auto_tray_deposit: bare chocolate in the hand flies into
+ * an unlocked tray with room; no FOIL is added, the 24,000 is conserved, wrapped
+ * chocolate / tray picks / a full tray / a locked tray / a golden wrapper all
+ * stay in the hand (silent, the manual paths explain), and buying the tray
+ * auto-moves whatever bare chocolate was already held (boot hook). */
+group("auto_tray_deposit", () => {
+  const total = () => core.totalChocolates(state);
+  const bareHand = () => (state.data.hand || []).filter((item) => item && item.kind === "chocolate"
+    && item.wrapped === false).length;
+
+  /* 1. unwrap with NO tray: the bare chocolate stays in the hand (no flash). */
+  newState({ hand: [{ kind: "chocolate", wrapped: true }] });
+  setHits([]);
+  refreshHit();
+  primaryDown();
+  hold(0.85);
+  primaryUp();
+  eq(state.data.hand.length, 1, "unwrap without a tray leaves the bare chocolate in hand");
+  eq(state.data.hand[0].wrapped, false, "the unwrapped chocolate is bare");
+  eq(Number(state.data.foil), 1, "the manual unwrap still pays +1 FOIL");
+  const totalAfterUnwrap = total();
+  ok(flashes.indexOf(COPY.prompt.autoTray) < 0, "locked-tray unwrap: no auto-tray flash");
+
+  /* 2. buying the tray fires the boot hook: the already-held bare chocolate moves. */
+  state.data.nodes.push("t1-tray");
+  const foilBeforeAuto = Number(state.data.foil);
+  const bootAuto = interaction.autoDepositHeldBare();
+  eq(bootAuto, true, "buying the tray auto-deposits the bare chocolate already in hand");
+  eq(state.data.hand.length, 0, "the boot auto-deposit empties the hand");
+  eq(Number(state.data.tray.chocolates), 1, "the boot auto-deposit puts the piece in the tray");
+  eq(Number(state.data.foil), foilBeforeAuto, "the boot auto-deposit adds no FOIL");
+  eq(total(), totalAfterUnwrap, "the boot auto-deposit conserves totalChocolates");
+  eq(flashes[flashes.length - 1], COPY.prompt.autoTray, "the boot auto-deposit flashes COPY.prompt.autoTray");
+  ok(rigLog.placeChocolatesVisual.length >= 1, "the boot auto-deposit plays the tray place visual",
+    { places: rigLog.placeChocolatesVisual });
+  ok(!!manual().autoDeposit && manual().autoDeposit.ok === true && Number(manual().autoDeposit.moved) === 1,
+    "getManualState().autoDeposit reports the move", { autoDeposit: manual().autoDeposit });
+
+  /* 3. a BARE table-stack pick auto-deposits into the tray. */
+  newState({
+    nodes: ["t1-tray"],
+    tray: { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 0 },
+    stacks: [{ slot: 0, wrapped: false, remaining: FULL60, x: 0, z: 0.4, seed: 1 }],
+  });
+  const bareTotalBefore = total();
+  setHits([stackHit(0)]);
+  refreshHit();
+  secondaryDown();
+  eq(state.data.hand.length, 0, "bare stack pick: the hand is empty after the auto deposit");
+  eq(Number(state.data.tray.chocolates), 1, "bare stack pick: one chocolate auto-deposited into the tray");
+  eq(Number(state.data.foil), 0, "bare stack auto deposit adds no FOIL");
+  eq(total(), bareTotalBefore, "bare stack auto deposit conserves the 24,000");
+  ok(rigLog.pickChocolateVisual.length === 1, "the bare pick visual played", { picks: rigLog.pickChocolateVisual });
+  eq(flashes[flashes.length - 1], COPY.prompt.autoTray, "bare stack pick flashes COPY.prompt.autoTray");
+  ok(!!manual().autoDeposit && manual().autoDeposit.ok === true, "manual state reports the bare-stack auto deposit",
+    { autoDeposit: manual().autoDeposit });
+
+  /* 4. a WRAPPED stack pick must stay in the hand (manual unwrap). */
+  newState({
+    nodes: ["t1-tray"],
+    tray: { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 0 },
+    stacks: [{ slot: 0, wrapped: true, remaining: FULL60, x: 0, z: 0.4, seed: 1 }],
+  });
+  setHits([stackHit(0)]);
+  refreshHit();
+  secondaryDown();
+  eq(state.data.hand.length, 1, "a wrapped stack pick stays in the hand");
+  eq(Number(state.data.tray.chocolates), 0, "a wrapped stack pick never auto-deposits");
+  ok(flashes.indexOf(COPY.prompt.autoTray) < 0, "wrapped pick: no auto-tray flash");
+
+  /* 5. pickTrayChocolate keeps the tray -> hand -> window flow (NO auto deposit). */
+  newState({ nodes: ["t1-tray"], tray: { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 3 } });
+  setHits([trayHit()]);
+  refreshHit();
+  secondaryDown();
+  frame(1 / 60);
+  secondaryUp();
+  hold(0.3);
+  eq(state.data.hand.length, 1, "pickTrayChocolate keeps the chocolate in the hand");
+  eq(Number(state.data.tray.chocolates), 2, "pickTrayChocolate removed exactly one tray chocolate");
+  ok(flashes.indexOf(COPY.prompt.autoTray) < 0, "pickTrayChocolate: no auto-tray flash");
+
+  /* 6. full tray: the bare pick stays in the hand (silent) and the tray prompt
+   *    truthfully reads TRAY FULL. */
+  newState({
+    nodes: ["t1-tray"],
+    tray: { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 72 },
+    stacks: [{ slot: 0, wrapped: false, remaining: FULL60, x: 0, z: 0.4, seed: 1 }],
+  });
+  const fullTotal = total();
+  setHits([stackHit(0)]);
+  refreshHit();
+  secondaryDown();
+  eq(state.data.hand.length, 1, "tray full: the bare pick stays in the hand");
+  eq(bareHand(), 1, "tray full: the held piece is still bare");
+  eq(Number(state.data.tray.chocolates), 72, "tray full: the tray stays at 72");
+  ok(flashes.indexOf(COPY.prompt.autoTray) < 0, "tray full: no auto-tray flash");
+  eq(toasts.length, 0, "tray full auto pass is silent (no toast spam)");
+  eq(total(), fullTotal, "tray full auto attempt conserves the 24,000");
+  ok(!!manual().autoDeposit && manual().autoDeposit.reason === "trayFull",
+    "manual state reports the trayFull auto attempt", { autoDeposit: manual().autoDeposit });
+  setHits([trayHit()]);
+  refreshHit();
+  eq(manual().prompt, COPY.prompt.trayFull, "hand holding bare chocolate + a full tray prompts TRAY FULL");
+
+  /* 7. the golden bare wrapper is refused (silent, stays in the hand). */
+  newState({
+    nodes: ["t1-tray"],
+    tray: { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 0 },
+    hand: [{ kind: "chocolate", wrapped: false, golden: true }],
+  });
+  const goldenTotal = total();
+  eq(interaction.autoDepositHeldBare(), false, "a bare golden wrapper is refused by the auto pass");
+  eq(state.data.hand.length, 1, "the bare golden wrapper stays in the hand");
+  eq(flashes.length, 0, "the golden refusal is silent");
+  eq(total(), goldenTotal, "the golden refusal conserves the total");
+
+  /* 8. locked tray: quiet no-op (never fakes the hand move). */
+  newState({ hand: [{ kind: "chocolate", wrapped: false }] });
+  const lockedTotal = total();
+  eq(interaction.autoDepositHeldBare(), false, "a locked tray makes the auto pass a no-op");
+  eq(state.data.hand.length, 1, "the locked tray keeps the bare piece in the hand");
+  eq(flashes.length, 0, "the locked-tray auto pass is silent");
+  eq(total(), lockedTotal, "the locked-tray attempt conserves the total");
+
+  /* 9. a mixed hand moves every bare piece and keeps the wrapped one; the
+   *    unwrap/FOIL counters and totalChocolates are untouched. */
+  newState({
+    nodes: ["t1-tray"],
+    tray: { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 70 },
+    hand: [{ kind: "chocolate", wrapped: false }, { kind: "chocolate", wrapped: false },
+      { kind: "chocolate", wrapped: true }],
+  });
+  const mixedBefore = {
+    total: total(), foil: Number(state.data.foil),
+    manualUnwrapped: Number(state.data.manualUnwrapped),
+    chocolatesUnwrapped: Number(state.data.chocolatesUnwrapped),
+    chocolatesExported: Number(state.data.chocolatesExported),
+  };
+  eq(interaction.autoDepositHeldBare(), true, "a mixed hand auto-deposits every bare piece");
+  eq(state.data.hand.length, 1, "the wrapped piece stays in the hand");
+  eq(state.data.hand[0].wrapped, true, "the remaining hand piece is the wrapped one");
+  eq(Number(state.data.tray.chocolates), 72, "the tray receives both bare pieces");
+  eq(flashes[flashes.length - 1], COPY.prompt.autoTray, "the mixed auto deposit flashes COPY.prompt.autoTray");
+  eq(Number(state.data.foil), mixedBefore.foil, "the mixed auto deposit adds no FOIL");
+  eq(Number(state.data.manualUnwrapped), mixedBefore.manualUnwrapped,
+    "the mixed auto deposit does not touch manualUnwrapped");
+  eq(Number(state.data.chocolatesUnwrapped), mixedBefore.chocolatesUnwrapped,
+    "the mixed auto deposit does not touch chocolatesUnwrapped");
+  eq(Number(state.data.chocolatesExported), mixedBefore.chocolatesExported,
+    "the mixed auto deposit does not touch chocolatesExported");
+  eq(total(), mixedBefore.total, "the mixed auto deposit conserves totalChocolates");
 });
 
 /* summary */

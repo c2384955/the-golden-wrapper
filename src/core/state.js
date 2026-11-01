@@ -21,6 +21,13 @@
  *
  * No THREE / DOM / browser globals. Attaches to globalThis.GW.
  *
+ * v0.7.6 (contract docs/19 §4/§5.2): TRAY_CAPACITY 72 (6x4x3 visual, old v1-v6
+ * saves keep their tray count) and autoDepositHeldBare(), the no-FOIL transfer
+ * of every bare hand chocolate into an unlocked tray with room (golden bare
+ * pieces are refused; wrapped pieces stay in hand). Crate dimensions are read
+ * from tuning (1.20 x 0.82 x 0.50) for the pile layout, save v6 is unchanged
+ * and every earlier API keeps its semantics.
+ *
  * Events emitted (for boot/rig/interaction/HUD; automation.js adds
  * autoPryDone/autoBoxPlaced/autoPaused/automationStarted and golden.js adds the
  * golden events):
@@ -74,7 +81,7 @@
   const PRY_NEEDED_BARE = 4;
   const PRY_NEEDED_CROWBAR = 1;
 
-  const CRATE = T.crate || { w: 1.19, h: 0.74, d: 0.49 };
+  const CRATE = T.crate || { w: 1.20, h: 0.82, d: 0.50 };
   const PILE_CONFIG = T.pile || {
     crates: 50,
     boxesPerCrate: 8,
@@ -130,7 +137,9 @@
     x: finiteNumber(TABLE_CFG.tray && TABLE_CFG.tray.x, 3.35),
     z: finiteNumber(TABLE_CFG.tray && TABLE_CFG.tray.z, 0.45),
   };
-  const TRAY_CAPACITY = clampInt(TABLE_CFG.tray && TABLE_CFG.tray.capacity, 1, 24, 24);
+  // v0.7.6 (docs/19 §4): tray capacity 72 (6x4x3); an old v1-v6 save with a
+  // smaller count (<=24) keeps that count. Never above the frozen 72.
+  const TRAY_CAPACITY = clampInt(TABLE_CFG.tray && TABLE_CFG.tray.capacity, 1, 72, 72);
   const TRAY_HALF_W = 1.14 / 2;
   const TRAY_HALF_D = 0.44 / 2;
 
@@ -2332,6 +2341,52 @@
     };
   }
 
+  // v0.7.6 (docs/19 §5.2): bare chocolates already in hand fly into the tray
+  // automatically when it is unlocked and has room. This is a pure transfer:
+  // no FOIL gain, no manualUnwrapped/chocolatesUnwrapped/chocolatesExported
+  // change and totalChocolates is conserved. A bare golden wrapper is refused
+  // (golden.js owns its reveal); wrapped pieces are not bare and stay in hand.
+  // A mixed hand moves every bare piece and keeps anything else.
+  function autoDepositHeldBare(stateOrData) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data) return failure("noState");
+    if (state.ended) return failure("ended");
+    if (!trayUnlocked(data)) return failure("locked");
+    ensureHand(data);
+    const bare = handChocolateItems(data).filter((entry) => entry.wrapped === false);
+    if (bare.length <= 0) return failure("handEmpty");
+    const bareItems = bare.map((entry) => data.hand[entry.index]);
+    if (bareItems.some((item) => item && item.golden === true)) return failure("golden");
+    const tray = ensureTrayForData(data);
+    const trayCount = trayCountOf(data);
+    const free = TRAY_CAPACITY - trayCount;
+    if (bare.length > free) {
+      return failure("trayFull", { tray: trayCount, trayCapacity: TRAY_CAPACITY, count: bare.length });
+    }
+    tray.chocolates = trayCount + bare.length;
+    removeHandAt(data, bare.map((entry) => entry.index));
+    markStarted(data);
+    goldenHook("onPlaceChocolates", state, { type: "tray" }, tray, bareItems);
+    emit(state, {
+      type: "chocolatesPlaced",
+      target: "tray",
+      auto: true,
+      count: bare.length,
+      tray: trayCountOf(data),
+      hand: data.hand.length,
+    });
+    return {
+      ok: true,
+      moved: bare.length,
+      tray: trayCountOf(data),
+      hand: data.hand.length,
+      trayCount: trayCountOf(data),
+      handCount: data.hand.length,
+      trayCapacity: TRAY_CAPACITY,
+    };
+  }
+
   // --------------------------------------------------------------------- //
   // manual unwrap (2 FOIL economy, docs/16 §4)                            //
   // --------------------------------------------------------------------- //
@@ -2713,6 +2768,7 @@
   GW.core.pickChocolate = pickChocolate;
   GW.core.pickTrayChocolate = pickTrayChocolate;
   GW.core.placeChocolates = placeChocolates;
+  GW.core.autoDepositHeldBare = autoDepositHeldBare;
   GW.core.unwrapHeld = unwrapHeld;
   GW.core.setTrayPosition = setTrayPosition;
   GW.core.depositHeldChocolates = depositHeldChocolates;
@@ -2801,6 +2857,7 @@
     pickChocolate,
     pickTrayChocolate,
     placeChocolates,
+    autoDepositHeldBare,
     unwrapHeld,
     setTrayPosition,
     depositHeldChocolates,

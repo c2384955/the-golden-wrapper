@@ -781,9 +781,9 @@ startGroup("stage2-unwrap");
   const trayEvent = trayOnly.events.filter((e) => e.type === "autoUnwrapPiece").pop();
   check("stage2: falls back to the tray when free stacks are full", trayEvent && trayEvent.output.kind === "tray", trayEvent && trayEvent.output);
 
-  // Output full pause.
+  // Output full pause (tray capacity is the frozen 72 in v0.7.6).
   const outputFull = fresh({ started: true, challenge: 2, foil: 0, nodes: ["t2-auto-unwrap", "t1-tray"] });
-  outputFull.data.tray = { x: 3.35, z: 0.45, chocolates: 24 };
+  outputFull.data.tray = { x: 3.35, z: 0.45, chocolates: 72 };
   outputFull.data.table[0] = { chocolates: 60, open: false, auto: true };
   for (let i = 0; i < 8; i += 1) outputFull.data.stacks.push(stackRecord(60, false, 2.0 + i * 0.28, 0.0));
   clearEvents(outputFull);

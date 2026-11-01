@@ -13,7 +13,7 @@
     "play": "PLAY",
     "continue": "CONTINUE",
     "demo": "DEMO",
-    "controls": "WASD walk · Mouse look · Left click work / hold to unwrap or pour · Right click pick up / put down / take box · Right-drag tray to carry it · release on the iron window or table",
+    "controls": "WASD walk · Mouse look · Left click work / hold to unwrap or pour · Right click pick up / put down / take box · Right click the detector to carry it · Right-drag tray to carry it · release on the iron window or table",
     "continueHint": "Continue your shift",
     "demoHint": "Late-shift demonstration",
     "factsHeading": "YOU ARE INVITED",
@@ -67,6 +67,9 @@
     "eat": "EAT (+SUGAR RUSH)",
     "eatFree": "EAT (+0.5 FOIL)",
     "eatBlocked": "SUGAR RUSH ACTIVE",
+    "putDetectorDown": "PUT THE DETECTOR DOWN",
+    "detectorHandsFull": "HANDS FULL · PUT IT DOWN FIRST",
+    "autoTray": "TO THE TRAY",
     "claim": "CLAIM THE GOLDEN WRAPPER",
     "goldenClose": "THE GOLDEN WRAPPER IS CLOSE",
     "goldenSearch": "SEARCH THE PILE FOR THE GOLDEN WRAPPER",
@@ -91,7 +94,9 @@
     "noSignal": "DETECTOR · NO SIGNAL",
     "near": "NEAR",
     "far": "FAR",
-    "installed": "FOIL DETECTOR INSTALLED"
+    "installed": "FOIL DETECTOR INSTALLED",
+    "carry": "DETECTOR IN HAND",
+    "stow": "DETECTOR BACK ON THE TABLE"
   },
   "auto": {
     "paused": "AUTOMATION PAUSED",

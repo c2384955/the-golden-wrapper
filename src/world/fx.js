@@ -18,7 +18,7 @@
  * Public API:
  *   fx.init(scene) / fx.isInitialized()
  *   fx.update(dt, state)
- *   fx.burst(kind, position, count)     kind: 'woodchips'|'foil'|'glint'|'sparkle'|'goldRise'
+ *   fx.burst(kind, position, count)     kind: 'woodchips'|'foil'|'glint'|'sparkle'|'goldRise'|'dustPuff'
  *   fx.sugarFlash()                      brief warm edge vignette (boot on sugarStart)
  *   fx.goldenReveal(position?)           warm soft glow + gold motes (reveal moment)
  *   fx.goldenClaim(position?)            claim flash + radial particles + short glow
@@ -190,6 +190,36 @@
         item.rotation.set(0, 0, Math.random() * Math.PI);
         item.spin.set(0, 0, (Math.random() - 0.5) * 4);
         item.scale = (0.5 + Math.random() * 0.8) * 0.028;
+      },
+    },
+    /* v0.7.6 (docs/19 §5.1): small warm dust puff for the pried panels/lids
+     * landing at the pile foot (replaces the old transparent toss-panel boards). */
+    dustPuff: {
+      count: 14,
+      gravity: 1.4,
+      drag: 2.4,
+      baseScale: 0.02,
+      life: [0.45, 0.85],
+      geometry: () => MAT.plane(1, 1),
+      material: () =>
+        new THREE.MeshBasicMaterial({
+          map: MAT.texture("dust"),
+          color: 0xd8c4a4,
+          transparent: true,
+          opacity: 0.42,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        }),
+      spawn: (item, position) => {
+        item.position.copy(position);
+        item.position.x += (Math.random() - 0.5) * 0.38;
+        item.position.y += Math.random() * 0.04;
+        item.position.z += (Math.random() - 0.5) * 0.5;
+        item.velocity.set((Math.random() - 0.5) * 0.5, 0.12 + Math.random() * 0.3, (Math.random() - 0.5) * 0.5);
+        item.rotation.set(0, 0, Math.random() * Math.PI);
+        item.spin.set(0, 0, (Math.random() - 0.5) * 2);
+        item.scale = (0.6 + Math.random() * 0.9) * 0.02;
       },
     },
   };
@@ -592,6 +622,7 @@
     createPool("glint");
     createPool("sparkle");
     createPool("goldRise");
+    createPool("dustPuff");
     buildDust();
     buildSugarQuad();
     buildWhiteFlash();

@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""Core rules test runner for THE GOLDEN WRAPPER (v0.7.4 / save v6).
+"""Core rules test runner for THE GOLDEN WRAPPER (v0.7.6 / save v6).
 
 Standard library only on the Python side. It loads `src/tuning.json`, checks the
-frozen v0.7.4 tuning contract, then writes a Node harness to
+frozen v0.7.6 tuning contract, then writes a Node harness to
 `.tmp/core_test/run.js`, executes it with the local Node (>= 18) against the real
 `src/core/*.js` sources and parses the assertion report.
 
-Coverage (v0.7.4, docs/16):
+Coverage (v0.7.6, docs/19 §4/§5.2, on top of the docs/16 rules):
   * tuning v6: 11 nodes / frozen costs+requires+unlock, challenge2Nodes, 7.4 m
     table layout, short-belt conveyor schema, work triangle / detector / golden
-    spot, v6 timings (auto stages, empty-box fade, golden slow-mo), DEMO v6,
-    v6 sim; removed autoRates/autoMultipliers/checkPiecesPerSec/golden blocks.
+    spot, crate 1.20x0.82x0.50 + chocolateBox lidH 0.028, tray capacity 72,
+    detector carry/stow timings, v6 timings, DEMO v6, v6 sim; removed
+    autoRates/autoMultipliers/checkPiecesPerSec/golden blocks.
+  * tray 72: TRAY_CAPACITY/trayHome/derived/pile namespace 72, normalize clamp
+    0-72 (an old 24-count save is preserved), placeChocolates/unwrapHeld full
+    tray bounds.
+  * autoDepositHeldBare: locked/handEmpty/golden/trayFull refusals, every bare
+    hand chocolate moves in one call with no FOIL/counter change, wrapped pieces
+    and boxes stay in hand, conservation, chocolatesPlaced {target:"tray",
+    auto:true} + frozen onPlaceChocolates hook arguments.
   * save v6 canonical fields (21), SAVE_VERSION=6, accepted versions 1-6,
     STATE_FIELDS order, localStorage round-trip, unstarted/unknown rejection.
   * v1-v5 -> v6 migration: node remap (conveyor/winder/chute -> auto nodes),
@@ -109,6 +117,8 @@ EXPECTED_TIMINGS = {
     "autoExportMs": 420,
     "autoFlyMs": 300,
     "goldenRevealMs": 380,
+    "detectorCarryMs": 240,
+    "detectorStowMs": 220,
     "openCrateSettleMs": 320,
     "goldenSlowMs": 700,
     "goldenSlowScale": 0.35,
@@ -222,7 +232,7 @@ def build_tuning_checks(tuning: dict) -> list[tuple[str, bool, str]]:
     )
     add("layout.table boxSlots z == 0.95", all(abs(float(slot.get("z", 0)) - 0.95) < 1e-9 for slot in slots))
     add("layout.table pileOffset z == -0.50", table.get("pileOffset") == {"z": -0.50}, table.get("pileOffset"))
-    add("layout.table tray home (3.35,0.45) capacity 24", table.get("tray") == {"x": 3.35, "z": 0.45, "capacity": 24}, table.get("tray"))
+    add("layout.table tray home (3.35,0.45) capacity 72", table.get("tray") == {"x": 3.35, "z": 0.45, "capacity": 72}, table.get("tray"))
     conveyor = get("layout.conveyor", {})
     add(
         "layout.conveyor short belt 6.3-7.5 / 0.56 / 0.98",
@@ -286,8 +296,12 @@ def build_tuning_checks(tuning: dict) -> list[tuple[str, bool, str]]:
     )
 
     # ---------------------------------------------------------- dimensions #
-    add("crate 1.19x0.74x0.49", get("crate") == {"w": 1.19, "h": 0.74, "d": 0.49}, get("crate"))
-    add("chocolateBox 0.572x0.35x0.222", get("chocolateBox") == {"w": 0.572, "h": 0.35, "d": 0.222}, get("chocolateBox"))
+    add("crate 1.20x0.82x0.50", get("crate") == {"w": 1.20, "h": 0.82, "d": 0.50}, get("crate"))
+    add(
+        "chocolateBox 0.572x0.35x0.222 + lidH 0.028",
+        get("chocolateBox") == {"w": 0.572, "h": 0.35, "d": 0.222, "lidH": 0.028},
+        get("chocolateBox"),
+    )
     add("chocolate 0.18x0.032x0.095", get("chocolate") == {"w": 0.18, "h": 0.032, "d": 0.095}, get("chocolate"))
     add(
         "wrappedChocolate 0.182x0.034x0.097",
@@ -311,7 +325,7 @@ def build_tuning_checks(tuning: dict) -> list[tuple[str, bool, str]]:
 
     # ------------------------------------------------------------- timings #
     timings = get("timings", {})
-    add("timings v0.7.5 frozen keys+costs", timings == EXPECTED_TIMINGS, timings)
+    add("timings v0.7.6 frozen keys+costs", timings == EXPECTED_TIMINGS, timings)
     add("no trayDockMs timing", "trayDockMs" not in timings)
     add("no dock timing remnants", "conveyorDepositMs" not in timings and "glovesMult" not in timings)
 
@@ -426,6 +440,7 @@ def build_core_scan_checks() -> list[tuple[str, bool, str]]:
             "autoExportPiece",
             "exportTray",
             "boxesRemainingInWorld",
+            "autoDepositHeldBare",
             "conveyorBelt",
             "conveyorPour",
             "workTriangle",
@@ -783,7 +798,7 @@ eq('derived removed v0.7.3 fields', [typeof info0.autoRate, typeof info0.autoRat
 eq('derived fresh hand/tray/stack/table', [info0.handCapacity, info0.handCount, info0.handFree, info0.trayUnlocked, info0.trayCount, info0.stackCount, info0.tableCount], [1, 0, 1, false, 0, 0, 0]);
 check('derived fresh canPry/crowbar/pryNeeded', info0.canPry === true && info0.crowbar === false && info0.pryNeeded === 4, info0.pryNeeded);
 eq('derived fresh automationCount/boxesRemaining', [info0.automationCount, info0.boxesRemaining], [0, 400]);
-for (const api of ['takeTableBox', 'autoTakeBoxToTable', 'autoUnwrapPiece', 'autoExportPiece', 'exportTray', 'boxesRemainingInWorld', 'conveyorBelt', 'conveyorPour', 'workTriangle', 'detectorSpot', 'goldenSpot', 'pryCrate', 'pryStatus', 'pickChocolate', 'pickTrayChocolate', 'placeChocolates', 'unwrapHeld', 'setTrayPosition', 'depositHeldChocolates', 'eatChocolate', 'takeBox', 'placeBox', 'pourBox', 'freeSlot', 'totalChocolates', 'openCrates', 'isExposed', 'exposedIndices', 'tableRect', 'boxSlots', 'trayHome']) {
+for (const api of ['takeTableBox', 'autoTakeBoxToTable', 'autoUnwrapPiece', 'autoExportPiece', 'exportTray', 'boxesRemainingInWorld', 'autoDepositHeldBare', 'conveyorBelt', 'conveyorPour', 'workTriangle', 'detectorSpot', 'goldenSpot', 'pryCrate', 'pryStatus', 'pickChocolate', 'pickTrayChocolate', 'placeChocolates', 'unwrapHeld', 'setTrayPosition', 'depositHeldChocolates', 'eatChocolate', 'takeBox', 'placeBox', 'pourBox', 'freeSlot', 'totalChocolates', 'openCrates', 'isExposed', 'exposedIndices', 'tableRect', 'boxSlots', 'trayHome']) {
   check('GW.core.' + api + ' exposed', typeof core[api] === 'function');
 }
 for (const gone of ['recycleTray', 'recycle', 'conveyorDock', 'trayDocked']) {
@@ -810,7 +825,8 @@ near('tableRect.minZ', rect.minZ, -0.2);
 near('tableRect.maxZ', rect.maxZ, 1.4);
 eq('box slots', core.boxSlots().map(function (slot) { return [slot.index, slot.x, slot.z]; }), [[0, -2.65, 0.95], [1, -1.6, 0.95], [2, -0.55, 0.95], [3, 0.5, 0.95], [4, 1.55, 0.95]]);
 near('pile z 0.45', core.pileZ(), 0.45);
-eq('tray home', core.trayHome(), { x: 3.35, z: 0.45, capacity: 24 });
+eq('tray home', core.trayHome(), { x: 3.35, z: 0.45, capacity: 72 });
+eq('tray capacity 72 everywhere', [TRAY_CAP, core.tray.capacity, core.pile.trayCapacity, core.derived(fresh()).trayCapacity], [72, 72, 72, 72]);
 const lay = fresh();
 giveTray(lay, 0);
 ok('tray moves on the table', core.setTrayPosition(lay, 2.6, 0.45));
@@ -1165,9 +1181,83 @@ trCount.data.hand = [];
 const pickedTray = core.pickTrayChocolate(trCount);
 eq('pickTrayChocolate', [pickedTray.ok, pickedTray.count, trayCount(trCount)], [true, 1, 1]);
 const fullTray = fresh();
-giveTray(fullTray, 24);
+giveTray(fullTray, 72);
 giveHand(fullTray, [{ kind: 'chocolate', wrapped: false }]);
 bad('full tray rejects placement', core.placeChocolates(fullTray, { kind: 'tray' }), 'trayFull');
+
+// --------------------------------------------------------------------- //
+setGroup('auto-deposit-v6');
+// v0.7.6 docs/19 §5.2: bare hand chocolates fly into an unlocked tray with room.
+const adLocked = fresh();
+giveHand(adLocked, [{ kind: 'chocolate', wrapped: false }]);
+bad('autoDepositHeldBare needs the tray', core.autoDepositHeldBare(adLocked), 'locked');
+check('locked auto-deposit keeps the hand', adLocked.data.hand.length === 1);
+const adEmpty = fresh();
+giveTray(adEmpty, 0);
+bad('autoDepositHeldBare handEmpty', core.autoDepositHeldBare(adEmpty), 'handEmpty');
+const adWrapped = fresh();
+giveTray(adWrapped, 0);
+giveHand(adWrapped, [{ kind: 'chocolate', wrapped: true }, { kind: 'chocolate', wrapped: true }]);
+bad('wrapped hand is not bare (handEmpty)', core.autoDepositHeldBare(adWrapped), 'handEmpty');
+check('wrapped hand unchanged by auto-deposit', adWrapped.data.hand.length === 2 && trayCount(adWrapped) === 0);
+const adFull = fresh();
+giveTray(adFull, 72);
+giveHand(adFull, [{ kind: 'chocolate', wrapped: false }]);
+bad('full tray auto-deposit refused', core.autoDepositHeldBare(adFull), 'trayFull');
+check('trayFull auto-deposit moves nothing', adFull.data.hand.length === 1 && trayCount(adFull) === 72);
+const ad = fresh();
+giveTray(ad, 2);
+ad.data.foil = 7;
+ad.data.manualUnwrapped = 3;
+ad.data.chocolatesUnwrapped = 5;
+ad.data.chocolatesExported = 4;
+giveHand(ad, [
+  { kind: 'chocolate', wrapped: false },
+  { kind: 'chocolate', wrapped: false },
+  { kind: 'chocolate', wrapped: false },
+  { kind: 'box', chocolates: 60 },
+]);
+const adBefore = core.totalChocolates(ad);
+const adHook = spyGolden(['onPlaceChocolates']);
+let adResult = null;
+try {
+  adResult = core.autoDepositHeldBare(ad);
+  eq('auto-deposit moves every bare chocolate', [adResult.ok, adResult.moved, adResult.hand, adResult.handCount, adResult.tray, adResult.trayCount, adResult.trayCapacity], [true, 3, 1, 1, 5, 5, 72]);
+  check('auto-deposit leaves the box in hand', ad.data.hand.length === 1 && ad.data.hand[0].kind === 'box');
+  check('auto-deposit conserves totalChocolates', core.totalChocolates(ad) === adBefore, { before: adBefore, after: core.totalChocolates(ad) });
+  eq('auto-deposit pays no FOIL and no counters', [ad.data.foil, ad.data.manualUnwrapped, ad.data.chocolatesUnwrapped, ad.data.chocolatesExported], [7, 3, 5, 4]);
+  eq('auto-deposit event shape', eventsOf(ad, 'chocolatesPlaced').map(function (event) {
+    return [event.target, event.auto, event.count, event.tray, event.hand];
+  }), [['tray', true, 3, 5, 1]]);
+  eq('auto-deposit calls onPlaceChocolates with the tray + moved items', (function () {
+    const call = adHook.of('onPlaceChocolates')[0];
+    return call ? [call.args[1].type, call.args[2] === ad.data.tray, call.args[3].length] : null;
+  })(), ['tray', true, 3]);
+} finally {
+  adHook.restore();
+}
+const adMixed = fresh();
+giveTray(adMixed, 0);
+giveHand(adMixed, [{ kind: 'chocolate', wrapped: true }, { kind: 'chocolate', wrapped: false }, { kind: 'chocolate', wrapped: false }]);
+const mixedDeposit = core.autoDepositHeldBare(adMixed);
+check('mixed hand moves only the bare pieces', mixedDeposit.ok && mixedDeposit.moved === 2 && adMixed.data.hand.length === 1
+  && adMixed.data.hand[0].wrapped === true && trayCount(adMixed) === 2, mixedDeposit);
+const adGolden = fresh();
+giveTray(adGolden, 0);
+giveHand(adGolden, [{ kind: 'chocolate', wrapped: false, golden: true }, { kind: 'chocolate', wrapped: false }]);
+bad('auto-deposit refuses a bare golden wrapper', core.autoDepositHeldBare(adGolden), 'golden');
+check('golden refusal moves nothing', adGolden.data.hand.length === 2 && trayCount(adGolden) === 0);
+// Old v1-v6 saves keep their tray count; the sanitizer only clamps to 72.
+const adSave = core.normalizeData({
+  version: 6, started: true, nodes: ['t1-tray'],
+  pile: new Array(50).fill(8), tray: { x: 3.35, z: 0.45, chocolates: 24 },
+});
+eq('old save normalizes a 24-count tray as 24', adSave.tray, { x: 3.35, z: 0.45, chocolates: 24 });
+const adOver = core.normalizeData({
+  version: 6, started: true, nodes: ['t1-tray'],
+  pile: new Array(50).fill(8), tray: { x: 3.35, z: 0.45, chocolates: 99 },
+});
+eq('tray count clamps to 72 on load', adOver.tray.chocolates, 72);
 
 // --------------------------------------------------------------------- //
 setGroup('unwrap-held-v6');
@@ -1191,10 +1281,10 @@ giveHand(uwDouble, [{ kind: 'chocolate', wrapped: true }, { kind: 'chocolate', w
 const dbl = core.unwrapHeld(uwDouble);
 eq('Double Wrapper manual unwrap +2/piece', [dbl.ok, dbl.foilGain, uwDouble.data.foil, uwDouble.data.manualUnwrapped], [true, 4, 4, 2]);
 const uwFull = fresh();
-giveTray(uwFull, 23);
+giveTray(uwFull, 71);
 giveHand(uwFull, [{ kind: 'chocolate', wrapped: true }, { kind: 'chocolate', wrapped: true }]);
 bad('unwrapHeld trayFull', core.unwrapHeld(uwFull), 'trayFull');
-check('trayFull no state change', trayCount(uwFull) === 23 && uwFull.data.hand.length === 2 && uwFull.data.foil === 0);
+check('trayFull no state change', trayCount(uwFull) === 71 && uwFull.data.hand.length === 2 && uwFull.data.foil === 0);
 bad('unwrapHeld needs wrapped chocolate', core.unwrapHeld(fresh()), 'handEmpty');
 const bareHeld = fresh();
 giveHand(bareHeld, [{ kind: 'chocolate', wrapped: false }]);
@@ -1870,7 +1960,7 @@ def print_checks(title: str, checks: list[tuple], verbose: bool) -> tuple[int, i
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run the v0.7.4 core rules test suite (Python + Node).")
+    parser = argparse.ArgumentParser(description="Run the v0.7.6 core rules test suite (Python + Node).")
     parser.add_argument("--node", default=None, help="path to the Node executable (default: found on PATH)")
     parser.add_argument("--verbose", action="store_true", help="print every passing check")
     parser.add_argument("--strict-skips", action="store_true", help="treat SKIP results (other modules absent) as failures")
@@ -1967,7 +2057,7 @@ def main(argv: list[str] | None = None) -> int:
         if js_skip:
             print(f"[core_test] PASS (unit contract) - {js_skip} integration checks skipped until other owners land golden/automation/economy")
         else:
-            print("[core_test] PASS - v0.7.4 core rules match the frozen interface contract")
+            print("[core_test] PASS - v0.7.6 core rules match docs/16 + docs/19 §5.2")
         return 0
     print("[core_test] FAIL - see failing checks above", file=sys.stderr)
     return 1

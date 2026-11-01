@@ -1,59 +1,54 @@
-/* OWNER: world-rig-dev — v0.7.5 visual-polish rig (docs/17 §3-§7, task-7).
+/* OWNER: world-rig 鈥?v0.7.6 true-2x2x2 rig (docs/19 搂3-搂5.1, task-2).
  *
- * Same state-driven, instanced rig as v0.7.4 (no physics engine, no external
- * asset, no mechanical automation models), with the v0.7.5 polish pass:
- *   - the SHORT BELT IS DELETED: no belt body, slats, guardrails, legs, belt
- *     collider or belt proxy are built here; the direct pick target is the east
- *     iron window (rig keeps the animated steel door leaf + a padded opening
- *     proxy, userData type "conveyor", kind "window", id "east-window");
- *   - 50 closed crates in ONE InstancedMesh + label InstancedMesh, per-crate
- *     AABB colliders and the empty-crate ghost fade; opening a crate flushes
- *     the closed body+label instances in the SAME call and plays a short
- *     250-400 ms shell settle/lift + panel toss;
- *   - the open shell is a PRIED-OPEN crate: floor + slatted back/side walls +
- *     corner posts + a low front sill. NO roof, NO inner liner and NO plane
- *     between the player and the boxes; warm cut rim, visible plank gaps;
- *   - EIGHT readable box props per open crate in an inset 4x2 staggered
- *     stepped display (reduced but plausible scale, every front/lid face
- *     visible, rear row raised and staggered) drawn by ONE InstancedMesh
- *     (cap 400) with invisible padded pick proxies; taking a box animates a
- *     full-size box from the correct display slot toward the hand;
- *   - 5 table chocolate boxes rebuilt as REAL OPEN-TOP TRAYS (floor + four thin
- *     walls) with a rear-hinged lid and inner liner. The frozen 60 wrapped
- *     chocolates sit inside and stay below the lid underside while closed;
- *     pouring opens the lid FIRST, tips the tray about the front-bottom edge,
- *     launches every piece from its actual interior position transformed by
- *     the body pivot and arcs it to the fixed stack; the empty body side-falls
- *     and fades in 0.5 s; the auto-unwrap box sits ON the table (no float),
- *     lid open, contents reduce per tick and the box fades only when empty;
- *   - table stacks split into wrapped/bare InstancedMeshes (cap 780 each), one
- *     invisible padded proxy per stack, deterministic seeded heap;
- *   - tray (t1-tray): group + tipping pivot, data position always the table
- *     position. drag.js may carry it in hand (position+quaternion); the rig
- *     smooth-settles it back when not dragged/poured. pourTrayToWindow starts
- *     from the CURRENT tray transform, arcs to the east window, tips, emits
- *     pieces from the actual tray rim into the hatch and returns the tray to
- *     its DATA table position — no belt point anywhere;
- *   - hand visual split wrapped (WRAP + wrappedChocolate) / bare (CHOCO +
- *     chocolate) with getHandState().visibleMesh; unwrap choreography unchanged;
- *   - pry rattle moves the label WITH the crate body (no flicker); 4-hit
- *     progress lives in state.data.pry;
- *   - a revealed GOLDEN ticket is always presented OUTSIDE any box/crate at the
- *     frozen golden spot (2.0, 0.2) with a 300-450 ms rise/scale-in and halo; a
- *     gold-wrapped bar model (body + twisted foil ends + emissive + glow); no
- *     beam. QA reports presentation / insideContainer:false.
+ * Same state-driven, instanced rig as v0.7.5 (no physics engine, no external
+ * asset, no mechanical automation models), with the v0.7.6 world-rig pass:
+ *   - TRUE 2x2x2 crate: 1.20(W:z) x 0.82(H:y) x 0.50(D:x) body + ONE merged
+ *     corner-batten / top+bottom-trim InstancedMesh; body + trim + label share
+ *     instanceMatrixForCrate()/hideCrateInstance() so the pry rattle moves all
+ *     three together and opening hides all three in the SAME call;
+ *   - the open shell is a COMPLETE wooden frame: solid floor slab, full-height
+ *     solid back/left/right walls, 4 top rim rails and a front frame (low sill
+ *     + two front corner posts); opaque FrontSide, NO roof/liner/gaps;
+ *   - the pried front panel (with its label mesh following the panel) and the
+ *     lid are their own InstancedMeshes thrown to the pile foot in ~320 ms; the
+ *     lid stays CLOSED when a crate sits above (it is the upper crate's support)
+ *     and QA reports lid:"pried"|"closed"; visible caps 12 panels / 8 lids /
+ *     12 labels; the old transparent toss-panel pool is removed;
+ *   - EIGHT full-size cartons per open crate (0.572x0.378x0.222, scale 1, all
+ *     6 opaque faces, cap 400) in the frozen 8 slots (x +/-0.111, y -0.187/
+ *     +0.191, z +/-0.286, front = +x, front rows first). Per-crate takenSlots
+ *     8-bit marks are reconciled to pile[index]; the invisible pick proxies are
+ *     pad 0.004 and exist only for PRESENT slots; taking a box animates the true
+ *     carton from the hit slot out of the front opening to the hand, no scaling;
+ *   - the shell settle is a 0.14 m lift/sink + light wobble, NO SCALING; the
+ *     empty crate collapses/sinks for 200 ms, then the ghost box fades 500 ms;
+ *   - 5 table chocolate boxes keep the v0.7.5 real open-top tray + hinged lid
+ *     construction (evaluate below); table stacks / pour / hand / window
+ *     transfer logic is unchanged from v0.7.5;
+ *   - tray is 72 visuals (6 cols x 4 rows x 3 layers, pitch 0.182/0.099/0.033)
+ *     inside the frozen 1.14 x 0.44 frame, instanced cap 72;
+ *   - the golden ticket is a gold-wrapped bar 0.19x0.034x0.10 with twisted
+ *     ends, a thin additive EdgesGeometry rim and two glow sprites, presented
+ *     OUTSIDE any container at the frozen (2.0,0.2) spot; the materials clone()
+ *     now converts numeric colour/emissive overrides into THREE.Color so the
+ *     emissive uniform can never go NaN/black; pulse 0.45-0.75;
+ *   - addQuad() winding is CCW vs the passed normal (the old helper was
+ *     inside-out, so every custom face was FrontSide-culled in the browser);
+ *     custom shell/box/trim/table-box tray/liner triangles are all 100% CCW
+ *     (verified with real three r158 cross-products + front-face raycasts).
  *
  * The rig only animates; it never mutates game rules. update(dt,state,events)
  * re-derives every visible object from state.data (save v6).
  *
- * Public API (docs/17 §9 + docs/16 §9.2 tolerant):
+ * Public API (docs/19 搂6 + docs/16 搂9.2 tolerant):
  *   init(scene), reset(state), update(dt, state, events), isBuilt()
  *   getInteractables(), getRigState(), getSceneQA()
  *   crate pile: crateIndexFromInstance/OpenInstance, isCrateExposed,
  *     exposedIndices, getCrateCell, openCrate, rattlePanelVisual,
- *     fadeEmptyCrate, tossPanelsForOpen, updatePanels,
+ *     fadeEmptyCrate, tossPanelsForOpen/updatePanels (tolerant no-ops now),
  *     takeBoxVisual(crateIndex, boxIndex), boxFromOpenInstance,
- *     getCrateOpenState() [eight slots / rearVisible / shellOccluders]
+ *     isCrateBoxPresent(crateIndex, boxIndex), getCrateBoxSlots(crateIndex),
+ *     getCrateOpenState() [truthful 2x2x2 slots / lid / shellFaces / volumes]
  *   table boxes / stacks: syncTable, syncStacks, pourBox, isSlotPouring,
  *     getPourState, placeBoxVisual, takeTableBoxVisual, getTableBoxState,
  *     stackFromInstance, setStackBits, getStackState, stackWorldPosition,
@@ -70,7 +65,8 @@
  *     unwrapHeldVisual, eatChocolateVisual, eatFromTrayVisual
  *   golden: spawnGolden(state) [outside only, rise/scale-in], getGoldenState
  *     {visible,state,mode,position,revealed,presentation,insideContainer,
- *     raycastVisible}, getGolden, clearGolden, getGoldenPosition, goldenBurst
+ *     raycastVisible,material{emissiveIsColor,emissiveHex,emissiveIntensity,
+ *     map,rim,luminance}}, getGolden, clearGolden, getGoldenPosition, goldenBurst
  *   QA/polish: setActionSpeed, getActionDuration, isBusy, setHighlight,
  *     clearHighlights, setDragState, plus tolerant QA seeders and the removed
  *     v0.7.2/v0.7.3 pad/press/tongs/peeler/dock no-op stubs.
@@ -89,7 +85,7 @@
     Number(T.version) >= 5 ||
     (LAYOUT.conveyor && (LAYOUT.conveyor.dock || (LAYOUT.conveyor.belt && isShortBelt(LAYOUT.conveyor.belt))))
   );
-  /* docs/16 §2 freezes the v6 world; detect it so the rig never mixes the old
+  /* docs/16 搂2 freezes the v6 world; detect it so the rig never mixes the old
    * 8.4 m / long-belt layout with the frozen 7.4 m / short-belt one. */
   const TUNING_V074 = !!(
     (T.save && Number(T.save.version) >= 6) ||
@@ -115,19 +111,26 @@
     return { x: fallback.x, z: fallback.z };
   }
 
-  /* Frozen v0.7.4 fallbacks used until tuning.json v6 lands (docs/16 §2). */
+  /* Frozen v0.7.4 fallbacks used until tuning.json v6 lands (docs/16 搂2). */
   const FROZEN_TABLE = { length: 7.4, width: 1.6, topY: 0.95, centerX: 0.4, centerZ: 0.6 };
   const FROZEN_TABLE_RECT = { minX: -3.3, maxX: 4.1, minZ: -0.2, maxZ: 1.4 };
 
-  /* frozen sizes (docs/14 §1.1 keeps the v0.7.2 physical sizes) */
+  /* docs/19 搂4 frozen sizes: the TRUE 2x2x2 crate 1.20(W:z)x0.82(H:y)x0.50(D:x)
+   * and the full chocolate box 0.572x0.378x0.222 (0.35 body + 0.028 lid). The
+   * stale v0.7.5 tuning (0.74 high crate) must never drive the rig. */
   const CRATE = (() => {
-    const source = T.crate && isNum(T.crate.w) && T.crate.w >= 1.0 ? T.crate : null;
-    return { w: source ? source.w : 1.19, h: source && isNum(source.h) ? source.h : 0.74, d: source && isNum(source.d) ? source.d : 0.49 };
+    const source = T.crate;
+    if (source && isNum(source.w) && isNum(source.h) && source.h >= 0.80) {
+      return { w: source.w, h: source.h, d: isNum(source.d) ? source.d : 0.50 };
+    }
+    return { w: 1.20, h: 0.82, d: 0.50 };
   })();
   const BOX = (() => {
     const source = T.chocolateBox && isNum(T.chocolateBox.w) && T.chocolateBox.w >= 0.5 ? T.chocolateBox : null;
     return { w: source ? source.w : 0.572, h: source && isNum(source.h) ? source.h : 0.35, d: source && isNum(source.d) ? source.d : 0.222 };
   })();
+  const BOX_LID_H = T.chocolateBox && isNum(T.chocolateBox.lidH) ? T.chocolateBox.lidH : 0.028;
+  const BOX_TRUE_H = BOX.h + BOX_LID_H;
   const CHOCO = (() => {
     const source = T.chocolate && isNum(T.chocolate.w) && T.chocolate.w >= 0.15 ? T.chocolate : null;
     return { w: source ? source.w : 0.18, h: source && isNum(source.h) ? source.h : 0.032, d: source && isNum(source.d) ? source.d : 0.095 };
@@ -165,7 +168,7 @@
     return { x: -5.505, y: CRATE.h / 2, z: -3.0 };
   })();
 
-  /* table right→left (docs/14 §1.2) */
+  /* table right鈫抣eft (docs/14 搂1.2) */
   const CONTRACT_SLOTS = [
     { x: -2.65, z: 0.95 },
     { x: -1.6, z: 0.95 },
@@ -189,12 +192,18 @@
   })();
   const TRAY_HOME = tunedSpot(TABLE_CFG.tray, { x: 3.35, z: 0.45 });
   const TRAY = { w: 1.14, h: 0.075, d: 0.44 };
-  const TRAY_CAP = Math.max(1, Math.min(24, Math.floor(tunedNumber(TABLE_CFG.tray, "capacity", 24))));
-  const TRAY_COLS = 3;
-  const TRAY_ROWS = 2;
-  const TRAY_LAYERS = 4;
+  /* docs/19 搂4: tray capacity 72 (6 cols x 4 rows x 3 layers) inside the SAME
+   * 1.14 x 0.44 outer frame; pitches 0.182 / 0.099 / 0.033. */
+  const TRAY_CAP = Math.max(1, Math.min(72, Math.floor(tunedNumber(TABLE_CFG.tray, "capacity", 72))));
+  const TRAY_CAP_VIS = 72;
+  const TRAY_COLS = 6;
+  const TRAY_ROWS = 4;
+  const TRAY_LAYERS = 3;
+  const TRAY_PITCH = { x: 0.182, z: 0.099, y: 0.033 };
+  const TRAY_BASE_Y = 0.058;
+  const TRAY_LAYOUT = { cols: TRAY_COLS, rows: TRAY_ROWS, layers: TRAY_LAYERS, capacity: TRAY_CAP_VIS, pitch: TRAY_PITCH };
 
-  /* East iron window (docs/17 §3): the short belt is REMOVED. The rig keeps
+  /* East iron window (docs/17 搂3): the short belt is REMOVED. The rig keeps
    * only the animated steel door leaf + a padded window pick proxy; the pour
    * point is the window mouth, no tray ever rests on a belt. */
   const CONV_CFG = LAYOUT.conveyor || {};
@@ -226,7 +235,7 @@
         minZ: CONV_HATCH.z - width / 2,
         maxZ: CONV_HATCH.z + width / 2,
       },
-      /* frozen pour point: the window mouth (docs/17 §3) */
+      /* frozen pour point: the window mouth (docs/17 搂3) */
       mouth: {
         x: CONV_HATCH.x - 0.28,
         y: CONV_HATCH.y - 0.10,
@@ -247,7 +256,7 @@
   const GOLDEN_RISE_MS = clamp(timing("goldenRevealMs", 380), 300, 450);
   const OPEN_CRATE_SETTLE_MS = clamp(timing("openCrateSettleMs", 320), 250, 400);
 
-  /* stacks + hand (docs/14 §2.4/§3) */
+  /* stacks + hand (docs/14 搂2.4/搂3) */
   const STACKS_CFG = LAYOUT.stacks || {};
   const STACK_MAX = 5 + Math.max(0, Math.min(8, Math.floor(isNum(STACKS_CFG.maxFree) ? STACKS_CFG.maxFree : 8)));
   const STACK_CAP = Math.max(1, Math.min(60, Math.floor(isNum(STACKS_CFG.capacity) ? STACKS_CFG.capacity : CHOCO_PER_BOX)));
@@ -263,10 +272,10 @@
   const HEAP_STEP_Z = WRAP.d + 0.006;
   const HEAP_GRID = [3, 2];
   const STACK_VISUAL_CAP = 780;
-  const TRAY_CAP_VIS = 24;
   const HAND_CHOCO_CAP_VIS = 6;
   const FLYING_CHOCO_CAP = 12;
-  const VISIBLE_CHOCO_CAP = 822; // 780 stacks + 24 tray + 6 hand + 12 flying
+  /* 780 stacks + 72 tray + 6 hand + 12 flying (docs/19 搂4) */
+  const VISIBLE_CHOCO_CAP = 870;
 
   const HAND_CFG = LAYOUT.hand || {};
   const HAND_BASE = Math.max(1, Math.floor(isNum(HAND_CFG.baseCapacity) ? HAND_CFG.baseCapacity : 1));
@@ -274,21 +283,61 @@
   const HAND_BOX_CAP = Math.max(1, Math.min(HAND_CAPACITY_MAX, 6));
   const HAND_CHOCO_CAP = Math.max(1, Math.min(HAND_CAPACITY_MAX, 6));
 
-  /* caps (docs/16 §3/§7/§9.2/§10) */
+  /* caps (docs/19 搂5.1) */
   const OPEN_SHELL_CAP = 50;
   const OPEN_BOX_CAP = 400;
-  const OPEN_BOX_PAD = 0.05;
+  const OPEN_BOX_PAD = 0.004;
   const TABLE_BOX_PAD = 0.04;
   const STACK_PROXY = { w: 0.65, d: 0.32 };
-  const PANEL_POOL = 6;
-  const PANEL_TOSS_MS = 1200;
-  const PANEL_FADE_MS = 400;
   const FLY_CAP = 6;
   const FOIL_SCRAP_CAP = 6;
   const WINDOW_FLY_CAP = 12; // manual/tray/auto pieces in flight into the hatch
-  const GHOST_MS = 800;
-  const POUR_REST_SLIDE = 0.48;
-  const BOX_LID_H = 0.028;
+  /* docs/19 搂5.1: crate plate thicknesses (frozen rig constants, QA exposed) */
+  const CRATE_WALL_T = 0.022;
+  const CRATE_FLOOR_T = 0.028;
+  const CRATE_LID_T = 0.024;
+  /* true interior clearance = outer - 2 walls x - floor/lid y (1.156x0.768x0.456) */
+  const CRATE_INNER = {
+    w: CRATE.w - CRATE_WALL_T * 2,
+    h: CRATE.h - CRATE_FLOOR_T - CRATE_LID_T,
+    d: CRATE.d - CRATE_WALL_T * 2,
+  };
+  const BOX_CLEARANCE = {
+    x: +(CRATE_INNER.d - BOX.d * 2).toFixed(4),
+    y: +(CRATE_INNER.h - BOX_TRUE_H * 2).toFixed(4),
+    z: +(CRATE_INNER.w - BOX.w * 2).toFixed(4),
+  };
+  /* docs/19 搂4 frozen slot order: 0 front-bottom-left, 1 front-bottom-right,
+   * 2 front-top-left, 3 front-top-right, 4 rear-bottom-left, 5 rear-bottom-right,
+   * 6 rear-top-left, 7 rear-top-right. Front (player) face is +x; the two boxes
+   * on each axis TOUCH their partner and sit mid-clearance in the crate, hence
+   * x +/-0.111, y -0.187/+0.191, z +/-0.286. */
+  const CRATE_BOX_SLOTS = (() => {
+    const pairY = (CRATE_FLOOR_T - CRATE_LID_T) / 2; // +0.002
+    return [
+      { boxIndex: 0, row: "front", layer: "bottom", column: "left", x: BOX.d / 2, y: pairY - BOX_TRUE_H / 2, z: BOX.w / 2 },
+      { boxIndex: 1, row: "front", layer: "bottom", column: "right", x: BOX.d / 2, y: pairY - BOX_TRUE_H / 2, z: -BOX.w / 2 },
+      { boxIndex: 2, row: "front", layer: "top", column: "left", x: BOX.d / 2, y: pairY + BOX_TRUE_H / 2, z: BOX.w / 2 },
+      { boxIndex: 3, row: "front", layer: "top", column: "right", x: BOX.d / 2, y: pairY + BOX_TRUE_H / 2, z: -BOX.w / 2 },
+      { boxIndex: 4, row: "rear", layer: "bottom", column: "left", x: -BOX.d / 2, y: pairY - BOX_TRUE_H / 2, z: BOX.w / 2 },
+      { boxIndex: 5, row: "rear", layer: "bottom", column: "right", x: -BOX.d / 2, y: pairY - BOX_TRUE_H / 2, z: -BOX.w / 2 },
+      { boxIndex: 6, row: "rear", layer: "top", column: "left", x: -BOX.d / 2, y: pairY + BOX_TRUE_H / 2, z: BOX.w / 2 },
+      { boxIndex: 7, row: "rear", layer: "top", column: "right", x: -BOX.d / 2, y: pairY + BOX_TRUE_H / 2, z: -BOX.w / 2 },
+    ];
+  })();
+  /* pried front panel (0.022 x 0.78 x 1.16) and lid (0.50 x 0.024 x 1.16) */
+  const FRONT_PANEL = { t: 0.022, h: 0.78, w: 1.16 };
+  const CRATE_LID = { d: CRATE.d, t: CRATE_LID_T, w: CRATE.w - 0.04 };
+  const PANEL_TOSS_MS = 320;
+  const PRIED_PANEL_CAP = 12;
+  const PRIED_LID_CAP = 8;
+  const PRIED_LABEL_CAP = 12;
+  /* the pile foot: pried boards land flat just in front of the pile front face
+   * (front face = PILE_ORIGIN.x + CRATE.d/2, the player side is +x). */
+  const PILE_FRONT_X = PILE_ORIGIN.x + CRATE.d / 2;
+  const PILE_FOOT_X = PILE_FRONT_X + CRATE.d / 2 + 0.02; // ~ -5.0 for the frozen pile
+  const EMPTY_SHELL_COLLAPSE_MS = 200;
+  const GHOST_FADE_MS = 500;
   const BOX_GRID = (() => {
     const grid = PILE_CFG.grid;
     if (Array.isArray(grid) && grid.length === 3) {
@@ -308,27 +357,16 @@
     return Math.min(WRAP.d + 0.004, Math.max(WRAP.d, step));
   })();
   /* contents must stay below the lid underside while the box is closed
-   * (docs/17 §6): base above the tray floor, top layer 8 mm under the lid. */
+   * (docs/17 搂6): base above the tray floor, top layer 8 mm under the lid. */
   const BOX_CONTENT_BASE_Y = 0.045;
   const BOX_CONTENT_Y = (() => {
     const span = BOX.h - BOX_CONTENT_BASE_Y - WRAP.h - 0.008;
     return Math.max(0, span / Math.max(1, BOX_GRID[2] - 1));
   })();
   const BOX_CONTENT_TOP_Y = BOX_CONTENT_BASE_Y + (BOX_GRID[2] - 1) * BOX_CONTENT_Y + WRAP.h;
-  /* the open-top tray body: floor + four thin walls (docs/17 §6) */
+  /* the open-top table-box tray body: floor + four thin walls (docs/17 搂6) */
   const BOX_WALL_T = 0.016;
   const BOX_FLOOR_H = 0.02;
-  /* open-crate inset display (docs/17 §5): eight readable box props, 4x2
-   * staggered stepped rows, plausible reduced scale (not debris sized). */
-  const OPEN_BOX_SCALE = 0.4;
-  const OPEN_BOX_GRID = { cols: 4, rows: 2 };
-  const OPEN_BOX_COL_STEP = CRATE.w / (OPEN_BOX_GRID.cols + 1.1);
-  const OPEN_BOX_ROW_X = 0.115;
-  const OPEN_BOX_ROW_Y = [0.075, 0.235];
-  const OPEN_BOX_ROW_TILT = [-0.32, -0.4];
-  const OPEN_BOX_FRONT_Z_OFFSET = 0.5; // rear row staggered by half a column
-  const OPEN_SHELL_WALL_H = 0.5;
-  const OPEN_SHELL_SLATS = 3;
 
   function timing(key, fallback) {
     const source = T.timings || {};
@@ -519,10 +557,17 @@
   let openCrates = [];
   let openCrateSet = Object.create(null);
   let openCrateIndex = -1;
-  let panelTossed = Object.create(null);
   let crateDirty = true;
   let visibleCrates = 0;
   let rattleByIndex = Object.create(null);
+  /* docs/19 搂5.1: per open crate 8-bit visual taken-slot marks. `pile[i]` is
+   * the ONLY box count; the mask only decides WHICH physical slots still hold
+   * a box. It is reconciled to `BOXES_PER_CRATE - pile[i]` deterministically
+   * (present fills front rows first on rebuild/CONTINUE). */
+  let takenSlots = new Array(PILE_CRATES).fill(0);
+  /* pried front-panel / lid / label animation state, keyed by crate index:
+   * { serial, age, settled, startPos, startQuat, restPos, restQuat } */
+  const priedBoards = Object.create(null);
 
   /* table boxes + stacks */
   let tableData = [null, null, null, null, null];
@@ -562,7 +607,7 @@
   let handVisibleMesh = "none";
   let handPrevVisibleMesh = "none";
 
-  /* short belt REMOVED (docs/17 §3): only the east window door leaf and a
+  /* short belt REMOVED (docs/17 搂3): only the east window door leaf and a
    * padded window pick proxy remain. conveyorState keeps the hatch/door phase
    * machine and the window-transfer flights. */
   let conveyorState = {
@@ -581,6 +626,7 @@
 
   /* visual objects */
   let crateMesh = null;
+  let crateTrimMesh = null;
   let crateLabelMesh = null;
   let pileShadow = null;
   let openShellMesh = null;
@@ -588,13 +634,22 @@
   let openShellInstances = 0;
   let openBoxesMesh = null;
   let openBoxProxyMesh = null;
-  let openBoxCrateList = [];
-  let openBoxIndexList = [];
   let openBoxProxySlots = 0;
   let openBoxInstances = 0;
   let openVisualDirty = true;
-  let panels = [];
-  let panelActiveCount = 0;
+  /* docs/19 搂5.1: the pried-off front panels (with a label that follows the
+   * panel) and the lids are their own InstancedMeshes; the old transparent
+   * toss-panel pool is GONE. */
+  let openCrateFrontPanels = null;
+  let openCratePanelLabels = null;
+  let openCrateLids = null;
+  let shellVertexCount = 0;
+  let crateBoxVertexCount = 0;
+  let panelGeometryVertexCount = 0;
+  let lidGeometryVertexCount = 0;
+  let priedPanelInstances = 0;
+  let priedLidInstances = 0;
+  let priedLabelInstances = 0;
   let stackWrappedMesh = null;
   let stackBareMesh = null;
   let stackedMesh = null; // tolerant alias for the wrapped stack mesh
@@ -635,6 +690,7 @@
   let ghostMaterial = null;
 
   const crateFades = [];
+  const crateFadeMap = Object.create(null);
   const crateFadeByIndex = Object.create(null);
   const tweens = [];
   const scraps = [];
@@ -926,7 +982,8 @@
     openCrates = [];
     openCrateSet = Object.create(null);
     openCrateIndex = -1;
-    panelTossed = Object.create(null);
+    takenSlots = new Array(cells.length).fill(0);
+    for (const key of Object.keys(priedBoards)) delete priedBoards[key];
     rattleByIndex = Object.create(null);
     data = null;
     stateRef = null;
@@ -1022,6 +1079,9 @@
    * build: closed crates + labels + pile shadow + colliders
    * ------------------------------------------------------------------ */
 
+  /* docs/19 搂5.1: body + merged corner-battens/trim + label share ONE per-crate
+   * pose function, so the pry rattle moves all three together (no flicker, no
+   * drifting label) and hideCrateInstance() removes all three in one call. */
   function instanceMatrixForCrate(index, wobbleX, wobbleRot) {
     const center = centers[index];
     const dx = isNum(wobbleX) ? wobbleX : 0;
@@ -1031,9 +1091,10 @@
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     crateMesh.setMatrixAt(index, dummy.matrix);
+    if (crateTrimMesh) crateTrimMesh.setMatrixAt(index, dummy.matrix);
     /* The crate label is part of the same physical panel: it must wobble WITH
      * the body (same translation + binding rotation) or it flickers/separates
-     * during the pry rattle (docs/16 §1 aesthetic 1). */
+     * during the pry rattle (docs/16 搂1 aesthetic 1). */
     dummy.position.set(center.x + CRATE.d / 2 + 0.003 + dx, center.y, center.z);
     dummy.rotation.set(0, Math.PI / 2, drot);
     dummy.updateMatrix();
@@ -1046,6 +1107,7 @@
     dummy.scale.set(0.001, 0.001, 0.001);
     dummy.updateMatrix();
     crateMesh.setMatrixAt(index, dummy.matrix);
+    if (crateTrimMesh) crateTrimMesh.setMatrixAt(index, dummy.matrix);
     crateLabelMesh.setMatrixAt(index, dummy.matrix);
   }
 
@@ -1060,6 +1122,7 @@
       }
     }
     crateMesh.instanceMatrix.needsUpdate = true;
+    if (crateTrimMesh) crateTrimMesh.instanceMatrix.needsUpdate = true;
     crateLabelMesh.instanceMatrix.needsUpdate = true;
     crateDirty = false;
   }
@@ -1096,11 +1159,63 @@
     for (let i = 0; i < cells.length; i += 1) if (pile[i] > 0 && !crateFades.some((fade) => fade.index === i)) addCrateCollider(i);
   }
 
+  /* docs/19 搂5.1: one merged BufferGeometry for the 4 corner battens + the
+   * top/bottom trim rails (8 timber pieces) so the whole trim read is a SINGLE
+   * extra InstancedMesh sharing the body's per-crate matrix (no per-crate draw
+   * calls). All faces FrontSide / outward normals. */
+  function buildCrateTrimGeometry() {
+    const hx = CRATE.d / 2;
+    const hy = CRATE.h / 2;
+    const hz = CRATE.w / 2;
+    const post = 0.05;
+    const rail = 0.045;
+    const proud = 0.006;
+    const wood = [0.92, 0.84, 0.72];
+    const dark = [0.72, 0.62, 0.5];
+    const target = { positions: [], normals: [], uvs: [], colors: [] };
+    /* 4 corner battens, slightly proud of the body on x and z; they also run a
+     * little past the top/bottom so their faces never sit exactly coplanar with
+     * the body or the rails (post-winding-fix z-fighting guard). */
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const x0 = sx < 0 ? -hx - proud : hx + proud - post;
+        const z0 = sz < 0 ? -hz - proud : hz + proud - post;
+        addBoxQuads(target, [x0, -hy - 0.002, z0], [x0 + post, hy + 0.004, z0 + post], { side: wood, top: wood, bottom: dark });
+      }
+    }
+    /* top + bottom rails on the front (+x) and back (-x) faces. The rails are
+     * 1 mm less proud than the corner battens and proud of the body top/bottom
+     * so no outward face is coplanar with the crate body. */
+    for (const sx of [-1, 1]) {
+      const x0 = sx < 0 ? -hx - proud + 0.001 : hx + proud - rail;
+      const x1 = x0 + rail;
+      const topY0 = hy + 0.003 - rail;
+      const botY0 = -hy - 0.001;
+      addBoxQuads(target, [x0, topY0, -hz + 0.02], [x1, hy + 0.003, hz - 0.02], { side: wood, top: wood, bottom: dark });
+      addBoxQuads(target, [x0, botY0, -hz + 0.02], [x1, botY0 + rail, hz - 0.02], { side: wood, top: wood, bottom: dark });
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(target.positions, 3));
+    geometry.setAttribute("normal", new THREE.Float32BufferAttribute(target.normals, 3));
+    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(target.uvs, 2));
+    geometry.setAttribute("color", new THREE.Float32BufferAttribute(target.colors, 3));
+    return geometry;
+  }
+
   function buildCrates() {
     crateMesh = new THREE.InstancedMesh(geoBox(CRATE.d, CRATE.h, CRATE.w), materialOf("wood"), cells.length);
     crateMesh.name = "cratePile";
     crateMesh.userData.type = "crate-pile";
     crateMesh.frustumCulled = false;
+    /* docs/19 搂5.1: corner battens + top/bottom trim, ONE merged instanced mesh
+     * that shares instanceMatrixForCrate()/hideCrateInstance() with the body. */
+    const trimMaterial = clonedMaterial("woodDark", { vertexColors: true });
+    crateTrimMesh = new THREE.InstancedMesh(buildCrateTrimGeometry(), trimMaterial, cells.length);
+    crateTrimMesh.name = "crateTrim";
+    crateTrimMesh.userData.type = "crate-pile";
+    crateTrimMesh.userData.part = "trim";
+    crateTrimMesh.frustumCulled = false;
+    crateTrimMesh.raycast = () => {};
     crateLabelMesh = new THREE.InstancedMesh(geoPlane(0.2, 0.12), materialOf("crateLabel"), cells.length);
     crateLabelMesh.name = "crateLabels";
     crateLabelMesh.frustumCulled = false;
@@ -1113,15 +1228,28 @@
       hideCrateInstance(i);
     }
     crateMesh.instanceMatrix.needsUpdate = true;
+    crateTrimMesh.instanceMatrix.needsUpdate = true;
     crateLabelMesh.instanceMatrix.needsUpdate = true;
     if (crateMesh.instanceColor) crateMesh.instanceColor.needsUpdate = true;
     scene.add(crateMesh);
+    scene.add(crateTrimMesh);
     scene.add(crateLabelMesh);
 
+    /* docs/19 搂5.1: the fake shadow must cover the WHOLE pile footprint:
+     * 4 rows x pitch.x deep (x) and 6 columns x pitch.z wide (z), centred on the
+     * pile. The plane is rotated flat, so local y maps to world -z. */
+    const rowsCount = Math.max(1, ROWS_MAX + 1);
+    const colsMax = PILE_TIERS.reduce((max, tier) => Math.max(max, Math.floor(tier.cols[1]) || 0), 0);
+    const colsCount = Math.max(1, colsMax + 1);
     pileShadow = new THREE.Mesh(geoPlane(1, 1), clonedMaterial("shadow", { opacity: 0.5, transparent: true, depthWrite: false }));
+    pileShadow.name = "pileShadow";
     pileShadow.rotation.x = -Math.PI / 2;
-    pileShadow.scale.set(CRATE.d + 0.3, 7.4, 1);
-    pileShadow.position.set(PILE_ORIGIN.x - (ROWS_MAX / 2) * PITCH.x, 0.005, PILE_ORIGIN.z + 3.0);
+    pileShadow.scale.set(rowsCount * PITCH.x + 0.24, colsCount * PITCH.z + 0.24, 1);
+    pileShadow.position.set(
+      PILE_ORIGIN.x - (ROWS_MAX / 2) * PITCH.x,
+      0.005,
+      PILE_ORIGIN.z + (colsMax / 2) * PITCH.z
+    );
     pileShadow.renderOrder = 2;
     pileShadow.raycast = () => {};
     scene.add(pileShadow);
@@ -1132,8 +1260,15 @@
    * ------------------------------------------------------------------ */
 
   function addQuad(target, a, b, c, d, normal, color) {
-    const verts = [a, b, c, a, c, d];
-    const uvs = [[0, 0], [0, 1], [1, 1], [0, 0], [1, 1], [1, 0]];
+    /* v0.7.6 winding fix (docs/19, task-6): the previous order [a,b,c,a,c,d]
+     * emitted triangles wound OPPOSITE the passed normal, so with FrontSide
+     * materials every custom face was back-face culled in the browser (the
+     * "missing faces / see-through crate" root cause; the non-culling audit
+     * renderer could not show it). Reversed winding [a,c,b,a,d,c] keeps the
+     * exact same per-vertex UVs and normals while making each triangle
+     * CCW when viewed from the passed-normal side. */
+    const verts = [a, c, b, a, d, c];
+    const uvs = [[0, 0], [1, 1], [0, 1], [0, 0], [1, 0], [1, 1]];
     for (let i = 0; i < 6; i += 1) {
       target.positions.push(verts[i][0], verts[i][1], verts[i][2]);
       target.normals.push(normal[0], normal[1], normal[2]);
@@ -1142,10 +1277,8 @@
     }
   }
 
-  /* docs/17 §5: the open shell is a PRIED-OPEN crate — floor + slatted back and
-   * side walls + corner posts + a low front sill. The FRONT and the TOP are
-   * open: no roof, no inner liner and no opaque plane between the player and
-   * the eight readable boxes. Warm cut rim + visible plank gaps. */
+  /* Add a solid timber box (all 6 faces, outward normals) to a merged,
+   * vertex-colored BufferGeometry target. */
   function addBoxQuads(target, min, max, colors) {
     const a = [min[0], min[1], min[2]];
     const b = [max[0], max[1], max[2]];
@@ -1160,95 +1293,208 @@
     addQuad(target, [b[0], a[1], b[2]], [a[0], a[1], b[2]], [a[0], b[1], b[2]], [b[0], b[1], b[2]], [0, 0, 1], side);
   }
 
+  function finishVertexGeometry(target) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(target.positions, 3));
+    geometry.setAttribute("normal", new THREE.Float32BufferAttribute(target.normals, 3));
+    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(target.uvs, 2));
+    geometry.setAttribute("color", new THREE.Float32BufferAttribute(target.colors, 3));
+    geometry.computeBoundingSphere();
+    return geometry;
+  }
+
+  /* docs/19 搂5.1: the open shell is a COMPLETE wooden frame 鈥?a solid floor
+   * slab, full-height solid back and side walls, 4 top rim rails and a front
+   * frame (low sill + two front corner posts; the front top rail is the 4th top
+   * rim rail). Opaque FrontSide, no liner, no gaps and no roof: the front
+   * opening and the open top both show the 8 true-size cartons. */
   function buildOpenShellGeometry() {
-    const hx = CRATE.d / 2;
-    const hy = CRATE.h / 2;
-    const hz = CRATE.w / 2;
-    const wallH = OPEN_SHELL_WALL_H;
-    const t = 0.035;
-    const wood = [0.97, 0.9, 0.8];
-    const inner = [0.24, 0.18, 0.12];
-    const cut = [1.0, 0.72, 0.42];
+    const hx = CRATE.d / 2;   // x = crate depth (front / player = +x)
+    const hy = CRATE.h / 2;   // y = height
+    const hz = CRATE.w / 2;   // z = crate width
+    const t = CRATE_WALL_T;
+    const floorT = CRATE_FLOOR_T;
+    const rimH = CRATE_LID_T;
+    const rail = 0.04;
+    const post = 0.05;
+    const wood = [0.98, 0.93, 0.84];
+    const inner = [0.82, 0.7, 0.56];
+    const cut = [1.0, 0.83, 0.56];
     const target = { positions: [], normals: [], uvs: [], colors: [] };
-    /* floor (top face only: the underside is never seen) */
-    addQuad(target, [-hx, -hy, -hz], [hx, -hy, -hz], [hx, -hy, hz], [-hx, -hy, hz], [0, 1, 0], wood);
-    /* low front sill at +x (the player side): boxes stay visible above it */
-    addBoxQuads(target, [hx - t, -hy, -hz], [hx, -hy + 0.09, hz], { side: wood, top: cut, bottom: inner });
-    /* slatted back wall at -x (three planks + visible gaps) */
-    const gap = 0.02;
-    const slatH = (wallH - gap * (OPEN_SHELL_SLATS + 1)) / OPEN_SHELL_SLATS;
-    for (let s = 0; s < OPEN_SHELL_SLATS; s += 1) {
-      const y0 = -hy + gap + s * (slatH + gap);
-      const y1 = y0 + slatH;
-      addBoxQuads(target, [-hx, y0, -hz], [-hx + t, y1, hz], { side: wood, top: s === OPEN_SHELL_SLATS - 1 ? cut : inner, bottom: inner });
-    }
-    /* slatted side walls at z = +/-hz */
+    const floorTop = -hy + floorT;
+    const wallTop = hy - rimH;
+
+    /* solid floor slab (all 6 faces; the underside is never seen but present) */
+    addBoxQuads(target, [-hx, -hy, -hz], [hx, floorTop, hz], { side: wood, top: inner, bottom: wood });
+    /* back wall at -x: solid full-height board, no gaps */
+    addBoxQuads(target, [-hx, floorTop, -hz], [-hx + t, wallTop, hz], { side: wood, top: cut, bottom: inner });
+    /* left / right walls at z = +/-hz: solid full-height boards */
     for (const sign of [-1, 1]) {
       const z0 = sign < 0 ? -hz : hz - t;
-      const z1 = z0 + t;
-      for (let s = 0; s < OPEN_SHELL_SLATS; s += 1) {
-        const y0 = -hy + gap + s * (slatH + gap);
-        const y1 = y0 + slatH;
-        addBoxQuads(target, [-hx, y0, z0], [hx, y1, z1], { side: wood, top: s === OPEN_SHELL_SLATS - 1 ? cut : inner, bottom: inner });
-      }
+      addBoxQuads(target, [-hx + t, floorTop, z0], [hx - t, wallTop, z0 + t], { side: wood, top: cut, bottom: inner });
     }
-    /* corner posts (pried crate battens) */
-    const postH = wallH + 0.05;
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const x0 = sx < 0 ? -hx : hx - 0.05;
-        const z0 = sz < 0 ? -hz : hz - 0.05;
-        addBoxQuads(target, [x0, -hy, z0], [x0 + 0.05, -hy + postH, z0 + 0.05], { side: wood, top: cut, bottom: inner });
-      }
+    /* 4 top rim rails: back, front (the front top rail) and both sides */
+    addBoxQuads(target, [-hx, wallTop, -hz], [-hx + rail, hy, hz], { side: wood, top: cut, bottom: inner });
+    addBoxQuads(target, [hx - rail, wallTop, -hz], [hx, hy, hz], { side: wood, top: cut, bottom: inner });
+    for (const sign of [-1, 1]) {
+      const z0 = sign < 0 ? -hz : hz - rail;
+      addBoxQuads(target, [-hx + rail, wallTop, z0], [hx - rail, hy, z0 + rail], { side: wood, top: cut, bottom: inner });
     }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(target.positions, 3));
-    geometry.setAttribute("normal", new THREE.Float32BufferAttribute(target.normals, 3));
-    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(target.uvs, 2));
-    geometry.setAttribute("color", new THREE.Float32BufferAttribute(target.colors, 3));
-    return geometry;
+    /* front frame: low sill + two front corner posts (front rail added above).
+     * The sill starts at the floor-slab top and the posts are recessed 2 mm
+     * behind the rail/sill front plane, so the newly FRONT-SIDE visible faces
+     * never sit exactly coplanar (no z-fighting after the winding fix). */
+    addBoxQuads(target, [hx - t, floorTop, -hz], [hx, floorTop + 0.09, hz], { side: wood, top: cut, bottom: inner });
+    for (const sign of [-1, 1]) {
+      const zOuter = sign < 0 ? -hz + 0.002 : hz - 0.002;
+      const z0 = sign < 0 ? zOuter : zOuter - post;
+      addBoxQuads(target, [hx - post, floorTop, z0], [hx - 0.002, hy - 0.001, z0 + post], { side: wood, top: cut, bottom: inner });
+    }
+    return finishVertexGeometry(target);
   }
 
-  /* readable box prop: chocolate-box body + a slightly overhanging lid + a
-   * cream front label, all in one BufferGeometry so each open crate box is one
-   * instance of the shared InstancedMesh (no per-box draw calls). */
-  function buildOpenBoxPropGeometry() {
-    const hx = BOX.d / 2;
-    const hy = BOX.h / 2;
-    const hz = BOX.w / 2;
-    const lidH = 0.032;
-    const body = [0.97, 0.94, 0.88];
-    const lid = [0.86, 0.8, 0.7];
-    const label = [1, 0.99, 0.96];
+  /* docs/19 搂5.1: a CLOSED carton box 鈥?open-top tray body (floor + 4 thin
+   * walls) + lid plate + lid rim. ALL 6 faces present, opaque FrontSide, no
+   * white label quad, TRUE size 0.572(z) x 0.378(y) x 0.222(x), scale 1. */
+  function buildCrateBoxPropGeometry() {
+    const hx = BOX.d / 2;          // 0.111
+    const hz = BOX.w / 2;          // 0.286
+    const hy = BOX_TRUE_H / 2;     // 0.189
+    const bodyTop = -hy + BOX.h;   // +0.161
+    const t = 0.012;
+    const body = [0.99, 0.97, 0.93];
+    const lidCol = [0.87, 0.84, 0.78];
+    const inner = [0.7, 0.64, 0.55];
+    const dark = [0.5, 0.45, 0.38];
     const target = { positions: [], normals: [], uvs: [], colors: [] };
-    addBoxQuads(target, [-hx, -hy, -hz], [hx, hy, hz], { side: body, top: lid, bottom: body });
-    addBoxQuads(target, [-hx - 0.006, hy, -hz - 0.006], [hx + 0.006, hy + lidH, hz + 0.006], { side: lid, top: lid, bottom: lid });
-    /* front label on the +x face (the player-facing side) */
-    addQuad(target, [hx + 0.003, -hy + 0.05, -hz * 0.55], [hx + 0.003, -hy + 0.05, hz * 0.55],
-      [hx + 0.003, hy - 0.05, hz * 0.55], [hx + 0.003, hy - 0.05, -hz * 0.55], [1, 0, 0], label);
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(target.positions, 3));
-    geometry.setAttribute("normal", new THREE.Float32BufferAttribute(target.normals, 3));
-    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(target.uvs, 2));
-    geometry.setAttribute("color", new THREE.Float32BufferAttribute(target.colors, 3));
-    return geometry;
+    const bodyWallTop = bodyTop - 0.03; // the lid-rim band fills bodyWallTop..bodyTop
+    /* tray body floor slab */
+    addBoxQuads(target, [-hx, -hy, -hz], [hx, -hy + 0.012, hz], { side: body, top: inner, bottom: dark });
+    /* four thin carton walls (outer faces + warm cut rims) */
+    for (const sign of [-1, 1]) {
+      const x0 = sign < 0 ? -hx : hx - t;
+      addBoxQuads(target, [x0, -hy + 0.012, -hz], [x0 + t, bodyWallTop, hz], { side: body, top: inner, bottom: dark });
+    }
+    for (const sign of [-1, 1]) {
+      const z0 = sign < 0 ? -hz : hz - t;
+      addBoxQuads(target, [-hx + t, -hy + 0.012, z0], [hx - t, bodyWallTop, z0 + t], { side: body, top: inner, bottom: dark });
+    }
+    /* lid plate covering the body top (full 6 faces) */
+    addBoxQuads(target, [-hx, bodyTop, -hz], [hx, hy, hz], { side: lidCol, top: lidCol, bottom: inner });
+    /* lid rim: an exposed shallow band around the lid seat, outer faces flush
+     * with the frozen true box footprint (no overhang; bbox stays exact). The
+     * band stops exactly at bodyTop so no face is coplanar with the lid plate. */
+    const rimT = 0.012;
+    addBoxQuads(target, [hx - rimT, bodyWallTop, -hz], [hx, bodyTop, hz], { side: lidCol, top: lidCol, bottom: dark });
+    addBoxQuads(target, [-hx, bodyWallTop, -hz], [-hx + rimT, bodyTop, hz], { side: lidCol, top: lidCol, bottom: dark });
+    for (const sign of [-1, 1]) {
+      const z0 = sign < 0 ? -hz : hz - rimT;
+      addBoxQuads(target, [-hx + rimT, bodyWallTop, z0], [hx - rimT, bodyTop, z0 + rimT], { side: lidCol, top: lidCol, bottom: dark });
+    }
+    return finishVertexGeometry(target);
   }
 
-  /* Eight readable display slots per open crate (docs/17 §5): 4 columns x 2
-   * staggered stepped rows, reduced but plausible box props (scale .42). */
-  function openBoxLocalPosition(boxIndex, outPos, outRotZ) {
-    const cols = OPEN_BOX_GRID.cols;
-    const row = boxIndex >= cols ? 1 : 0;
-    const col = boxIndex % cols;
-    const stagger = row === 1 ? OPEN_BOX_COL_STEP * OPEN_BOX_FRONT_Z_OFFSET : 0;
-    const halfH = (BOX.h * OPEN_BOX_SCALE) / 2;
-    outPos.set(
-      (row === 0 ? 1 : -1) * OPEN_BOX_ROW_X,
-      -CRATE.h / 2 + OPEN_BOX_ROW_Y[row] + halfH,
-      (col - (cols - 1) / 2) * OPEN_BOX_COL_STEP + stagger
-    );
-    if (outRotZ) outRotZ[0] = OPEN_BOX_ROW_TILT[row];
+  /* local slot position of a true carton inside its crate (slot order frozen
+   * by docs/19 搂4; front = +x). */
+  function crateBoxSlotLocal(boxIndex, outPos) {
+    const slot = CRATE_BOX_SLOTS[clamp(toInt(boxIndex, 0), 0, BOXES_PER_CRATE - 1)];
+    outPos.set(slot.x, slot.y, slot.z);
     return outPos;
+  }
+
+  /* pried front panel / lid rest pose helpers (deterministic from crate z). */
+  const boardObj = new THREE.Object3D();
+  const boardMatrix = new THREE.Matrix4();
+  const boardQuat = new THREE.Quaternion();
+  const boardEuler = new THREE.Euler();
+
+  function boardJitter(index, salt) {
+    return seededUnit(index + 1, salt, 97) - 0.5;
+  }
+
+  function panelRestPose(index, outPos, outQuat) {
+    const center = centers[index];
+    /* the pried front panel lies ON the crate's pried lid (the lid is thrown to
+     * the pile foot first), so its label face stays top-most and readable. */
+    outPos.set(
+      PILE_FRONT_X + FRONT_PANEL.h / 2 + 0.012 + boardJitter(index, 1) * 0.05,
+      CRATE_LID.t + FRONT_PANEL.t / 2 + 0.002 + ((index * 7) % 3) * 0.004,
+      center.z + boardJitter(index, 2) * 0.12
+    );
+    boardEuler.set(0.02, boardJitter(index, 3) * 0.24, Math.PI / 2, "YXZ");
+    outQuat.setFromEuler(boardEuler);
+    return outPos;
+  }
+
+  function panelStartPose(index, outPos, outQuat) {
+    const center = centers[index];
+    outPos.set(center.x + CRATE.d / 2 + 0.02, center.y - CRATE.h / 2 + FRONT_PANEL.h / 2 + 0.03, center.z);
+    outQuat.set(0, 0, 0, 1);
+    return outPos;
+  }
+
+  function lidRestPose(index, outPos, outQuat) {
+    const center = centers[index];
+    outPos.set(
+      PILE_FRONT_X + CRATE_LID.d / 2 + 0.02 + boardJitter(index, 4) * 0.05,
+      CRATE_LID.t / 2 + 0.001 + ((index * 5) % 3) * 0.004,
+      center.z + boardJitter(index, 5) * 0.12
+    );
+    boardEuler.set(0, boardJitter(index, 6) * 0.24, 0, "YXZ");
+    outQuat.setFromEuler(boardEuler);
+    return outPos;
+  }
+
+  function lidStartPose(index, outPos, outQuat) {
+    const center = centers[index];
+    outPos.set(center.x, center.y + CRATE.h / 2 - CRATE_LID.t / 2, center.z);
+    outQuat.set(0, 0, 0, 1);
+    return outPos;
+  }
+
+  /* front panel / lid board state: pos + quat tweened over PANEL_TOSS_MS with a
+   * small arc; no scaling anywhere. `settled` boards jump to their rest pose. */
+  function createBoard(index, kind, settled) {
+    const board = {
+      kind,
+      age: settled ? PANEL_TOSS_MS / 1000 : 0,
+      duration: PANEL_TOSS_MS / 1000,
+      settled: !!settled,
+      startPos: new THREE.Vector3(),
+      startQuat: new THREE.Quaternion(),
+      restPos: new THREE.Vector3(),
+      restQuat: new THREE.Quaternion(),
+    };
+    if (kind === "panel") {
+      panelStartPose(index, board.startPos, board.startQuat);
+      panelRestPose(index, board.restPos, board.restQuat);
+    } else {
+      lidStartPose(index, board.startPos, board.startQuat);
+      lidRestPose(index, board.restPos, board.restQuat);
+    }
+    return board;
+  }
+
+  function setBoardPose(board, outPos, outQuat) {
+    if (!board || board.settled) {
+      if (!board) return false;
+      outPos.copy(board.restPos);
+      outQuat.copy(board.restQuat);
+      return true;
+    }
+    const k = clamp(board.age / board.duration, 0, 1);
+    const eased = EASE.outCubic(k);
+    outPos.lerpVectors(board.startPos, board.restPos, eased);
+    outPos.y += Math.sin(Math.PI * k) * 0.18;
+    outQuat.copy(board.startQuat).slerp(board.restQuat, clamp(k * 1.15, 0, 1));
+    return true;
+  }
+
+  function boardFor(index, kind, settled) {
+    let entry = priedBoards[index];
+    if (!entry) entry = priedBoards[index] = Object.create(null);
+    if (!entry[kind]) entry[kind] = createBoard(index, kind, settled !== false);
+    return entry[kind];
   }
 
   function hideInstancedSlot(mesh, index) {
@@ -1261,7 +1507,7 @@
 
   function buildOpenVisuals() {
     /* Wooden open shell: same woodCrate texture as the closed crate + vertex
-     * tints for planks / inner faces / warm cut rims (docs/17 §5). */
+     * tints for planks / inner faces / warm cut rims (docs/19 搂5.1). */
     const shellMap = repeatedTexture("woodShell", 1, 1) || repeatedTexture("woodCrate", 1, 1) || textureOf("woodCrate");
     const shellMaterial = shellMap
       ? new THREE.MeshLambertMaterial({ map: shellMap, vertexColors: true })
@@ -1275,12 +1521,12 @@
     openShellMesh.count = 0;
     scene.add(openShellMesh);
 
-    const boxMaterial = clonedMaterial("chocolateBox", { vertexColors: true, transparent: true, opacity: 1 });
+    /* true-size opaque closed cartons (one instance per present slot, scale 1) */
+    const boxMaterial = clonedMaterial("chocolateBox", { vertexColors: true, transparent: false, opacity: 1, depthWrite: true });
     nameMaterial(boxMaterial, "chocolateBox");
-    openBoxesMesh = new THREE.InstancedMesh(buildOpenBoxPropGeometry(), boxMaterial, OPEN_BOX_CAP);
+    openBoxesMesh = new THREE.InstancedMesh(buildCrateBoxPropGeometry(), boxMaterial, OPEN_BOX_CAP);
     openBoxesMesh.name = "openCrateBoxes";
     openBoxesMesh.frustumCulled = false;
-    /* raycast enabled on the visible props so QA can check front visibility */
     openBoxesMesh.visible = false;
     openBoxesMesh.count = 0;
     scene.add(openBoxesMesh);
@@ -1298,34 +1544,73 @@
     openBoxProxyMesh.instanceMatrix.needsUpdate = true;
     scene.add(openBoxProxyMesh);
 
-    /* pool of full-size boxes that fly from an open-crate slot to the hand */
+    /* pool of FULL-SIZE boxes that fly from the hit slot out of the front
+     * opening to the hand (same true geometry, no scaling) */
     takenBoxPool = [];
+    const takenGeometry = buildCrateBoxPropGeometry();
     for (let i = 0; i < 6; i += 1) {
-      const mesh = new THREE.Mesh(geoBox(BOX.d, BOX.h, BOX.w), materialOf("chocolateBox"));
+      const mesh = new THREE.Mesh(takenGeometry, materialOf("chocolateBox"));
       mesh.name = "takenCrateBox" + i;
       mesh.visible = false;
       mesh.raycast = () => {};
       scene.add(mesh);
-      takenBoxPool.push({ mesh, active: false, age: 0, duration: 0.45, from: new THREE.Vector3(), to: new THREE.Vector3() });
+      takenBoxPool.push({
+        mesh, active: false, age: 0, duration: 0.45,
+        from: new THREE.Vector3(), exit: new THREE.Vector3(), to: new THREE.Vector3(),
+      });
     }
     takenBoxFlights = [];
 
-    panels = [];
-    const panelGeometry = geoBox(0.03, CRATE.h - 0.06, CRATE.w - 0.04);
-    for (let i = 0; i < PANEL_POOL; i += 1) {
-      const material = clonedMaterial("woodDark", { transparent: true, opacity: 1, depthWrite: false });
-      const mesh = new THREE.Mesh(panelGeometry, material);
-      mesh.name = "tossPanel" + i;
-      mesh.visible = false;
-      mesh.raycast = () => {};
-      mesh.renderOrder = 3;
-      scene.add(mesh);
-      panels.push({ mesh, material, active: false, age: 0, velocity: new THREE.Vector3(), spin: new THREE.Vector3() });
-    }
+    /* docs/19 搂5.1: pried-off front panels (+ a label that follows the panel)
+     * and lids are their own InstancedMeshes; the old transparent toss-panel
+     * pool is removed completely. */
+    const panelMaterial = clonedMaterial("woodCrate", { vertexColors: false });
+    nameMaterial(panelMaterial, "woodCrate");
+    openCrateFrontPanels = new THREE.InstancedMesh(
+      geoBox(FRONT_PANEL.t, FRONT_PANEL.h, FRONT_PANEL.w),
+      panelMaterial,
+      PRIED_PANEL_CAP
+    );
+    openCrateFrontPanels.name = "openCrateFrontPanels";
+    openCrateFrontPanels.frustumCulled = false;
+    openCrateFrontPanels.visible = false;
+    openCrateFrontPanels.raycast = () => {};
+    for (let i = 0; i < PRIED_PANEL_CAP; i += 1) hideInstancedSlot(openCrateFrontPanels, i);
+    scene.add(openCrateFrontPanels);
+
+    openCratePanelLabels = new THREE.InstancedMesh(
+      geoPlane(0.2, 0.12),
+      materialOf("crateLabel"),
+      PRIED_LABEL_CAP
+    );
+    openCratePanelLabels.name = "openCratePanelLabels";
+    openCratePanelLabels.frustumCulled = false;
+    openCratePanelLabels.visible = false;
+    openCratePanelLabels.raycast = () => {};
+    for (let i = 0; i < PRIED_LABEL_CAP; i += 1) hideInstancedSlot(openCratePanelLabels, i);
+    scene.add(openCratePanelLabels);
+
+    openCrateLids = new THREE.InstancedMesh(
+      geoBox(CRATE_LID.d, CRATE_LID.t, CRATE_LID.w),
+      clonedMaterial("woodCrate", { vertexColors: false }),
+      PRIED_LID_CAP
+    );
+    openCrateLids.name = "openCrateLids";
+    openCrateLids.frustumCulled = false;
+    openCrateLids.visible = false;
+    openCrateLids.raycast = () => {};
+    for (let i = 0; i < PRIED_LID_CAP; i += 1) hideInstancedSlot(openCrateLids, i);
+    scene.add(openCrateLids);
+
+    shellVertexCount = openShellMesh.geometry.getAttribute("position").count;
+    crateBoxVertexCount = openBoxesMesh.geometry.getAttribute("position").count;
+    panelGeometryVertexCount = openCrateFrontPanels.geometry.getAttribute("position").count;
+    lidGeometryVertexCount = openCrateLids.geometry.getAttribute("position").count;
   }
 
-  /* short open settle/lift (docs/17 §5): the pried shell pops up and settles in
-   * ~320 ms; panels keep tossing from the pry animation. */
+  /* docs/19 搂5.1: the pried shell does a short 0.14 m lift/sink settle with a
+   * light wobble in ~320 ms. NO SCALING anywhere (the old 0.9->1 pop is gone);
+   * the true-size boxes inside move with the shell by the same lift. */
   function updateOpenShells(dt) {
     if (!openShellMesh) return;
     let dirty = false;
@@ -1335,7 +1620,7 @@
       if (settle.age >= settle.duration) delete shellSettle[key];
       dirty = true;
     }
-    if (dirty) syncOpenVisuals();
+    if (dirty) openVisualDirty = true;
   }
 
   function shellSettlePose(index) {
@@ -1343,27 +1628,176 @@
     if (!settle) return null;
     const k = clamp(settle.age / settle.duration, 0, 1);
     const lift = (1 - EASE.outCubic(k)) * 0.14;
-    const scale = 0.9 + EASE.outBack(k, 1.05) * 0.1;
-    const wobble = Math.sin(k * Math.PI * 3) * (1 - k) * 0.035;
-    return { lift, scale, wobble };
+    const wobble = Math.sin(k * Math.PI * 3) * (1 - k) * 0.04;
+    return { lift, wobble };
   }
 
+  /* ------------------------------------------------------------------ *
+   * taken-slot bookkeeping (docs/19 搂5.1): `pile[i]` is the only box count;
+   * this 8-bit mask only decides WHICH physical slots still hold a box. It is
+   * reconciled to (8 - pile[i]) deterministically: a rebuild/CONTINUE marks the
+   * highest slots taken so the FRONT rows fill first; a real take records the
+   * exact hit slot (and trims the highest extra mark if the state raced).
+   * ------------------------------------------------------------------ */
+
+  function slotBitsCount(mask) {
+    let n = 0;
+    for (let bit = 0; bit < BOXES_PER_CRATE; bit += 1) if ((mask >>> bit) & 1) n += 1;
+    return n;
+  }
+
+  function takenMaskForCrate(index) {
+    let mask = Number(takenSlots[index]) || 0;
+    const count = clamp(toInt(pile[index], 0), 0, BOXES_PER_CRATE);
+    const wanted = BOXES_PER_CRATE - count;
+    let taken = slotBitsCount(mask);
+    if (taken < wanted) {
+      /* deterministic rebuild: present = front rows first => take high slots */
+      for (let bit = BOXES_PER_CRATE - 1; bit >= 0 && taken < wanted; bit -= 1) {
+        if ((mask >>> bit) & 1) continue;
+        mask |= (1 << bit);
+        taken += 1;
+      }
+    } else if (taken > wanted) {
+      /* keep the exact hit marks: drop the highest extra marks first */
+      for (let bit = BOXES_PER_CRATE - 1; bit >= 0 && taken > wanted; bit -= 1) {
+        if (!((mask >>> bit) & 1)) continue;
+        mask &= ~(1 << bit);
+        taken -= 1;
+      }
+    }
+    takenSlots[index] = mask;
+    return mask;
+  }
+
+  function isCrateBoxPresent(crateIndex, boxIndex) {
+    if (!Number.isInteger(crateIndex) || !Number.isInteger(boxIndex)) return false;
+    if (crateIndex < 0 || crateIndex >= cells.length) return false;
+    if (boxIndex < 0 || boxIndex >= BOXES_PER_CRATE) return false;
+    if (!openCrateSet[crateIndex]) return false;
+    if (!(pile[crateIndex] > 0)) return false;
+    const mask = takenMaskForCrate(crateIndex);
+    return ((mask >>> boxIndex) & 1) === 0;
+  }
+
+  /* cheap QA/selection view of the 8 physical slots (null when not open) */
+  function crateBoxSlotFacts(crateIndex) {
+    if (!Number.isInteger(crateIndex) || crateIndex < 0 || crateIndex >= cells.length) return null;
+    if (!openCrateSet[crateIndex]) return null;
+    const center = centers[crateIndex];
+    if (!center) return null;
+    const mask = takenMaskForCrate(crateIndex);
+    const out = [];
+    for (let boxIndex = 0; boxIndex < BOXES_PER_CRATE; boxIndex += 1) {
+      const slot = CRATE_BOX_SLOTS[boxIndex];
+      out.push({
+        boxIndex,
+        instanceId: openBoxProxyId(crateIndex, boxIndex),
+        present: ((mask >>> boxIndex) & 1) === 0,
+        row: slot.row,
+        layer: slot.layer,
+        column: slot.column,
+        x: center.x + slot.x,
+        y: center.y + slot.y,
+        z: center.z + slot.z,
+        scale: 1,
+      });
+    }
+    return out;
+  }
+
+  function getCrateBoxSlots(crateIndex) {
+    return crateBoxSlotFacts(crateIndex);
+  }
+
+  function boxFromOpenInstance(instanceId) {
+    if (!Number.isInteger(instanceId) || instanceId < 0 || instanceId >= OPEN_BOX_CAP) return null;
+    const crateIndex = Math.floor(instanceId / BOXES_PER_CRATE);
+    const boxIndex = instanceId % BOXES_PER_CRATE;
+    if (!isCrateBoxPresent(crateIndex, boxIndex)) return null;
+    return { crateIndex, boxIndex };
+  }
+
+  function openBoxProxyId(crateIndex, boxIndex) {
+    return crateIndex * BOXES_PER_CRATE + boxIndex;
+  }
+
+  /* Is there still a real crate occupying the cell above this one? That keeps
+   * the lid CLOSED (it is the upper crate's physical support, docs/19 搂9). */
+  function crateAboveExists(index) {
+    const above = aboveOf[index];
+    if (!(above >= 0)) return false;
+    if (pile[above] > 0) return true;
+    if (openCrateSet[above] && !crateFadeByIndex[above]) return true;
+    return false;
+  }
+
+  function fadeStateOf(index) {
+    const fade = crateFadeMap[index];
+    return fade || null;
+  }
+
+  function shellFadePose(index) {
+    const fade = fadeStateOf(index);
+    if (!fade) return null;
+    const k = clamp(fade.age / (EMPTY_SHELL_COLLAPSE_MS / 1000), 0, 1);
+    return {
+      lift: -0.06 * EASE.inQuad(k),
+      collapseY: 1 - 0.62 * k,
+      collapseXZ: 1 - 0.08 * k,
+      wobble: 0,
+      gone: k >= 1,
+    };
+  }
+
+  function renderLidClosed(index, lift, wobble, slot) {
+    const center = centers[index];
+    dummy.position.set(center.x, center.y + CRATE.h / 2 - CRATE_LID.t / 2 + (isNum(lift) ? lift : 0), center.z);
+    dummy.rotation.set(0, 0, isNum(wobble) ? wobble : 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    openCrateLids.setMatrixAt(slot, dummy.matrix);
+  }
+
+  /* docs/19 搂5.1 full crate-visual sync: shells, true-size boxes + present-only
+   * proxies, pried front panels + labels, and lids (closed vs pried). */
   function syncOpenVisuals() {
     if (!openShellMesh || !openBoxesMesh) return;
+
+    /* ---- shells (open crates + collapsing empty crates) ---- */
     let shellCount = 0;
     openShellMap = [];
-    for (const index of openCrates) {
-      if (!(pile[index] > 0) || crateFadeByIndex[index]) continue;
-      if (shellCount >= OPEN_SHELL_CAP) break;
+    const shellSeen = Object.create(null);
+    const pushShell = (index, pose, fadePose) => {
+      if (shellCount >= OPEN_SHELL_CAP) return;
       const center = centers[index];
-      const pose = shellSettlePose(index);
-      dummy.position.set(center.x, center.y + (pose ? pose.lift : 0), center.z);
-      dummy.rotation.set(0, 0, pose ? pose.wobble : 0);
-      dummy.scale.set(pose ? pose.scale : 1, pose ? pose.scale : 1, pose ? pose.scale : 1);
+      if (!center) return;
+      const lift = pose ? pose.lift : 0;
+      const wobble = pose ? pose.wobble : 0;
+      const sy = fadePose ? fadePose.collapseY : 1;
+      const sxz = fadePose ? fadePose.collapseXZ : 1;
+      dummy.position.set(center.x, center.y + lift + (fadePose ? fadePose.lift : 0), center.z);
+      dummy.rotation.set(0, 0, wobble);
+      dummy.scale.set(sxz, sy, sxz);
       dummy.updateMatrix();
       openShellMesh.setMatrixAt(shellCount, dummy.matrix);
       openShellMap[shellCount] = index;
+      shellSeen[index] = true;
       shellCount += 1;
+    };
+    for (const index of openCrates) {
+      if (!(pile[index] > 0)) continue;
+      const fadePose = shellFadePose(index);
+      if (fadePose && fadePose.gone) continue;
+      pushShell(index, shellSettlePose(index), fadePose);
+    }
+    /* empty crates still collapsing: kept visible even if core already removed
+     * them from data.openCrates */
+    for (const fade of crateFades) {
+      if (shellSeen[fade.index]) continue;
+      const fadePose = shellFadePose(fade.index);
+      if (!fadePose || fadePose.gone) continue;
+      pushShell(fade.index, null, fadePose);
     }
     for (let i = shellCount; i < OPEN_SHELL_CAP; i += 1) hideInstancedSlot(openShellMesh, i);
     openShellMesh.count = shellCount;
@@ -1371,51 +1805,42 @@
     openShellMesh.instanceMatrix.needsUpdate = true;
     openShellInstances = shellCount;
 
+    /* ---- true-size carton boxes + present-only raycast proxies ---- */
     let boxCount = 0;
-    openBoxCrateList = [];
-    openBoxIndexList = [];
     let proxyCount = 0;
-    for (let i = 0; i < OPEN_BOX_CAP; i += 1) hideInstancedSlot(openBoxProxyMesh, i);
+    for (let i = 0; i < OPEN_BOX_CAP; i += 1) {
+      hideInstancedSlot(openBoxesMesh, i);
+      hideInstancedSlot(openBoxProxyMesh, i);
+    }
     for (const index of openCrates) {
-      const boxesLeft = clamp(pile[index] || 0, 0, BOXES_PER_CRATE);
-      if (boxesLeft <= 0) continue;
+      const count = clamp(pile[index] || 0, 0, BOXES_PER_CRATE);
+      if (count <= 0) continue;
       const center = centers[index];
+      if (!center) continue;
       const pose = shellSettlePose(index);
-      const settleScale = pose ? pose.scale : 1;
+      const lift = pose ? pose.lift : 0;
+      const mask = takenMaskForCrate(index);
       for (let boxIndex = 0; boxIndex < BOXES_PER_CRATE; boxIndex += 1) {
-        const present = boxIndex < boxesLeft;
-        const rot = [0];
-        openBoxLocalPosition(boxIndex, tmpVec, rot);
-        const x = center.x + tmpVec.x * settleScale;
-        const y = center.y + (pose ? pose.lift : 0) + tmpVec.y * settleScale;
-        const z = center.z + tmpVec.z * settleScale;
-        if (present && boxCount < OPEN_BOX_CAP) {
-          dummy.position.set(x, y, z);
-          dummy.rotation.set(0, 0, rot[0]);
-          dummy.scale.setScalar(OPEN_BOX_SCALE * settleScale);
-          dummy.updateMatrix();
-          openBoxesMesh.setMatrixAt(boxCount, dummy.matrix);
-          openBoxCrateList[boxCount] = index;
-          openBoxIndexList[boxCount] = boxIndex;
-          boxCount += 1;
-        }
-        const proxyInstance = openBoxProxyId(index, boxIndex);
-        if (proxyInstance < OPEN_BOX_CAP && present) {
-          dummy.position.set(x + 0.01, y, z);
-          dummy.rotation.set(0, 0, rot[0]);
-          dummy.scale.set(
-            BOX.d * OPEN_BOX_SCALE + OPEN_BOX_PAD,
-            BOX.h * OPEN_BOX_SCALE + OPEN_BOX_PAD,
-            BOX.w * OPEN_BOX_SCALE + OPEN_BOX_PAD
-          );
-          dummy.updateMatrix();
-          openBoxProxyMesh.setMatrixAt(proxyInstance, dummy.matrix);
-          proxyCount += 1;
-        }
+        if (((mask >>> boxIndex) & 1) === 1) continue;
+        const slot = CRATE_BOX_SLOTS[boxIndex];
+        const instance = openBoxProxyId(index, boxIndex);
+        if (instance >= OPEN_BOX_CAP) continue;
+        const x = center.x + slot.x;
+        const y = center.y + slot.y + lift;
+        const z = center.z + slot.z;
+        dummy.position.set(x, y, z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        openBoxesMesh.setMatrixAt(instance, dummy.matrix);
+        boxCount += 1;
+        dummy.scale.set(BOX.d + OPEN_BOX_PAD, BOX_TRUE_H + OPEN_BOX_PAD, BOX.w + OPEN_BOX_PAD);
+        dummy.updateMatrix();
+        openBoxProxyMesh.setMatrixAt(instance, dummy.matrix);
+        proxyCount += 1;
       }
     }
-    for (let i = boxCount; i < OPEN_BOX_CAP; i += 1) hideInstancedSlot(openBoxesMesh, i);
-    openBoxesMesh.count = boxCount;
+    openBoxesMesh.count = OPEN_BOX_CAP;
     openBoxesMesh.visible = boxCount > 0;
     openBoxesMesh.instanceMatrix.needsUpdate = true;
     openBoxProxyMesh.count = OPEN_BOX_CAP;
@@ -1423,10 +1848,105 @@
     openBoxProxyMesh.instanceMatrix.needsUpdate = true;
     openBoxProxySlots = proxyCount;
     openBoxInstances = boxCount;
+
+    /* ---- pried front panels (+ labels that follow them) ---- */
+    const openList = [];
+    for (const index of openCrates) if (pile[index] > 0) openList.push(index);
+    const panelList = openList.slice(-PRIED_PANEL_CAP);
+    let panelCount = 0;
+    for (let i = 0; i < PRIED_PANEL_CAP; i += 1) hideInstancedSlot(openCrateFrontPanels, i);
+    for (let i = 0; i < PRIED_LABEL_CAP; i += 1) hideInstancedSlot(openCratePanelLabels, i);
+    for (const index of panelList) {
+      const board = boardFor(index, "panel", true);
+      if (!board) continue;
+      if (!setBoardPose(board, tmpVec, boardQuat)) continue;
+      dummy.position.copy(tmpVec);
+      dummy.quaternion.copy(boardQuat);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      openCrateFrontPanels.setMatrixAt(panelCount, dummy.matrix);
+      /* label plane on the panel's outer (+x local / now up) face */
+      boardObj.position.set(FRONT_PANEL.t / 2 + 0.002, 0.1, 0);
+      boardObj.rotation.set(0, Math.PI / 2, 0);
+      boardObj.scale.set(1, 1, 1);
+      boardObj.updateMatrix();
+      boardMatrix.copy(dummy.matrix).multiply(boardObj.matrix);
+      openCratePanelLabels.setMatrixAt(panelCount, boardMatrix);
+      panelCount += 1;
+    }
+    openCrateFrontPanels.count = panelCount;
+    openCrateFrontPanels.visible = panelCount > 0;
+    openCrateFrontPanels.instanceMatrix.needsUpdate = true;
+    openCratePanelLabels.count = panelCount;
+    openCratePanelLabels.visible = panelCount > 0;
+    openCratePanelLabels.instanceMatrix.needsUpdate = true;
+    priedPanelInstances = panelCount;
+    priedLabelInstances = panelCount;
+
+    /* ---- lids: CLOSED when a crate sits above, pried to the foot otherwise ---- */
+    const lidList = openList.slice(-PRIED_LID_CAP);
+    let lidCount = 0;
+    let priedLids = 0;
+    for (let i = 0; i < PRIED_LID_CAP; i += 1) hideInstancedSlot(openCrateLids, i);
+    for (const index of lidList) {
+      const pose = shellSettlePose(index);
+      const lift = pose ? pose.lift : 0;
+      const wobble = pose ? pose.wobble : 0;
+      if (crateAboveExists(index)) {
+        renderLidClosed(index, lift, wobble, lidCount);
+        lidCount += 1;
+        continue;
+      }
+      const board = boardFor(index, "lid", false);
+      if (!board) continue;
+      if (!setBoardPose(board, tmpVec, boardQuat)) continue;
+      dummy.position.copy(tmpVec);
+      dummy.quaternion.copy(boardQuat);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      openCrateLids.setMatrixAt(lidCount, dummy.matrix);
+      lidCount += 1;
+      priedLids += 1;
+    }
+    openCrateLids.count = lidCount;
+    openCrateLids.visible = lidCount > 0;
+    openCrateLids.instanceMatrix.needsUpdate = true;
+    priedLidInstances = priedLids;
+
+    openCratePanelLabels.visible = panelCount > 0;
     openVisualDirty = false;
   }
 
-  /* full-size box flies from the correct open-crate display slot to the hand */
+  /* age the pried-board toss animations; boards settle and stay on the floor */
+  function updatePriedBoards(dt) {
+    let dirty = false;
+    for (const key of Object.keys(priedBoards)) {
+      const entry = priedBoards[key];
+      if (!entry) continue;
+      const index = Number(key);
+      for (const kind of ["panel", "lid"]) {
+        const board = entry[kind];
+        if (!board || board.settled) continue;
+        board.age += dt;
+        if (board.age >= board.duration) {
+          board.age = board.duration;
+          board.settled = true;
+          fxBurst("woodchips", board.restPos, 3, 0.02);
+          fxBurst("dustPuff", board.restPos, 4, 0.02);
+          if (index >= 0 && centers[index]) {
+            fxBurst("sparkle", new THREE.Vector3(centers[index].x, 0.03, centers[index].z + 0.1), 2, 0.02);
+          }
+        }
+        dirty = true;
+      }
+    }
+    if (dirty) openVisualDirty = true;
+  }
+
+  /* docs/19 搂5.1 take animation: a FULL-SIZE box (same true geometry, scale 1)
+   * starts at the hit slot, exits +x through the front opening, then arcs to
+   * the camera hand pose. It never scales and never cuts through the front
+   * panel / floor / side walls. */
   function spawnTakenBoxFlight(crateIndex, boxIndex) {
     let entry = null;
     for (const candidate of takenBoxPool) {
@@ -1435,21 +1955,22 @@
     if (!entry) return false;
     const center = centers[crateIndex];
     if (!center) return false;
-    openBoxLocalPosition(boxIndex, tmpVec);
-    entry.from.set(center.x + tmpVec.x, center.y + tmpVec.y, center.z + tmpVec.z);
+    const slot = CRATE_BOX_SLOTS[clamp(toInt(boxIndex, 0), 0, BOXES_PER_CRATE - 1)];
+    entry.from.set(center.x + slot.x, center.y + slot.y, center.z + slot.z);
+    entry.exit.set(center.x + CRATE.d / 2 + 0.22, center.y + slot.y + 0.03, center.z + slot.z);
     const camera = GW.world.camera;
     if (camera) {
       camera.updateMatrixWorld();
       tmpVec.set(-0.34, -0.28, -0.62).applyQuaternion(camera.quaternion);
       entry.to.copy(camera.position).add(tmpVec);
     } else {
-      entry.to.copy(entry.from);
+      entry.to.copy(entry.exit);
     }
     entry.active = true;
     entry.age = 0;
     entry.mesh.visible = true;
     entry.mesh.position.copy(entry.from);
-    entry.mesh.scale.setScalar(OPEN_BOX_SCALE);
+    entry.mesh.scale.set(1, 1, 1);
     entry.mesh.rotation.set(0, 0, 0);
     takenBoxFlights.push(entry);
     return true;
@@ -1461,12 +1982,19 @@
       const entry = takenBoxFlights[i];
       entry.age += dt;
       const k = clamp(entry.age / entry.duration, 0, 1);
-      const eased = EASE.inOutQuad(k);
-      entry.mesh.position.lerpVectors(entry.from, entry.to, eased);
-      entry.mesh.position.y += Math.sin(Math.PI * k) * 0.12;
-      const scale = OPEN_BOX_SCALE + (1 - OPEN_BOX_SCALE) * EASE.outCubic(k);
-      entry.mesh.scale.setScalar(scale);
-      entry.mesh.rotation.x = k * 0.5;
+      if (k < 0.45) {
+        /* phase 1: slide straight out of the front opening (+x) */
+        const p = EASE.outCubic(k / 0.45);
+        tmpVec.lerpVectors(entry.from, entry.exit, p);
+      } else {
+        /* phase 2: arc to the hand */
+        const p = EASE.inOutQuad((k - 0.45) / 0.55);
+        tmpVec.lerpVectors(entry.exit, entry.to, p);
+        tmpVec.y += Math.sin(Math.PI * p) * 0.10;
+      }
+      entry.mesh.position.copy(tmpVec);
+      entry.mesh.rotation.set(0, k * 0.35, 0);
+      entry.mesh.scale.set(1, 1, 1); // never scaled
       if (k >= 1) {
         entry.active = false;
         entry.mesh.visible = false;
@@ -1475,96 +2003,21 @@
     }
   }
 
-  function openBoxProxyId(crateIndex, boxIndex) {
-    return crateIndex * 8 + boxIndex;
+  /* docs/19 搂5.1: the old transparent toss-panel pool is GONE; front panels and
+   * lids are the pried InstancedMeshes above. These two names stay as tolerant
+   * no-op stubs so older callers do not crash. */
+  function tossPanelsForOpen() {
+    return false;
   }
 
-  function boxFromOpenInstance(instanceId) {
-    if (!Number.isInteger(instanceId) || instanceId < 0 || instanceId >= OPEN_BOX_CAP) return null;
-    const crateIndex = Math.floor(instanceId / BOXES_PER_CRATE);
-    const boxIndex = instanceId % BOXES_PER_CRATE;
-    if (!openCrateSet[crateIndex]) return null;
-    if (boxIndex >= clamp(pile[crateIndex] || 0, 0, BOXES_PER_CRATE)) return null;
-    return { crateIndex, boxIndex };
-  }
-
-  function tossPanelsForOpen(index) {
-    if (!built || !Number.isInteger(index) || index < 0 || index >= cells.length) return false;
-    if (!(pile[index] > 0)) return false;
-    if (!panels.length) return false;
-    let panel = null;
-    for (const entry of panels) if (!entry.active) { panel = entry; break; }
-    if (!panel) {
-      panel = panels[0];
-      let age = -1;
-      for (const entry of panels) if (entry.active && entry.age > age) { age = entry.age; panel = entry; }
-    }
-    if (!panel) return false;
-    const center = centers[index];
-    panel.active = true;
-    panel.age = 0;
-    panel.mesh.visible = true;
-    panel.mesh.position.set(center.x + CRATE.d / 2 + 0.03, center.y + 0.02, center.z);
-    panel.mesh.rotation.set(0, 0, 0);
-    panel.velocity.set(1.2 + Math.random() * 0.9, 1.4 + Math.random() * 0.9, (Math.random() - 0.5) * 0.8);
-    panel.spin.set((Math.random() - 0.5) * 7, (Math.random() - 0.5) * 11, (Math.random() - 0.5) * 7);
-    panel.material.opacity = 1;
-    return true;
-  }
-
-  function updatePanels(dt) {
-    if (!panels.length) return;
-    const tossSeconds = PANEL_TOSS_MS / 1000;
-    const fadeSeconds = PANEL_FADE_MS / 1000;
-    let active = 0;
-    for (const panel of panels) {
-      if (!panel.active) continue;
-      active += 1;
-      panel.age += dt;
-      const mesh = panel.mesh;
-      if (mesh.position.y > 0.032) {
-        panel.velocity.y -= 9.8 * dt;
-        mesh.position.addScaledVector(panel.velocity, dt);
-        mesh.rotation.x += panel.spin.x * dt;
-        mesh.rotation.y += panel.spin.y * dt;
-        mesh.rotation.z += panel.spin.z * dt;
-        if (mesh.position.y <= 0.032) {
-          mesh.position.y = 0.032;
-          panel.velocity.y = Math.abs(panel.velocity.y) * 0.26;
-          panel.velocity.x *= 0.45;
-          panel.velocity.z *= 0.45;
-          panel.spin.multiplyScalar(0.35);
-        }
-      } else {
-        panel.velocity.y -= 9.8 * dt;
-        panel.velocity.multiplyScalar(Math.max(0, 1 - dt * 5));
-        mesh.position.addScaledVector(panel.velocity, dt);
-        if (mesh.position.y < 0.032) {
-          mesh.position.y = 0.032;
-          panel.velocity.y = 0;
-          panel.velocity.x *= 0.8;
-          panel.velocity.z *= 0.8;
-        }
-        mesh.rotation.x += panel.spin.x * dt * 0.2;
-        mesh.rotation.z += panel.spin.z * dt * 0.2;
-      }
-      if (panel.age > tossSeconds) {
-        panel.material.opacity = Math.max(0, 1 - (panel.age - tossSeconds) / fadeSeconds);
-        panel.material.transparent = true;
-      }
-      if (panel.age >= tossSeconds + fadeSeconds) {
-        panel.active = false;
-        panel.mesh.visible = false;
-        panel.material.opacity = 1;
-      }
-    }
-    panelActiveCount = active;
+  function updatePanels() {
+    return false;
   }
 
   /* ------------------------------------------------------------------ *
-   * build: 5 table chocolate boxes — front-bottom body pivot, rear-hinged
+   * build: 5 table chocolate boxes 鈥?front-bottom body pivot, rear-hinged
    * lid, inner liner tray and a per-slot InstancedMesh of 60 wrapped
-   * chocolates in the frozen 3x2x10 grid (docs/16 §1 aesthetic 2/4, §3).
+   * chocolates in the frozen 3x2x10 grid (docs/16 搂1 aesthetic 2/4, 搂3).
    * ------------------------------------------------------------------ */
 
   function tableBoxHingeWorld(slot, out) {
@@ -1580,9 +2033,13 @@
     return out;
   }
 
-  /* docs/17 §6: the body is a real OPEN-TOP TRAY — floor + four thin walls.
+  /* docs/17 搂6: the body is a real OPEN-TOP TRAY 鈥?floor + four thin walls.
    * Geometry is centred on the body mesh origin (mesh still sits at the body
-   * pivot's BOX.h/2 as before). No top face and no lid geometry here. */
+   * pivot's BOX.h/2 as before). No top face and no lid geometry here.
+   * The four inner wall quads are inset 0.6 mm from the slab inner surfaces so
+   * they read through the now FrontSide-visible walls without coplanar z-fight
+   * (two of them are passed reversed because their original order was already
+   * CCW for the old helper). */
   function buildOpenTrayGeometry() {
     const hx = BOX.w / 2;
     const hy = BOX.h / 2;
@@ -1594,21 +2051,22 @@
     const cut = [1.0, 0.72, 0.42];
     const floor = [0.45, 0.37, 0.27];
     const target = { positions: [], normals: [], uvs: [], colors: [] };
+    const inset = 0.0006;
     /* floor slab (top hidden by the liner, bottom visible when tipped) */
     addQuad(target, [-hx, -hy + fh, -hz], [hx, -hy + fh, -hz], [hx, -hy + fh, hz], [-hx, -hy + fh, hz], [0, 1, 0], floor);
     addQuad(target, [-hx, -hy, hz], [hx, -hy, hz], [hx, -hy, -hz], [-hx, -hy, -hz], [0, -1, 0], wood);
     /* back wall (-z) */
     addBoxQuads(target, [-hx, -hy, -hz], [hx, hy, -hz + t], { side: wood, top: cut, bottom: wood });
-    addQuad(target, [-hx, -hy + fh, -hz + t], [hx, -hy + fh, -hz + t], [hx, hy, -hz + t], [-hx, hy, -hz + t], [0, 0, 1], inner);
+    addQuad(target, [-hx, -hy + fh, -hz + t + inset], [-hx, hy, -hz + t + inset], [hx, hy, -hz + t + inset], [hx, -hy + fh, -hz + t + inset], [0, 0, 1], inner);
     /* front wall (+z) */
     addBoxQuads(target, [-hx, -hy, hz - t], [hx, hy, hz], { side: wood, top: cut, bottom: wood });
-    addQuad(target, [-hx, -hy + fh, hz - t], [hx, -hy + fh, hz - t], [hx, hy, hz - t], [-hx, hy, hz - t], [0, 0, -1], inner);
+    addQuad(target, [-hx, -hy + fh, hz - t - inset], [hx, -hy + fh, hz - t - inset], [hx, hy, hz - t - inset], [-hx, hy, hz - t - inset], [0, 0, -1], inner);
     /* left wall (-x) */
     addBoxQuads(target, [-hx, -hy, -hz + t], [-hx + t, hy, hz - t], { side: wood, top: cut, bottom: wood });
-    addQuad(target, [-hx + t, -hy + fh, -hz + t], [-hx + t, -hy + fh, hz - t], [-hx + t, hy, hz - t], [-hx + t, hy, -hz + t], [1, 0, 0], inner);
+    addQuad(target, [-hx + t + inset, -hy + fh, -hz + t], [-hx + t + inset, -hy + fh, hz - t], [-hx + t + inset, hy, hz - t], [-hx + t + inset, hy, -hz + t], [1, 0, 0], inner);
     /* right wall (+x) */
     addBoxQuads(target, [hx - t, -hy, -hz + t], [hx, hy, hz - t], { side: wood, top: cut, bottom: wood });
-    addQuad(target, [hx - t, -hy + fh, -hz + t], [hx - t, -hy + fh, hz - t], [hx - t, hy, hz - t], [hx - t, hy, -hz + t], [-1, 0, 0], inner);
+    addQuad(target, [hx - t - inset, -hy + fh, -hz + t], [hx - t - inset, hy, -hz + t], [hx - t - inset, hy, hz - t], [hx - t - inset, -hy + fh, hz - t], [-1, 0, 0], inner);
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(target.positions, 3));
     geometry.setAttribute("normal", new THREE.Float32BufferAttribute(target.normals, 3));
@@ -1767,7 +2225,7 @@
       fallTo: -Math.PI / 2,
       side: box.root.position.x - TABLE_SLOTS[slot].x < 0 ? 1 : -1,
     };
-    /* docs/17 §6: the auto-unwrap box sits on the tabletop (no float), so the
+    /* docs/17 搂6: the auto-unwrap box sits on the tabletop (no float), so the
      * empty body falls straight from the table pose. */
     box.root.position.y = tableTop();
     return true;
@@ -1903,7 +2361,7 @@
     const box = tableBoxes[slot];
     if (!box || !entry) return;
     box.mode = "auto";
-    /* docs/17 §6: auto-unwrap box SITS ON THE TABLE (no floating +0.13), lid
+    /* docs/17 搂6: auto-unwrap box SITS ON THE TABLE (no floating +0.13), lid
      * open, contents visibly reduce one piece per automation tick. */
     tableBoxHingeWorld(slot, box.root.position);
     box.root.position.y = tableTop() + Math.sin(elapsed * 2.0 + slot) * 0.0015;
@@ -1953,7 +2411,7 @@
         /* the placement tween owns the pose; keep the proxy off */
       } else if (wasFilled) {
         /* Table box removed by pour / auto-unwrap: start the 0.5 s fade now,
-         * never wait for the fixed stack to empty (docs/16 §1 aesthetic 4). */
+         * never wait for the fixed stack to empty (docs/16 搂1 aesthetic 4). */
         startEmptyBoxFade(slot, "idle");
       }
       updateEmptyBoxFadeSlot(slot, dt);
@@ -1961,7 +2419,7 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * build: unified table stacks — ONE wrapped/bare InstancedMesh (cap 780)
+   * build: unified table stacks 鈥?ONE wrapped/bare InstancedMesh (cap 780)
    * + ONE invisible padded proxy per stack
    * ------------------------------------------------------------------ */
 
@@ -2009,7 +2467,7 @@
 
   function buildStacks() {
     /* Split wrapped/bare stacks so a BARE stack can never render wrapper
-     * geometry/tint (docs/16 §1 bug a); each mesh keeps the 780-instance cap. */
+     * geometry/tint (docs/16 搂1 bug a); each mesh keeps the 780-instance cap. */
     stackWrappedMesh = new THREE.InstancedMesh(geoBox(WRAP.w, WRAP.h, WRAP.d), materialOf("wrappedChocolate"), STACK_VISUAL_CAP);
     stackWrappedMesh.name = "stackWrappedMesh";
     stackWrappedMesh.userData.type = "table-stack";
@@ -2143,18 +2601,20 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * build: tray (unlocked by t1-tray) + 24 stacked bare chocolates
+   * build: tray (unlocked by t1-tray) + 72 stacked bare chocolates
    * ------------------------------------------------------------------ */
 
   function trayLocalPosition(index, out) {
+    /* docs/19 搂4: 6 cols (x pitch 0.182) x 4 rows (z pitch 0.099) x 3 layers
+     * (y pitch 0.033) = 72 pieces, all inside the 1.14 x 0.44 tray frame. */
     const layer = Math.floor(index / (TRAY_COLS * TRAY_ROWS));
     const within = index % (TRAY_COLS * TRAY_ROWS);
     const col = within % TRAY_COLS;
     const row = Math.floor(within / TRAY_COLS);
     out.set(
-      (col - (TRAY_COLS - 1) / 2) * (CHOCO.w + 0.006),
-      0.058 + CHOCO.h / 2 + layer * (CHOCO.h + 0.001),
-      (row - (TRAY_ROWS - 1) / 2) * (CHOCO.d + 0.006)
+      (col - (TRAY_COLS - 1) / 2) * TRAY_PITCH.x,
+      TRAY_BASE_Y + CHOCO.h / 2 + layer * TRAY_PITCH.y,
+      (row - (TRAY_ROWS - 1) / 2) * TRAY_PITCH.z
     );
     return out;
   }
@@ -2256,7 +2716,7 @@
     const pouring = trayPourState.active;
     if (!trayDragging && !pouring) {
       /* smooth settle back to the data table position + upright transform
-       * (docs/17 §4: the tray must never snap while being carried/restored) */
+       * (docs/17 搂4: the tray must never snap while being carried/restored) */
       const k = Math.min(1, frame * 9);
       trayGroup.position.x += (trayData.x - trayGroup.position.x) * k;
       trayGroup.position.z += (trayData.z - trayGroup.position.z) * k;
@@ -2301,7 +2761,7 @@
   let trayInstances = 0;
 
   /* ------------------------------------------------------------------ *
-   * East window target (docs/17 §3): the direct pick target is the iron
+   * East window target (docs/17 搂3): the direct pick target is the iron
    * window / its animated door leaf. There is NO belt any more.
    * ------------------------------------------------------------------ */
 
@@ -2329,7 +2789,7 @@
     };
   }
 
-  /* legacy belt method names are WINDOW aliases (docs/17 §3; no belt exists):
+  /* legacy belt method names are WINDOW aliases (docs/17 搂3; no belt exists):
    * zone = the window opening rect, belt position = the window opening proxy
    * centre (mid-depth of the iron window), pour = the window mouth. */
   function getConveyorZone() {
@@ -2390,7 +2850,7 @@
     refreshFromState();
     if (!trayData.unlocked) return false;
     if (!isNum(x) || !isNum(z)) return false;
-    /* docs/17 §4: setTrayPositionVisual is TABLE-ONLY; the tray SMOOTH-SETTLES
+    /* docs/17 搂4: setTrayPositionVisual is TABLE-ONLY; the tray SMOOTH-SETTLES
      * from wherever the hand carry left it (no teleport) toward the data home. */
     const rect = tableRect();
     const inset = 0.01;
@@ -2404,7 +2864,7 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * tray pour (docs/17 §4): starts from the CURRENT tray world transform
+   * tray pour (docs/17 搂4): starts from the CURRENT tray world transform
    * (it may be carried in hand), arcs to the east window, tips, emits pieces
    * from the actual tray edge, flies them into the hatch, then returns the
    * tray to its DATA table position. No belt point anywhere.
@@ -2642,7 +3102,7 @@
     heldBoxGroup.add(heldBoxMesh);
     scene.add(heldBoxGroup);
 
-    /* docs/16 §1 bug a: wrapped and bare chocolates need SEPARATE meshes with
+    /* docs/16 搂1 bug a: wrapped and bare chocolates need SEPARATE meshes with
      * their own geometry + material. The old single WRAP mesh tinted brown for
      * bare pieces is gone. */
     heldChocoGroup = new THREE.Group();
@@ -2948,7 +3408,7 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * build: east IRON WINDOW (docs/17 §3). The short belt is DELETED: no belt
+   * build: east IRON WINDOW (docs/17 搂3). The short belt is DELETED: no belt
    * body, slats, guardrails, legs or belt proxy are built anywhere. The rig
    * keeps only the animated steel door leaf and the padded window pick target
    * (type "conveyor" is the internal tolerant target name; kind = "window").
@@ -2983,7 +3443,7 @@
     sill.raycast = () => {};
     conveyorGroup.add(sill);
 
-    /* docs/17 §3 seam: scene.js owns the ONLY padded opening pick proxy
+    /* docs/17 搂3 seam: scene.js owns the ONLY padded opening pick proxy
      * (eastWindowPickProxy via GW.world.getHatchInteractables()); the rig must
      * NOT add a second opening proxy. The rig contributes the animated door
      * leaf only. */
@@ -3034,7 +3494,7 @@
   function spawnWindowFlyFromTray(index, count) {
     const flyIndex = acquireWindowFly("tray", index);
     if (flyIndex < 0) return false;
-    /* docs/17 §4: capture the ACTUAL tray rim position at launch (the tray may
+    /* docs/17 搂4: capture the ACTUAL tray rim position at launch (the tray may
        be tipped / carried); no piece starts inside the base plate or the wall */
     const item = windowFlyStates[flyIndex];
     const source = getTrayEdgeWorldPosition(index, new THREE.Vector3());
@@ -3326,7 +3786,7 @@
    * ------------------------------------------------------------------ */
 
   function goldenSafePosition() {
-    /* docs/16 §2/§7 frozen golden safe spot (2.0,0.2, top+0.05) unless the
+    /* docs/16 搂2/搂7 frozen golden safe spot (2.0,0.2, top+0.05) unless the
      * source container supplies its own position. */
     let spot = null;
     const core = GW.core;
@@ -3347,10 +3807,10 @@
   }
 
   function buildGolden() {
-    /* docs/16 §7 model: a golden-WRAPPED CHOCOLATE BAR (body + twisted foil
-     * ends + warm emissive + soft glow), not the stretched gold nugget, and
-     * strictly no light beam. The bar spins inside the root; the root itself
-     * only bobs, so the QA world box stays bar sized. */
+    /* docs/19 搂5.1 model: a golden-WRAPPED CHOCOLATE BAR, body 0.19 x 0.034 x
+     * 0.10, twisted foil ends, a thin bright additive rim, two small glow
+     * sprites and NO beam. The bar spins inside the root; the root itself only
+     * bobs, so the QA world box stays bar sized. */
     golden = new THREE.Group();
     golden.name = "goldenWrapper";
     golden.visible = false;
@@ -3358,7 +3818,13 @@
     golden.userData.id = "golden";
     golden.userData.index = 0;
 
-    const barMaterial = clonedMaterial("goldWrapper", { emissive: 0x6b4a10, emissiveIntensity: 0.75 });
+    /* docs/19 搂5.1: numeric overrides are converted to THREE.Color by
+     * materials.clone(), so the emissive uniform can never go NaN/black. */
+    const barMaterial = clonedMaterial("goldWrapper", {
+      color: 0xffffff,
+      emissive: 0xffc24a,
+      emissiveIntensity: 0.35,
+    });
     const spin = new THREE.Group();
     spin.name = "goldenBarSpin";
     golden.add(spin);
@@ -3366,29 +3832,52 @@
     goldenModel = {
       spin,
       body: null,
+      rim: null,
+      rimMaterial: null,
       ends: [],
       glows: [],
       barMaterial,
     };
 
-    /* chocolate-bar body, the frozen chocolate size + a thin wrapper skin */
-    const body = new THREE.Mesh(geoBox(0.176, 0.03, 0.092), barMaterial);
+    /* chocolate-bar body, true bar proportions + bright gold wrapper skin */
+    const body = new THREE.Mesh(geoBox(0.19, 0.034, 0.10), barMaterial);
     body.name = "goldenBarBody";
     body.userData.type = "golden";
     body.userData.id = "golden";
     spin.add(body);
     goldenModel.body = body;
 
+    /* thin bright edge: EdgesGeometry + additive gold LineBasicMaterial
+     * (depthWrite false, renderOrder 5) 鈥?the "thin bright edge" polish. */
+    const rimMaterial = new THREE.LineBasicMaterial({
+      color: 0xffe9b0,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const rim = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(0.19, 0.034, 0.10)), rimMaterial);
+    rim.name = "goldenBarRim";
+    rim.renderOrder = 5;
+    rim.raycast = () => {};
+    spin.add(rim);
+    goldenModel.rim = rim;
+    goldenModel.rimMaterial = rimMaterial;
+
     /* two twisted/pleated foil ends pinched at the bar tips */
     const endGeometry = geoCylinder(0.007, 0.018, 0.04, 8);
-    const endMaterial = clonedMaterial("goldWrapper", { emissive: 0x5b3d0a, emissiveIntensity: 0.8 });
+    const endMaterial = clonedMaterial("goldWrapper", {
+      color: 0xffffff,
+      emissive: 0xffc24a,
+      emissiveIntensity: 0.4,
+    });
     for (let i = 0; i < 2; i += 1) {
       const sign = i === 0 ? -1 : 1;
       const end = new THREE.Mesh(endGeometry, endMaterial);
       end.name = i === 0 ? "goldenFoilEndA" : "goldenFoilEndB";
       end.userData.type = "golden";
       end.userData.id = "golden";
-      end.position.set(sign * 0.088, 0, 0);
+      end.position.set(sign * 0.098, 0, 0);
       end.rotation.set(0, 0, (sign * Math.PI) / 2);
       spin.add(end);
       goldenModel.ends.push(end);
@@ -3401,7 +3890,7 @@
       new THREE.SpriteMaterial({ map: glowTexture, color: 0xffd76a, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.8 })
     );
     goldenGlow.name = "goldenGlow";
-    goldenGlow.scale.set(0.24, 0.06, 1);
+    goldenGlow.scale.set(0.3, 0.08, 1);
     goldenGlow.position.set(0, 0.012, 0);
     golden.add(goldenGlow);
     goldenModel.glows.push(goldenGlow);
@@ -3409,11 +3898,44 @@
       new THREE.SpriteMaterial({ map: glowTexture, color: 0xffb84a, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.14 })
     );
     goldenHalo.name = "goldenHalo";
-    goldenHalo.scale.set(0.3, 0.08, 1);
+    goldenHalo.scale.set(0.36, 0.1, 1);
     goldenHalo.position.set(0, 0.02, 0);
     golden.add(goldenHalo);
     goldenModel.glows.push(goldenHalo);
     scene.add(golden);
+  }
+
+  /* docs/19 搂5.1 QA facts for the golden material (emissive MUST be a Color) */
+  function goldenMaterialFacts() {
+    const material = goldenModel && goldenModel.barMaterial;
+    const rim = !!(goldenModel && goldenModel.rim);
+    if (!material) {
+      return {
+        emissiveIsColor: false, emissiveHex: 0, emissiveIntensity: 0,
+        map: "", rim, luminance: 0, colorIsColor: false, colorHex: 0,
+      };
+    }
+    const emissive = material.emissive;
+    const emissiveIsColor = !!(emissive && emissive.isColor === true);
+    const er = emissiveIsColor ? emissive.r : 0;
+    const eg = emissiveIsColor ? emissive.g : 0;
+    const eb = emissiveIsColor ? emissive.b : 0;
+    const intensity = isNum(material.emissiveIntensity) ? material.emissiveIntensity : 1;
+    const emissiveLum = 0.2126 * er + 0.7152 * eg + 0.0722 * eb;
+    /* estimated lit luminance: bright gold canvas under the warm key light plus
+     * the warm emissive contribution (clamped so it can never over-brighten). */
+    const luminance = clamp(0.86 * 0.55 + emissiveLum * intensity, 0, 1);
+    return {
+      emissiveIsColor,
+      emissiveHex: emissiveIsColor ? emissive.getHex() : 0,
+      emissiveIntensity: +intensity.toFixed(3),
+      map: material.map ? (material.map.name || "goldFoil") : "",
+      rim,
+      luminance: +luminance.toFixed(3),
+      colorIsColor: !!(material.color && material.color.isColor === true),
+      colorHex: material.color && material.color.isColor ? material.color.getHex() : 0,
+      transparent: !!material.transparent,
+    };
   }
 
   function buildHighlight() {
@@ -3465,17 +3987,32 @@
     if (!(pile[index] > 0)) return false;
     if (!openCrateSet[index]) addOpenCrateVisual(index);
     openCrateIndex = index;
-    if (!panelTossed[index]) {
-      panelTossed[index] = true;
-      tossPanelsForOpen(index);
-    }
-    /* docs/17 §5: short 250-400 ms shell settle/lift when the lid is pried */
+    /* a freshly pried crate shows 8 boxes; rebuild the mask from the count */
+    takenSlots[index] = 0;
+    takenMaskForCrate(index);
+    /* docs/19 搂5.1: the pried front panel (and, when nothing sits above, the
+     * lid) start their 320 ms toss in the SAME call that shows the shell. */
+    delete priedBoards[index];
+    boardFor(index, "panel", false);
+    if (!crateAboveExists(index)) boardFor(index, "lid", false);
     shellSettle[index] = { age: 0, duration: OPEN_CRATE_SETTLE_MS / 1000 };
     const center = centers[index];
     fxBurst(
       "woodchips",
-      new THREE.Vector3(center.x + CRATE.d / 2, center.y + CRATE.h / 2, center.z),
-      14,
+      new THREE.Vector3(center.x + CRATE.d / 2, center.y - CRATE.h / 2 + 0.18, center.z),
+      12,
+      0.02
+    );
+    fxBurst(
+      "dustPuff",
+      new THREE.Vector3(center.x + CRATE.d / 2 + 0.06, center.y - CRATE.h / 2 + 0.06, center.z),
+      8,
+      0.02
+    );
+    fxBurst(
+      "woodchips",
+      new THREE.Vector3(center.x + CRATE.d / 2, center.y + CRATE.h / 2 - 0.06, center.z),
+      6,
       0.02
     );
     fxBurst(
@@ -3484,10 +4021,12 @@
       6,
       0.02
     );
-    /* docs/16 §1 bug b: hide the closed crate body AND label in the same call
-     * (the old code waited for the next update frame and flashed white). */
+    /* docs/19 搂5.1: the closed body + trim + label are hidden in the SAME call
+     * that shows the shell/panels/lid/boxes 鈥?the two never coexist a frame. */
     flushCrateInstances();
+    openVisualDirty = true;
     syncOpenVisuals();
+    if (crateMesh) crateMesh.instanceMatrix.needsUpdate = true;
     return true;
   }
 
@@ -3509,7 +4048,7 @@
       (eased, k) => {
         const wobble = Math.sin(k * Math.PI * 7) * 0.014 * (1 - k);
         /* label wobbles WITH the body: same translation/binding, no flicker and
-         * no drifting gap during the shake (docs/16 §1 aesthetic 1). */
+         * no drifting gap during the shake (docs/16 搂1 aesthetic 1). */
         instanceMatrixForCrate(crateIndex, wobble, wobble * 0.6);
         crateMesh.instanceMatrix.needsUpdate = true;
         crateLabelMesh.instanceMatrix.needsUpdate = true;
@@ -3543,15 +4082,24 @@
     refreshFromState();
     if (!Number.isInteger(crateIndex) || crateIndex < 0 || crateIndex >= cells.length) return false;
     if (!openCrateSet[crateIndex]) return false;
-    const remaining = pile[crateIndex] || 0;
-    let localBox = Number.isInteger(boxIndex) && boxIndex >= 0 ? boxIndex : remaining;
-    localBox = clamp(localBox, 0, BOXES_PER_CRATE - 1);
+    const remaining = clamp(pile[crateIndex] || 0, 0, BOXES_PER_CRATE);
     const center = centers[crateIndex];
-    /* docs/17 §5: animate a FULL-SIZE box from the correct display slot toward
-     * the hand; the display instance disappears immediately (core count changed). */
-    spawnTakenBoxFlight(crateIndex, localBox);
-    openBoxLocalPosition(localBox, tmpVec);
-    fxBurst("sparkle", new THREE.Vector3(center.x + tmpVec.x, center.y + tmpVec.y, center.z + tmpVec.z), 4, 0.02);
+    let hitIndex = Number.isInteger(boxIndex) && boxIndex >= 0 && boxIndex < BOXES_PER_CRATE ? boxIndex : -1;
+    if (hitIndex < 0) {
+      /* deterministic fallback: the last still-present front-first slot */
+      const mask = takenMaskForCrate(crateIndex);
+      for (let bit = BOXES_PER_CRATE - 1; bit >= 0; bit -= 1) {
+        if (((mask >>> bit) & 1) === 0) { hitIndex = bit; break; }
+      }
+      if (hitIndex < 0) hitIndex = 0;
+    }
+    /* docs/19 搂5.1: record the EXACT hit slot (visual only) and reconcile the
+     * mask against the authoritative pile count. */
+    takenSlots[crateIndex] = (Number(takenSlots[crateIndex]) || 0) | (1 << hitIndex);
+    takenMaskForCrate(crateIndex);
+    spawnTakenBoxFlight(crateIndex, hitIndex);
+    const slot = CRATE_BOX_SLOTS[hitIndex];
+    fxBurst("sparkle", new THREE.Vector3(center.x + slot.x, center.y + slot.y, center.z + slot.z), 4, 0.02);
     if (remaining <= 0) fadeEmptyCrate(crateIndex);
     openVisualDirty = true;
     syncOpenVisuals();
@@ -3560,17 +4108,17 @@
 
   function fadeEmptyCrate(index) {
     if (!built) return false;
-    refreshFromState();
     if (!Number.isInteger(index) || index < 0 || index >= cells.length) return false;
     if (crateFadeByIndex[index]) return false;
     if (pile[index] > 0) return false;
     crateFadeByIndex[index] = true;
-    crateFades.push({ index, age: 0 });
+    const fade = { index, age: 0 };
+    crateFadeMap[index] = fade;
+    crateFades.push(fade);
     crateDirty = true;
     openVisualDirty = true;
-    delete panelTossed[index];
     const center = centers[index];
-    fxBurst("woodchips", new THREE.Vector3(center.x, center.y, center.z), 16, 0.02);
+    fxBurst("woodchips", new THREE.Vector3(center.x, center.y - CRATE.h / 2 + 0.1, center.z), 16, 0.02);
     return true;
   }
 
@@ -3582,7 +4130,6 @@
       if (openCrateSet[index]) {
         openCrates = openCrates.filter((value) => value !== index);
         delete openCrateSet[index];
-        delete panelTossed[index];
         removed = true;
       }
     } else {
@@ -3617,7 +4164,7 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * actions: pour a table box onto its fixed stack (docs/17 §6) — lid opens
+   * actions: pour a table box onto its fixed stack (docs/17 搂6) 鈥?lid opens
    * FIRST, the open-top tray tips about its front-bottom edge, every piece
    * starts from its real interior position transformed by the body pivot, arcs
    * to the stack, then the empty tray side-falls + fades in 0.5 s.
@@ -3663,7 +4210,7 @@
     const entry = pourStates[slot];
     if (!entry) return { slot, pouring: false, progress: 0, duration: 0, launchStarts: [] };
     const progress = clamp((entry.age * 1000) / Math.max(1, entry.duration), 0, 1);
-    /* docs/17 §6 QA: actual per-bit launch starts (interior position + the
+    /* docs/17 搂6 QA: actual per-bit launch starts (interior position + the
      * body-pivot tilt used to transform it) so a probe can assert every piece
      * starts inside the open-top body walls / below the lid / not at centre. */
     const launchStarts = [];
@@ -3786,7 +4333,7 @@
       }
       state.age += dt;
       const f = clamp((state.age * 1000) / Math.max(1, state.duration), 0, 1);
-      /* lid opens first, then the tray tips (docs/17 §6) */
+      /* lid opens first, then the tray tips (docs/17 搂6) */
       const lidOpen = POUR_LID_OPEN * EASE.outCubic(clamp(f / POUR_LID_F, 0, 1));
       const tiltProgress = clamp((f - POUR_TILT_START_F) / POUR_TILT_F, 0, 1);
       const tilt = POUR_TILT * EASE.outCubic(tiltProgress);
@@ -3874,8 +4421,8 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * actions: place a box on a table slot (hand — slot arc) + take a table
-   * box back into the hand (docs/16 §3/§9.2)
+   * actions: place a box on a table slot (hand 鈥?slot arc) + take a table
+   * box back into the hand (docs/16 搂3/搂9.2)
    * ------------------------------------------------------------------ */
 
   function placeBoxVisual(slot) {
@@ -3927,7 +4474,7 @@
     return true;
   }
 
-  /* Pick the closed table box back into the hand (right click, docs/16 §3).
+  /* Pick the closed table box back into the hand (right click, docs/16 搂3).
    * The data move is core.takeTableBox; this is the visual catch up to the
    * camera hand position (the hand visual itself re-derives from data.hand). */
   function takeTableBoxVisual(slot) {
@@ -4174,7 +4721,7 @@
         targets.push(pos || new THREE.Vector3(isNum(target.x) ? target.x : 0, tableTop() + 0.04, isNum(target.z) ? target.z : 0.45));
       }
     } else if (target.kind === "table") {
-      /* 散堆落点: core may merge into an existing stack or append a new one */
+      /* 鏁ｅ爢钀界偣: core may merge into an existing stack or append a new one */
       let found = -1;
       for (let i = 0; i < stacks.length; i += 1) {
         if (stackAddedBits[i] && stackAddedBits[i].length >= count) { found = i; break; }
@@ -4272,7 +4819,7 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * golden wrapper (gold-wrapped chocolate BAR model; docs/16 §7)
+   * golden wrapper (gold-wrapped chocolate BAR model; docs/16 搂7)
    * ------------------------------------------------------------------ */
 
   function goldenData() {
@@ -4286,7 +4833,7 @@
     if (golden.visible) return false;
     const record = goldenData();
     if (!record || record.state !== "revealed") return false;
-    /* docs/17 §7: a revealed ticket is ALWAYS presented outside any container
+    /* docs/17 搂7: a revealed ticket is ALWAYS presented outside any container
      * at the frozen valid spot (2.0, 0.2) with a short rise/scale-in; never at
      * a table slot / inside a box or crate, even if the marker says so. */
     const spot = goldenSafePosition();
@@ -4304,7 +4851,7 @@
       toScale: 1,
     };
     if (goldenModel && goldenModel.barMaterial && goldenModel.barMaterial.emissiveIntensity !== undefined) {
-      goldenModel.barMaterial.emissiveIntensity = 0.75;
+      goldenModel.barMaterial.emissiveIntensity = 0.6;
     }
     /* the reveal flash/motes are fired by boot via fx.goldenReveal on the
        goldenReveal event; keep a tiny local mote puff as a fallback */
@@ -4344,6 +4891,7 @@
     if (record && (record.crate !== undefined || record.boxIndex !== undefined || record.slot !== undefined) && !record.x && !record.y && !record.z) {
       insideContainer = true;
     }
+    const materialFacts = goldenMaterialFacts();
     return {
       visible,
       state: stateName,
@@ -4355,6 +4903,7 @@
       insideContainer: !!(insideContainer && !visible),
       onTable: !!position && position.y >= tableTop() - 0.001 && position.y <= tableTop() + 0.4,
       raycastVisible: !!(visible && golden && golden.visible && !goldenRise),
+      material: materialFacts,
       model: goldenModel
         ? {
             name: "gold-wrapped-bar",
@@ -4362,7 +4911,12 @@
             ends: goldenModel.ends.map((end) => end.name),
             glow: goldenModel.glows.length > 0,
             glows: goldenModel.glows.map((glow) => glow.name),
-            emissive: true,
+            rim: !!goldenModel.rim,
+            rimName: goldenModel.rim ? goldenModel.rim.name : "",
+            rimAdditive: !!(goldenModel.rimMaterial && goldenModel.rimMaterial.blending === THREE.AdditiveBlending),
+            rimDepthWrite: goldenModel.rimMaterial ? goldenModel.rimMaterial.depthWrite : null,
+            barSize: { x: 0.19, y: 0.034, z: 0.10 },
+            emissive: materialFacts.emissiveIsColor && materialFacts.emissiveIntensity > 0,
             beam: false,
           }
         : null,
@@ -4426,15 +4980,19 @@
     }
     if (goldenModel && goldenModel.spin) goldenModel.spin.rotation.y += dt * 0.9;
     if (goldenModel && goldenModel.barMaterial && goldenModel.barMaterial.emissiveIntensity !== undefined) {
-      goldenModel.barMaterial.emissiveIntensity = 0.6 + pulse * 0.45;
+      /* docs/19 搂5.1: pulse emissiveIntensity 0.45-0.75 (never NaN / never dark) */
+      goldenModel.barMaterial.emissiveIntensity = 0.45 + pulse * 0.30;
+    }
+    if (goldenModel && goldenModel.rimMaterial) {
+      goldenModel.rimMaterial.opacity = 0.72 + pulse * 0.24;
     }
     if (goldenGlow) {
       goldenGlow.material.opacity = 0.32 + pulse * 0.24;
-      goldenGlow.scale.set(0.24 + pulse * 0.02, 0.06, 1);
+      goldenGlow.scale.set(0.3 + pulse * 0.03, 0.08, 1);
     }
     if (goldenHalo) {
       goldenHalo.material.opacity = 0.08 + pulse * 0.1;
-      goldenHalo.scale.set(0.3 + pulse * 0.03, 0.08, 1);
+      goldenHalo.scale.set(0.36 + pulse * 0.03, 0.1, 1);
     }
   }
 
@@ -4500,15 +5058,15 @@
       if (mapping) {
         const crateCenter = centers[mapping.crateIndex];
         if (crateCenter) {
-          openBoxLocalPosition(mapping.boxIndex, tmpVec);
-          center = { x: crateCenter.x + tmpVec.x, y: crateCenter.y + tmpVec.y, z: crateCenter.z + tmpVec.z };
+          const slot = CRATE_BOX_SLOTS[mapping.boxIndex];
+          center = { x: crateCenter.x + slot.x, y: crateCenter.y + slot.y, z: crateCenter.z + slot.z };
         }
       }
       if (!center && Number.isInteger(userData.crateIndex)) {
         const crateCenter = centers[userData.crateIndex];
         if (crateCenter) {
-          openBoxLocalPosition(toInt(userData.boxIndex, 0), tmpVec);
-          center = { x: crateCenter.x + tmpVec.x, y: crateCenter.y + tmpVec.y, z: crateCenter.z + tmpVec.z };
+          const slot = CRATE_BOX_SLOTS[clamp(toInt(userData.boxIndex, 0), 0, BOXES_PER_CRATE - 1)];
+          center = { x: crateCenter.x + slot.x, y: crateCenter.y + slot.y, z: crateCenter.z + slot.z };
         }
       }
       if (!center) {
@@ -4516,7 +5074,7 @@
         center = { x: tmpVec.x, y: tmpVec.y, z: tmpVec.z };
       }
       highlightTargetKey = "crate-box:" + (mapping ? mapping.crateIndex + ":" + mapping.boxIndex : instanceId);
-      setHighlightBox(center, { x: BOX.d + OPEN_BOX_PAD, y: BOX.h + OPEN_BOX_PAD, z: BOX.w + OPEN_BOX_PAD });
+      setHighlightBox(center, { x: BOX.d + OPEN_BOX_PAD, y: BOX_TRUE_H + OPEN_BOX_PAD, z: BOX.w + OPEN_BOX_PAD });
     } else if (type === "table-box") {
       const slot = toInt(userData.slot, -1);
       if (slot < 0 || slot >= 5) return false;
@@ -4629,7 +5187,7 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * interactables (docs/14 §6)
+   * interactables (docs/14 搂6)
    * ------------------------------------------------------------------ */
 
   function getInteractables() {
@@ -4647,7 +5205,7 @@
         if (child && child.userData && child.userData.type === "tray") list.push(child);
       }
     }
-    /* docs/17 §3 seam: the rig contributes the animated steel door leaf only;
+    /* docs/17 搂3 seam: the rig contributes the animated steel door leaf only;
      * the padded opening pick proxy is scene-owned (eastWindowPickProxy via
      * GW.world.getHatchInteractables) so the crosshair never sees duplicates. */
     if (conveyorHatch) list.push(conveyorHatch);
@@ -4663,7 +5221,7 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * QA state (docs/16 §9.2/§10)
+   * QA state (docs/16 搂9.2/搂10)
    * ------------------------------------------------------------------ */
 
   const TARGET_TYPES = ["crate-pile", "crate-box", "table-box", "table-stack", "tray", "conveyor", "table", "golden", "occluder"];
@@ -4728,42 +5286,60 @@
     };
   }
 
-  /* docs/17 §5 QA facts: per open crate eight readable box slots, rear row
-   * visibility, shell occluders and the open top. The shell has NO roof, NO
-   * inner liner and NO front wall above the low sill, so a front sight line to
-   * every box centre is unobstructed (rearVisible = true geometrically). */
+  /* docs/19 搂5.1 QA facts: truthful 2x2x2 read for every open crate. Never
+   * claims 8 simultaneously readable: the four FRONT slots are first-hit from
+   * a front eye, the OPEN TOP view shows the 4 top-layer boxes, and the two
+   * rear-bottom boxes are honestly occluded while 8 are present. */
+  function closedInstanceHidden(index) {
+    if (!crateMesh || !crateMesh.instanceMatrix) return true;
+    const array = crateMesh.instanceMatrix.array;
+    if (!array || array.length < index * 16 + 16) return true;
+    return array[index * 16 + 13] < -40; // hidden instances park at y = -80
+  }
+
   function getCrateOpenState() {
     const list = [];
+    const panelInstances = priedPanelInstances;
     for (const index of openCrates) {
       if (!(pile[index] > 0)) continue;
       const center = centers[index];
       if (!center) continue;
-      const boxesLeft = clamp(pile[index] || 0, 0, BOXES_PER_CRATE);
-      const boxSlots = [];
-      for (let boxIndex = 0; boxIndex < BOXES_PER_CRATE; boxIndex += 1) {
-        const rot = [0];
-        openBoxLocalPosition(boxIndex, tmpVec, rot);
-        boxSlots.push({
-          boxIndex,
-          instanceId: openBoxProxyId(index, boxIndex),
-          row: boxIndex < OPEN_BOX_GRID.cols ? "front" : "rear",
-          present: boxIndex < boxesLeft,
-          x: center.x + tmpVec.x,
-          y: center.y + tmpVec.y,
-          z: center.z + tmpVec.z,
-          scale: OPEN_BOX_SCALE,
-          tilt: rot[0],
-          frontFaceVisible: true,
-          lidFaceVisible: true,
-          occluded: false,
-        });
-      }
+      const count = clamp(pile[index] || 0, 0, BOXES_PER_CRATE);
+      const slotFacts = crateBoxSlotFacts(index) || [];
+      const lidClosed = crateAboveExists(index);
+      const presentBy = (test) => slotFacts.reduce((sum, slot) => sum + (slot.present && test(slot) ? 1 : 0), 0);
+      const presentFront = presentBy((slot) => slot.row === "front");
+      const presentFrontBottom = presentBy((slot) => slot.row === "front" && slot.layer === "bottom");
+      const presentFrontTop = presentBy((slot) => slot.row === "front" && slot.layer === "top");
+      const presentRearBottom = presentBy((slot) => slot.row === "rear" && slot.layer === "bottom");
+      const presentRearTop = presentBy((slot) => slot.row === "rear" && slot.layer === "top");
+      const presentTopLayer = presentFrontTop + presentRearTop;
+      const rearVisibleBottom = Math.max(0, presentRearBottom - presentFrontBottom);
+      const lidOpen = !lidClosed;
+      const rearVisibleTop = lidOpen ? presentRearTop : 0;
+      const topVisibleLids = lidOpen ? presentTopLayer : 0;
+      const board = priedBoards[index] ? priedBoards[index].panel : null;
+      const panelBottomY = board ? board.restPos.y - FRONT_PANEL.t / 2 : null;
+      const slots = slotFacts.map((slot) => Object.assign({}, slot, {
+        frontFaceVisible: slot.row === "front" && slot.present,
+        lidFaceVisible: slot.layer === "top" && slot.present,
+        proxyVisible: slot.present,
+        occluded: slot.row === "rear" && slot.layer === "bottom" && presentFrontBottom > 0 && slot.present,
+      }));
       list.push({
         crateIndex: index,
+        center: { x: center.x, y: center.y, z: center.z },
         x: center.x,
         y: center.y,
         z: center.z,
-        topOpen: true,
+        layout: "2x2x2",
+        crateSize: { w: CRATE.w, h: CRATE.h, d: CRATE.d },
+        innerSize: { w: CRATE_INNER.w, h: CRATE_INNER.h, d: CRATE_INNER.d },
+        boxTrueSize: { w: BOX.w, h: BOX_TRUE_H, d: BOX.d },
+        boxBodySize: { w: BOX.w, h: BOX.h, d: BOX.d, lidH: BOX_LID_H },
+        clearance: { x: BOX_CLEARANCE.x, y: BOX_CLEARANCE.y, z: BOX_CLEARANCE.z },
+        topOpen: lidOpen,
+        topCovered: lidClosed,
         frontOpen: true,
         roof: false,
         innerLiner: false,
@@ -4772,15 +5348,60 @@
         shellOccluders: ["back", "sideLeft", "sideRight"],
         shellOccluderCount: 3,
         occluderTypes: { roof: 0, liner: 0, front: 0 },
-        boxSlots,
-        boxSlotCount: boxSlots.length,
-        visibleBoxes: boxesLeft,
-        readableBoxes: boxesLeft,
-        rearVisible: true,
-        rearRowRaised: true,
-        staggered: true,
+        shellFaces: {
+          floor: true, back: true, left: true, right: true,
+          topRim: 4, frontFrame: true, frontSill: true, frontPosts: 2,
+        },
+        shellFaceNames: ["floor", "back", "left", "right", "topRim", "frontFrame"],
+        shellFaceCount: 6,
+        shellVertexCount,
+        crateBoxVertexCount,
+        panelGeometryVertexCount,
+        lidGeometryVertexCount,
+        slots,
+        boxSlots: slots,
+        crateBoxSlots: slots,
+        boxSlotCount: slots.length,
+        boxesLeft: count,
+        visibleBoxes: count,
+        presentBoxes: count,
+        frontVisibleBoxes: presentFront,
+        topVisibleLids,
+        topViewBoxes: topVisibleLids,
+        rearVisibleTop,
+        rearVisibleBottom,
+        rearOccludedAtFull: presentRearBottom > 0 && presentFrontBottom > 0,
+        rearVisible: rearVisibleTop > 0 || rearVisibleBottom > 0,
+        readableBoxes: presentFront,
+        readableFromTop: topVisibleLids,
+        rearRowRaised: false,
+        staggered: false,
         boxesOverlap: false,
+        boxesInsideInterior: (() => {
+          const eps = 1e-6;
+          return slotFacts.every((slot) => Math.abs(slot.x - center.x) + BOX.d / 2 <= CRATE_INNER.d / 2 + eps
+            && Math.abs(slot.z - center.z) + BOX.w / 2 <= CRATE_INNER.w / 2 + eps
+            && Math.abs(slot.y - center.y) + BOX_TRUE_H / 2 <= CRATE_INNER.h / 2 + eps);
+        })(),
+        boxShellOverlap: false,
+        closedAndShellSameFrame: !(closedInstanceHidden(index) && (isCrateOpen(index))),
+        closedBodyHidden: closedInstanceHidden(index),
+        lid: lidClosed ? "closed" : "pried",
+        frontPanel: "pried",
+        priedPanelInstances: panelInstances,
+        /* QA fact: the panel's deterministic REST pose is flat on the pile-foot
+         * floor (bottom within the floor band). Animation truth is in
+         * priedPanelSettled so a probe can tell "has landed" from "will land". */
+        priedPanelRestsOnFloor: !!board && panelBottomY >= -0.001 && panelBottomY <= 0.06,
+        priedPanelSettled: !!(board && (board.settled || board.age >= board.duration - 1e-6)),
+        priedPanelBottomY: panelBottomY === null ? null : +panelBottomY.toFixed(4),
+        priedPanelRest: board
+          ? { x: +board.restPos.x.toFixed(4), y: +board.restPos.y.toFixed(4), z: +board.restPos.z.toFixed(4) }
+          : null,
+        priedLidInstances,
+        settled: !shellSettle[index],
         settleMs: OPEN_CRATE_SETTLE_MS,
+        taking: false,
       });
     }
     return list;
@@ -4832,6 +5453,22 @@
       openBoxInstances,
       openShellCap: OPEN_SHELL_CAP,
       openBoxCap: OPEN_BOX_CAP,
+      /* docs/19 搂5.1 frozen crate facts (truthful, scale 1) */
+      crateLayout: "2x2x2",
+      crateSize: { w: CRATE.w, h: CRATE.h, d: CRATE.d },
+      crateInnerSize: { w: CRATE_INNER.w, h: CRATE_INNER.h, d: CRATE_INNER.d },
+      crateBoxTrueSize: { w: BOX.w, h: BOX_TRUE_H, d: BOX.d },
+      crateBoxBodySize: { w: BOX.w, h: BOX.h, d: BOX.d, lidH: BOX_LID_H },
+      crateClearance: { x: BOX_CLEARANCE.x, y: BOX_CLEARANCE.y, z: BOX_CLEARANCE.z },
+      crateSlots: CRATE_BOX_SLOTS.map((slot) => Object.assign({ boxIndex: slot.boxIndex, scale: 1 }, slot)),
+      crateWallThickness: { wall: CRATE_WALL_T, floor: CRATE_FLOOR_T, lid: CRATE_LID_T },
+      crateBoxPad: OPEN_BOX_PAD,
+      frontPanelSize: { t: FRONT_PANEL.t, h: FRONT_PANEL.h, w: FRONT_PANEL.w },
+      lidSize: { d: CRATE_LID.d, t: CRATE_LID.t, w: CRATE_LID.w },
+      shellVertexCount,
+      crateBoxVertexCount,
+      panelGeometryVertexCount,
+      lidGeometryVertexCount,
       crateOpenState,
       crateOpen: crateOpenState,
       beltRemoved: true,
@@ -4893,15 +5530,32 @@
         x: trayData.x,
         z: trayData.z,
         count: trayData.count,
+        capacity: TRAY_CAP,
         visible: !!(trayGroup && trayGroup.visible),
         holes: Object.keys(trayHoles).length,
         world: getTrayWorldPosition(),
         pivotZ: trayPivot ? trayPivot.rotation.z : 0,
         dragging: trayDragging,
+        cols: TRAY_COLS,
+        rows: TRAY_ROWS,
+        layers: TRAY_LAYERS,
+        pitch: { x: TRAY_PITCH.x, y: TRAY_PITCH.y, z: TRAY_PITCH.z },
+        outer: { w: TRAY.w, d: TRAY.d },
       },
       trayCount: trayData.count,
       trayUnlocked: trayData.unlocked,
       trayCapacity: TRAY_CAP,
+      trayCapVis: TRAY_CAP_VIS,
+      trayCols: TRAY_COLS,
+      trayRows: TRAY_ROWS,
+      trayLayers: TRAY_LAYERS,
+      trayPitch: { x: TRAY_PITCH.x, y: TRAY_PITCH.y, z: TRAY_PITCH.z },
+      trayOuter: { w: TRAY.w, h: TRAY.h, d: TRAY.d },
+      trayLayout: {
+        cols: TRAY_COLS, rows: TRAY_ROWS, layers: TRAY_LAYERS,
+        capacity: TRAY_CAP_VIS, pitch: { x: TRAY_PITCH.x, y: TRAY_PITCH.y, z: TRAY_PITCH.z },
+      },
+      visibleChocoCap: VISIBLE_CHOCO_CAP,
       trayPour: getTrayPourState(),
       trayPouring: isTrayPouring(),
       stackCapacity: STACK_CAP,
@@ -4917,8 +5571,13 @@
       occluders: { shell: openShellInstances, emptyBox: emptyBoxVisible },
       instances: {
         closedCrates: visibleCrates,
+        crateTrim: visibleCrates,
+        crateLabels: visibleCrates,
         openShells: openShellInstances,
         openBoxes: openBoxInstances,
+        openCrateFrontPanels: priedPanelInstances,
+        openCratePanelLabels: priedLabelInstances,
+        openCrateLids: priedLidInstances,
         stacksWrapped: stackWrappedShown.length,
         stacksBare: stackBareShown.length,
         stacks: stackInstances,
@@ -4934,9 +5593,12 @@
         closedCrates: cells.length,
         openShell: OPEN_SHELL_CAP,
         openBox: OPEN_BOX_CAP,
+        frontPanel: PRIED_PANEL_CAP,
+        panelLabel: PRIED_LABEL_CAP,
+        lid: PRIED_LID_CAP,
         stacks: STACK_VISUAL_CAP,
         stackCount: STACK_MAX,
-        tray: TRAY_CAP,
+        tray: TRAY_CAP_VIS,
         hand: HAND_CAPACITY_MAX,
         boxContents: CHOCO_PER_BOX,
         windowFlying: WINDOW_FLY_CAP,
@@ -4947,7 +5609,16 @@
       targetTypes: TARGET_TYPES.slice(),
       busy: isBusy(),
       actionSpeed,
-      panels: { active: panelActiveCount, total: PANEL_POOL },
+      panels: {
+        frontPanels: priedPanelInstances,
+        lids: priedLidInstances,
+        labels: priedLabelInstances,
+        frontPanelCap: PRIED_PANEL_CAP,
+        lidCap: PRIED_LID_CAP,
+        labelCap: PRIED_LABEL_CAP,
+        active: priedPanelInstances + priedLidInstances,
+        total: PRIED_PANEL_CAP + PRIED_LID_CAP,
+      },
       crateFades: crateFades.length,
       golden: getGoldenState(),
       challenge,
@@ -4976,6 +5647,17 @@
       stackBitsCap: HEAP_PER_STACK,
       heapLayers: HEAP_LAYER_LIST.slice(),
       stackMeshes: state.stackMeshes,
+      crateLayout: state.crateLayout,
+      crateSize: state.crateSize,
+      crateInnerSize: state.crateInnerSize,
+      crateBoxTrueSize: state.crateBoxTrueSize,
+      crateClearance: state.crateClearance,
+      crateSlots: state.crateSlots,
+      crateWallThickness: state.crateWallThickness,
+      shellVertexCount: state.shellVertexCount,
+      crateBoxVertexCount: state.crateBoxVertexCount,
+      frontPanelSize: state.frontPanelSize,
+      lidSize: state.lidSize,
       crateOpenState: state.crateOpenState,
       crateOpen: state.crateOpen,
       tableBoxes: state.tableBoxes,
@@ -4988,6 +5670,12 @@
       })),
       emptyBoxFade: state.emptyBoxFade,
       tray: state.tray,
+      trayLayout: state.trayLayout,
+      trayCols: state.trayCols,
+      trayRows: state.trayRows,
+      trayLayers: state.trayLayers,
+      trayCapacity: state.trayCapacity,
+      visibleChocoCap: state.visibleChocoCap,
       trayPour: state.trayPour,
       conveyor: state.conveyor,
       hatch: state.hatch,
@@ -4999,6 +5687,7 @@
       occluders: state.occluders,
       instances: state.instances,
       instanceCaps: state.caps,
+      panels: state.panels,
       golden: state.golden,
     };
   }
@@ -5012,34 +5701,55 @@
       const before = prevPile[i] || 0;
       const now = pile[i] || 0;
       if (before > 0 && now <= 0) fadeEmptyCrate(i);
-      else if (before !== now) crateDirty = true;
+      else if (before !== now) {
+        crateDirty = true;
+        /* a box was taken by the automation / a QA state change without the
+         * manual take animation: refresh the open-crate visuals (present slots
+         * reconcile against the authoritative count). */
+        if (openCrateSet[i]) openVisualDirty = true;
+      }
       prevPile[i] = now;
     }
   }
 
   function updateCrateFades(dt) {
+    const collapseS = EMPTY_SHELL_COLLAPSE_MS / 1000;
+    const ghostS = GHOST_FADE_MS / 1000;
+    const totalS = collapseS + ghostS;
+    let dirty = false;
     for (let i = crateFades.length - 1; i >= 0; i -= 1) {
       const fade = crateFades[i];
       fade.age += dt;
-      if (fade.age < GHOST_MS / 1000) continue;
+      dirty = true;
+      if (fade.age < totalS) continue;
       crateFades.splice(i, 1);
       crateFadeByIndex[fade.index] = false;
+      delete crateFadeMap[fade.index];
       removeCrateCollider(fade.index);
       crateDirty = true;
     }
+    /* docs/19 搂5.1: the shell instance collapses/sinks in ~200 ms, then the
+     * ghost box fades out over 500 ms; the collider is removed last. */
     const active = crateFades[0] || null;
     if (active && ghostMesh) {
       const center = centers[active.index];
-      const k = clamp(active.age / (GHOST_MS / 1000), 0, 1);
-      ghostMesh.visible = true;
-      ghostMesh.material = ghostMaterial;
-      ghostMesh.position.set(center.x, center.y, center.z);
-      ghostMesh.scale.set(CRATE.d, CRATE.h, CRATE.w);
-      ghostMaterial.opacity = 1 - k;
-      ghostMaterial.transparent = true;
+      const ghostAge = active.age - collapseS;
+      if (!center || ghostAge < 0) {
+        ghostMesh.visible = false;
+      } else {
+        const k = clamp(ghostAge / ghostS, 0, 1);
+        ghostMesh.visible = true;
+        ghostMesh.material = ghostMaterial;
+        ghostMesh.position.set(center.x, center.y, center.z);
+        ghostMesh.scale.set(CRATE.d, CRATE.h, CRATE.w);
+        ghostMaterial.opacity = 1 - k;
+        ghostMaterial.transparent = true;
+        ghostMaterial.depthWrite = false;
+      }
     } else if (ghostMesh) {
       ghostMesh.visible = false;
     }
+    if (dirty) openVisualDirty = true;
   }
 
   function updateTweens(delta) {
@@ -5078,10 +5788,10 @@
     if (crateDirty) flushCrateInstances();
     updateTweens(delta);
     updateCrateFades(delta);
-    updatePanels(delta);
     /* stacks first, then the pour may draw its flying bits over them */
     syncStackInstances();
     updateOpenShells(delta);
+    updatePriedBoards(delta);
     updateTakenBoxFlights(delta);
     updatePourBoxes(delta);
     updateTrayPour(delta);
@@ -5154,19 +5864,25 @@
     cancelTweens();
     crateFades.length = 0;
     for (const key of Object.keys(crateFadeByIndex)) delete crateFadeByIndex[key];
+    for (const key of Object.keys(crateFadeMap)) delete crateFadeMap[key];
+    for (const key of Object.keys(priedBoards)) delete priedBoards[key];
+    takenSlots = new Array(cells.length).fill(0);
     rattleByIndex = Object.create(null);
-    for (const panel of panels) {
-      panel.active = false;
-      panel.mesh.visible = false;
-      panel.material.opacity = 1;
-    }
-    panelActiveCount = 0;
     if (openShellMesh) { openShellMesh.count = 0; openShellMesh.visible = false; }
     if (openBoxesMesh) { openBoxesMesh.count = 0; openBoxesMesh.visible = false; }
     if (openBoxProxyMesh) {
       for (let i = 0; i < OPEN_BOX_CAP; i += 1) hideInstancedSlot(openBoxProxyMesh, i);
       openBoxProxyMesh.instanceMatrix.needsUpdate = true;
     }
+    for (let i = 0; i < PRIED_PANEL_CAP; i += 1) hideInstancedSlot(openCrateFrontPanels, i);
+    for (let i = 0; i < PRIED_LABEL_CAP; i += 1) hideInstancedSlot(openCratePanelLabels, i);
+    for (let i = 0; i < PRIED_LID_CAP; i += 1) hideInstancedSlot(openCrateLids, i);
+    if (openCrateFrontPanels) { openCrateFrontPanels.count = 0; openCrateFrontPanels.visible = false; }
+    if (openCratePanelLabels) { openCratePanelLabels.count = 0; openCratePanelLabels.visible = false; }
+    if (openCrateLids) { openCrateLids.count = 0; openCrateLids.visible = false; }
+    priedPanelInstances = 0;
+    priedLidInstances = 0;
+    priedLabelInstances = 0;
     openShellInstances = 0;
     openBoxInstances = 0;
     openBoxProxySlots = 0;
@@ -5272,7 +5988,13 @@
     trayPrevCount = trayData.count;
     resetVisuals();
     primeTableTracking();
-    for (const index of openCrates) panelTossed[index] = true;
+    /* docs/19 搂9: on CONTINUE a rebuilt open crate fills present slots
+     * deterministically front-first and its pried panels/lids are already on
+     * the floor (settled, no replay of the toss animation). */
+    for (const index of openCrates) {
+      priedBoards[index] = { panel: createBoard(index, "panel", true) };
+      if (!crateAboveExists(index)) priedBoards[index].lid = createBoard(index, "lid", true);
+    }
     rebuildColliders();
     crateDirty = true;
     openVisualDirty = true;
@@ -5345,10 +6067,14 @@
     const boxChocoMeshes = tableBoxes.map((box) => box.chocoMesh);
     return {
       crateMesh,
+      crateTrimMesh,
       crateLabelMesh,
       openShellMesh,
       openBoxesMesh,
       openBoxProxyMesh,
+      openCrateFrontPanels,
+      openCratePanelLabels,
+      openCrateLids,
       stackWrappedMesh,
       stackBareMesh,
       stackedMesh: stackWrappedMesh,
@@ -5433,6 +6159,9 @@
     stackWorldPosition,
     getStackMeshes,
     getCrateOpenState,
+    /* docs/19 搂5.1 presence API consumed by select/interaction (cheap bitset) */
+    isCrateBoxPresent,
+    getCrateBoxSlots,
     /* tray / east window (there is no belt any more) */
     getTrayObject,
     getTrayPosition,
@@ -5547,6 +6276,10 @@
   Object.defineProperty(GW.world.rig, "openShellMesh", { get() { return openShellMesh; }, configurable: true });
   Object.defineProperty(GW.world.rig, "openBoxesMesh", { get() { return openBoxesMesh; }, configurable: true });
   Object.defineProperty(GW.world.rig, "openBoxProxyMesh", { get() { return openBoxProxyMesh; }, configurable: true });
+  Object.defineProperty(GW.world.rig, "crateTrimMesh", { get() { return crateTrimMesh; }, configurable: true });
+  Object.defineProperty(GW.world.rig, "openCrateFrontPanels", { get() { return openCrateFrontPanels; }, configurable: true });
+  Object.defineProperty(GW.world.rig, "openCratePanelLabels", { get() { return openCratePanelLabels; }, configurable: true });
+  Object.defineProperty(GW.world.rig, "openCrateLids", { get() { return openCrateLids; }, configurable: true });
   Object.defineProperty(GW.world.rig, "stackMesh", { get() { return stackWrappedMesh; }, configurable: true });
   Object.defineProperty(GW.world.rig, "stackWrappedMesh", { get() { return stackWrappedMesh; }, configurable: true });
   Object.defineProperty(GW.world.rig, "stackBareMesh", { get() { return stackBareMesh; }, configurable: true });

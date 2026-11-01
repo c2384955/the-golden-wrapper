@@ -1044,6 +1044,13 @@ function newStack(slot, count, wrapped, x, z, seed) {
   };
 }
 
+/* Shared camera for the handheld-detector audit pose: the world camera and the
+ * render camera must agree because the detector follows the world camera. */
+const DETECTOR_HAND_CAM = {
+  position: [2.75, 1.6, -0.55],
+  target: [-1.05, 0.6, -1.7],
+};
+
 /* Each QA spec returns { state, script, note }.  The script is executed after
  * world.reset + rig.reset + magic.reset; frames steps call world.update so the
  * real rig/magic/fx animation code advances.  Everything is tolerant: a
@@ -1053,12 +1060,50 @@ function buildQa(name) {
   const state = baseState();
   const script = [];
   let note = "";
-  if (qa === "open-crate" || qa === "crate") {
+  if (qa === "open-crate" || qa === "crate" || qa === "crate-2x2x2" || qa === "crate-top") {
     const pile = fullPile(8);
     pile[0] = 8;
     applyData(state, { pile, openCrates: [0], challenge: 1, nodes: [] });
-    note = "crate 0 opened in data (shell + inner boxes)";
+    note = "crate 0 opened in data (true 2x2x2 shell + 8 full-size boxes + pried panels)";
     script.push({ frames: 42 });
+  } else if (qa === "tray-72") {
+    applyData(state, {
+      nodes: ["t1-tray", "t1-stack1"], challenge: 2, hand: [],
+      tray: { x: trayHome.x, z: trayHome.z, chocolates: 72 },
+      stacks: [],
+    });
+    note = "recycle tray full at 72 (6 x 4 x 3) bare chocolates";
+    script.push({ frames: 4 });
+  } else if (qa === "detector-hand") {
+    applyData(state, {
+      challenge: 3,
+      nodes: ["t1-tray", "t3-detector"],
+      foil: 400,
+      elapsedMs: 140000,
+      hand: [],
+      stacks: [],
+      table: emptyTable(),
+      tray: { x: trayHome.x, z: trayHome.z, chocolates: 6 },
+      openCrates: [0],
+      golden: { mode: "detector", state: "hidden", source: "detector", crate: 0, boxIndex: 7 },
+    });
+    note = "handheld foil detector carried at the camera, needle locked to a hidden golden marker";
+    script.push({ frames: 2 });
+    script.push({
+      call: (current) => {
+        const cam = world && world.camera;
+        if (cam && cam.position) {
+          cam.position.set(DETECTOR_HAND_CAM.position[0], DETECTOR_HAND_CAM.position[1], DETECTOR_HAND_CAM.position[2]);
+          if (typeof cam.lookAt === "function") cam.lookAt(DETECTOR_HAND_CAM.target[0], DETECTOR_HAND_CAM.target[1], DETECTOR_HAND_CAM.target[2]);
+          if (typeof cam.updateMatrixWorld === "function") cam.updateMatrixWorld(true);
+        }
+        safe(() => (magic && typeof magic.setDetectorCarry === "function" ? magic.setDetectorCarry(current, true) : false), false);
+        safe(() => (magic && typeof magic.update === "function" ? magic.update(1 / 60, current, []) : false), false);
+      },
+    });
+    // 24 frames = 0.4 s: settles the 240 ms carry lift so the audit pose shows
+    // the handheld detector at rest, not mid-flight.
+    script.push({ frames: 24 });
   } else if (qa === "table-box") {
     const table = emptyTable();
     table[2] = { chocolates: 60, open: false };
@@ -1182,13 +1227,46 @@ const pourPoint = (() => {
 })();
 const POSES = {
   /* Open crate 0 (south end of the pile) seen from the room side and above so
-   * the open shell and the eight inner chocolate boxes are readable. */
+   * the complete open frame, the pried panels and the eight full-size 2x2x2
+   * boxes are readable. */
   pile: {
     qa: "open-crate",
     camera: {
-      position: [pileOrigin.x + 1.56, 1.8, pileOrigin.z + 0.85],
+      position: [pileOrigin.x + 1.60, 1.90, pileOrigin.z + 0.95],
+      target: [pileOrigin.x + 0.05, 0.45, pileOrigin.z + 0.05],
+    },
+  },
+  "crate-front": {
+    qa: "crate-2x2x2",
+    camera: {
+      position: [pileOrigin.x + 1.45, 1.55, pileOrigin.z + 1.05],
+      target: [pileOrigin.x + 0.10, 0.45, pileOrigin.z + 0.05],
+    },
+  },
+  "crate-corner": {
+    qa: "crate-2x2x2",
+    camera: {
+      position: [pileOrigin.x + 1.25, 1.75, pileOrigin.z + 1.55],
+      target: [pileOrigin.x + 0.05, 0.42, pileOrigin.z + 0.05],
+    },
+  },
+  "crate-top": {
+    qa: "crate-top",
+    camera: {
+      position: [pileOrigin.x + 0.55, 2.35, pileOrigin.z + 0.65],
       target: [pileOrigin.x + 0.02, 0.42, pileOrigin.z],
     },
+  },
+  "tray-72": {
+    qa: "tray-72",
+    camera: {
+      position: [trayHome.x - 0.65, 1.50, trayHome.z - 0.95],
+      target: [trayHome.x, 1.0, trayHome.z],
+    },
+  },
+  "detector-hand": {
+    qa: "detector-hand",
+    camera: DETECTOR_HAND_CAM,
   },
   /* Closed 60-chocolate table box at a work slot. */
   table: {

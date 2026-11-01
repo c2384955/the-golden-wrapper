@@ -119,7 +119,7 @@
         { x: 1.55, z: 0.95 },
       ],
       pileOffset: { z: -0.5 },
-      tray: { x: 3.35, z: 0.45, capacity: 24 },
+      tray: { x: 3.35, z: 0.45, capacity: 72 },
     },
     conveyor: {
       belt: { minX: 6.3, maxX: 7.5, width: 0.56, topY: 0.98 },
@@ -133,7 +133,7 @@
     interact: { range: 2.6, raycastEveryNFrames: 2, dragInset: 0.06 },
     hand: { baseCapacity: 1, stackBonuses: [1, 3, 5], capacityMax: 6 },
     stacks: { maxFree: 8, capacity: 60, mergeRadius: 0.4 },
-    tray: { capacity: 24 },
+    tray: { capacity: 72 },
     pile: { origin: { x: -5.505, z: -3.0 }, gap: 0.01 },
     spawn: { x: 0.9, z: -1.9, yaw: Math.PI, pitch: -0.06 },
     window: { x: -4.2, y: 3.0, width: 4.4, height: 2.8 },
@@ -2148,7 +2148,7 @@
     const beltColliders = colliders.filter((collider) => collider && collider.kind === "belt");
     const windowTarget = windowTargetQA();
     return {
-      version: "v0.7.5",
+      version: "v0.7.6",
       /* v0.7.5 (docs/17 §3): the east cargo belt is DELETED and the east iron
        * window is the direct recycle pick target. */
       beltRemoved: true,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Golden Wrapper - browser-free scene probe (v0.7.5).
+"""The Golden Wrapper - browser-free scene probe (v0.7.6).
 
 Runs a Node harness that loads the REAL three.js r158 build from
 ``.tmp/vendor/three.inline.js`` plus the REAL ``src/world/materials.js``,
@@ -18,14 +18,16 @@ Two modes:
     records facts (and exits non-zero only if the harness cannot load at all).
 
 default
-    Assert the post-fix facts frozen in docs/16-v0.7.4-contract.md §10:
-    woodCrate shell map + no white/grey faces, closed crate+label hidden
-    immediately, wrapped/bare hand meshes + ``visibleMesh``, bare stack
+    Assert the post-fix facts frozen in docs/19-v0.7.6-contract.md §7 (true
+    2x2x2 crate / crate_visibility / crate_take_animation / tray_72 /
+    detector_hand / golden_bright) on top of the still-frozen v0.7.4/v0.7.5
+    scene facts: woodCrate shell map + no white/grey faces, closed crate+label
+    hidden immediately, wrapped/bare hand meshes + ``visibleMesh``, bare stack
     material, rattle label sync, chocolate-box hinge/liner/60 contents/no
     separation/no table penetration, empty-box 0.4-0.6 s fade + occluder
-    removed, table 7.4 / short belt 6.3-7.5 / no alley / hatch mask, golden and
-    detector models.  Writes ``.tmp/qa/scene-probe-after.txt`` and exits
-    non-zero on any failed check.
+    removed, table 7.4 / no belt / no alley / hatch mask, golden and detector
+    models.  Writes ``.tmp/qa/scene-probe-after.txt`` and exits non-zero on any
+    failed check.
 
 Usage:
     python tools/scene_probe.py --audit
@@ -798,6 +800,7 @@ function materialInfo(material) {
     name: material.name || "",
     type: material.type || "",
     hasMap: !!map,
+    mapName: map ? (map.name || "") : null,
     mapImage: map && map.image
       ? { width: Math.round(Number(map.image.width) || 0), height: Math.round(Number(map.image.height) || 0) }
       : null,
@@ -805,11 +808,145 @@ function materialInfo(material) {
     vertexColors: !!material.vertexColors,
     transparent: !!material.transparent,
     opacity: isNum(material.opacity) ? material.opacity : 1,
+    side: isNum(material.side) ? material.side : null,
     emissive: material.emissive && typeof material.emissive.getHexString === "function"
       ? "#" + material.emissive.getHexString()
       : null,
+    emissiveIsColor: !!(material.emissive && material.emissive.isColor === true),
+    emissiveHex: material.emissive && material.emissive.isColor === true
+      ? material.emissive.getHex() : null,
+    emissiveIntensity: isNum(material.emissiveIntensity) ? material.emissiveIntensity : null,
     blending: material.blending,
+    depthWrite: material.depthWrite !== false,
   };
+}
+/* docs/19 §5.1: the custom crate geometries are non-indexed quads built by
+ * addQuad/addBoxQuads with explicit outward normals.  FrontSide materials only
+ * render a triangle whose geometric winding (cross product) agrees with the
+ * stored normal, so this stats helper checks BOTH the 6 outward axis normals and
+ * that every triangle winds the same way as its stored normal. */
+function geometryNormalStats(geometry) {
+  const position = geometry && geometry.attributes ? geometry.attributes.position : null;
+  const normal = geometry && geometry.attributes ? geometry.attributes.normal : null;
+  if (!position || !normal || !position.array || !normal.array) return null;
+  const p = position.array;
+  const n = normal.array;
+  const unique = Object.create(null);
+  const stats = {
+    triangles: 0, uniqueNormals: 0, normalKeys: [], nan: 0, windingMismatch: 0,
+    axes: { x: { neg: false, pos: false }, y: { neg: false, pos: false }, z: { neg: false, pos: false } },
+  };
+  for (let i = 0; i + 8 < p.length; i += 9) {
+    stats.triangles += 1;
+    const ax = p[i], ay = p[i + 1], az = p[i + 2];
+    const bx = p[i + 3], by = p[i + 4], bz = p[i + 5];
+    const cx = p[i + 6], cy = p[i + 7], cz = p[i + 8];
+    const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+    const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+    let nx = e1y * e2z - e1z * e2y;
+    let ny = e1z * e2x - e1x * e2z;
+    let nz = e1x * e2y - e1y * e2x;
+    const length = Math.hypot(nx, ny, nz) || 1;
+    nx /= length; ny /= length; nz /= length;
+    const sx = n[i], sy = n[i + 1], sz = n[i + 2];
+    if (!isNum(sx) || !isNum(sy) || !isNum(sz)) stats.nan += 1;
+    if (nx * sx + ny * sy + nz * sz < 0.99) stats.windingMismatch += 1;
+    const key = [Math.round(sx * 1000), Math.round(sy * 1000), Math.round(sz * 1000)].join(",");
+    unique[key] = true;
+    if (Math.abs(sx) > 0.999) stats.axes.x[sx > 0 ? "pos" : "neg"] = true;
+    if (Math.abs(sy) > 0.999) stats.axes.y[sy > 0 ? "pos" : "neg"] = true;
+    if (Math.abs(sz) > 0.999) stats.axes.z[sz > 0 ? "pos" : "neg"] = true;
+  }
+  stats.uniqueNormals = Object.keys(unique).length;
+  stats.normalKeys = Object.keys(unique).sort();
+  return stats;
+}
+function hasAllSixAxes(stats) {
+  return !!stats && stats.axes.x.neg && stats.axes.x.pos
+    && stats.axes.y.neg && stats.axes.y.pos
+    && stats.axes.z.neg && stats.axes.z.pos;
+}
+/* Real-three first-hit helper: casts from `eye` at `target` through the given
+ * objects and returns the first intersection (name/instanceId/distance). */
+function raycastFirst(objects, eye, target) {
+  if (!THREE || !world || !world.scene) return null;
+  world.scene.updateMatrixWorld(true);
+  const raycaster = new THREE.Raycaster();
+  const direction = new THREE.Vector3(
+    Number(target.x) - Number(eye.x),
+    Number(target.y) - Number(eye.y),
+    Number(target.z) - Number(eye.z)
+  );
+  if (direction.lengthSq() === 0) return null;
+  direction.normalize();
+  raycaster.set(new THREE.Vector3(Number(eye.x), Number(eye.y), Number(eye.z)), direction);
+  const hits = raycaster.intersectObjects((objects || []).filter(Boolean), false);
+  if (!hits.length) return null;
+  const first = hits[0];
+  return {
+    name: objectName(first.object),
+    instanceId: first.instanceId === undefined ? null : first.instanceId,
+    distance: round3(first.distance),
+    hitCount: hits.length,
+  };
+}
+function raycastFirstIs(objects, eye, target, name, instanceId, label) {
+  const hit = raycastFirst(objects, eye, target);
+  const matched = !!hit && hit.name === name && hit.instanceId === instanceId;
+  return ok(matched, label, { hit, expected: { name, instanceId } });
+}
+function projectNdcCorner(point) {
+  if (!isNum(point.x) || !isNum(point.y) || !isNum(point.z)) return null;
+  const vector = new THREE.Vector3(point.x, point.y, point.z);
+  vector.project(world.camera);
+  return { x: round3(vector.x), y: round3(vector.y), z: round3(vector.z) };
+}
+function objectNdcBounds(object) {
+  if (!object) return null;
+  world.scene.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(object);
+  if (!box || box.isEmpty()) return null;
+  const corners = [];
+  for (const x of [box.min.x, box.max.x]) {
+    for (const y of [box.min.y, box.max.y]) {
+      for (const z of [box.min.z, box.max.z]) corners.push(projectNdcCorner({ x, y, z }));
+    }
+  }
+  const xs = corners.map((corner) => corner.x);
+  const ys = corners.map((corner) => corner.y);
+  return {
+    minX: round3(Math.min.apply(null, xs)), maxX: round3(Math.max.apply(null, xs)),
+    minY: round3(Math.min.apply(null, ys)), maxY: round3(Math.max.apply(null, ys)),
+    corners,
+  };
+}
+/* Exact projected bounds of the object's actual vertices (an axis-aligned box
+ * over-estimates the near corners of a torus/ring, so the frame-fit test must
+ * project real vertices). */
+function objectNdcVertexBounds(object) {
+  if (!object || !THREE || !world || !world.camera) return null;
+  world.scene.updateMatrixWorld(true);
+  const geometry = object.geometry;
+  const position = geometry && geometry.attributes ? geometry.attributes.position : null;
+  if (!position || !position.array || !object.matrixWorld) return null;
+  const point = new THREE.Vector3();
+  const bounds = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity, vertices: 0, behind: 0 };
+  for (let i = 0; i + 2 < position.array.length; i += 3) {
+    point.set(position.array[i], position.array[i + 1], position.array[i + 2]);
+    point.applyMatrix4(object.matrixWorld);
+    const ndc = projectNdcCorner({ x: point.x, y: point.y, z: point.z });
+    if (!ndc) continue;
+    bounds.vertices += 1;
+    if (ndc.z < -1 || ndc.z > 1) bounds.behind += 1;
+    bounds.minX = Math.min(bounds.minX, ndc.x);
+    bounds.maxX = Math.max(bounds.maxX, ndc.x);
+    bounds.minY = Math.min(bounds.minY, ndc.y);
+    bounds.maxY = Math.max(bounds.maxY, ndc.y);
+  }
+  if (!bounds.vertices) return null;
+  bounds.minX = round3(bounds.minX); bounds.maxX = round3(bounds.maxX);
+  bounds.minY = round3(bounds.minY); bounds.maxY = round3(bounds.maxY);
+  return bounds;
 }
 function geometrySize(geometry) {
   if (!geometry) return null;
@@ -997,6 +1134,26 @@ function exposedCrateIndex() {
   if (list.length) return Number(list[0]);
   for (let i = 0; i < 50; i += 1) {
     if (state.data.pile && state.data.pile[i] > 0) return i;
+  }
+  return -1;
+}
+/* core cell model helpers (docs/19 §4 pile layout): a "covered" crate has a
+ * real crate directly above it, so its pried lid must stay CLOSED as support. */
+function pileCells() {
+  return safe(() => (core.pile && typeof core.pile.cells === "function" ? core.pile.cells() : null), null) || [];
+}
+function cellCenterOf(cell) {
+  return safe(() => (core.pile && typeof core.pile.cellCenter === "function"
+    ? core.pile.cellCenter(cell) : null), null);
+}
+function coveredCrateIndex() {
+  const cells = pileCells();
+  const lookup = new Map();
+  for (const cell of cells) lookup.set(cell.t + "," + cell.r + "," + cell.c, cell);
+  for (const cell of cells) {
+    const above = lookup.get((cell.t + 1) + "," + cell.r + "," + cell.c);
+    if (!above) continue;
+    if (state && state.data && state.data.pile && state.data.pile[above.i] > 0) return Number(cell.i);
   }
   return -1;
 }
@@ -1700,13 +1857,17 @@ function collectAssertions() {
   });
 
   group("open_shell_wood", () => {
-  viewReset({});
-  const openIndex = exposedCrateIndex();
-  openCratePersisted(openIndex);
-  const meshes = getPileMeshes();
-  const shell = meshes.openShellMesh || null;
-  const earlyShell = instanceMatrixInfo(shell, 0);
-  step(1);
+    /* docs/19 §5.1: the open crate is a COMPLETE solid timber frame (floor +
+     * full-height back/left/right walls + 4 top rim rails + front frame: low sill
+     * + 2 corner posts + front top rail = 11 pieces). The old 85-quad slatted
+     * shell + 0.9->1 scale pop are gone; the settle is a 0.14 m lift + wobble. */
+    viewReset({});
+    const openIndex = exposedCrateIndex();
+    openCratePersisted(openIndex);
+    const meshes = getPileMeshes();
+    const shell = meshes.openShellMesh || null;
+    const earlyShell = instanceMatrixInfo(shell, 0);
+    step(1);
     ok(!!shell, "open-shell InstancedMesh exists");
     const info = meshInfo(shell);
     ok(!!(shell && shell.material && shell.material.map), "open shell material has a texture map (woodCrate, not null)",
@@ -1723,8 +1884,6 @@ function collectAssertions() {
       { sameImage, sameSize, woodCrate: woodCrate && woodCrate.image ? { w: woodCrate.image.width, h: woodCrate.image.height } : null });
     const stats = vertexColorStats(shell);
     const geometry = shell && shell.geometry;
-    const hasMap = !!(shell && shell.material && shell.material.map);
-    ok(hasMap, "open shell material carries a paint map", { material: info && info.material });
     ok(stats.count === 0 || stats.pureWhite === 0,
       "no pure-white shell vertex colours (outer wood faces are warm off-white)",
       { pureWhite: stats.pureWhite, count: stats.count, samples: stats.samples });
@@ -1739,9 +1898,25 @@ function collectAssertions() {
       { hasUV: !!(geometry && geometry.attributes && geometry.attributes.uv) });
     const shellVertexCount = geometry && geometry.attributes && geometry.attributes.position
       ? geometry.attributes.position.count : 0;
-    eq(shellVertexCount, 510, "open shell is the 85-quad slatted pried crate (510 vertices)");
     ok(shellVertexCount > 0 && shellVertexCount % 6 === 0,
       "open-shell geometry is built from complete quads", { shellVertexCount });
+    ok(shellVertexCount === 11 * 36,
+      "open shell is the 11-piece complete timber frame (11 solid boxes x 36 verts = 396)",
+      { shellVertexCount });
+    const shellGeometrySize = geometrySize(geometry);
+    ok(!!shellGeometrySize && Math.abs(shellGeometrySize.x - 0.5) <= 1e-3
+      && Math.abs(shellGeometrySize.y - 0.82) <= 1e-3 && Math.abs(shellGeometrySize.z - 1.2) <= 1e-3,
+      "open-shell geometry fills the 0.50x0.82x1.20 crate volume", { shellGeometrySize });
+    const shellNormals = geometryNormalStats(geometry);
+    ok(!!shellNormals && shellNormals.uniqueNormals === 6 && hasAllSixAxes(shellNormals),
+      "open shell has all six outward face normals (+/-x, +/-y, +/-z)", shellNormals);
+    ok(!!shellNormals && shellNormals.nan === 0, "open-shell normals are finite (no NaN)", shellNormals);
+    ok(!!shellNormals && shellNormals.windingMismatch === 0,
+      "open-shell triangles wind outward so FrontSide renders the stored outward normals", shellNormals);
+    ok(!!(shell && shell.material && shell.material.side === THREE.FrontSide
+      && shell.material.transparent === false),
+      "open shell material is opaque FrontSide (no see-through faces)",
+      { material: info && info.material, frontSide: THREE.FrontSide });
     const rigState = getRigState();
     ok(rigState.openShellInstances === 1, "one open shell instance after opening a crate",
       { openShellInstances: rigState.openShellInstances });
@@ -1750,12 +1925,12 @@ function collectAssertions() {
     ok(!!crateState, "getRigState().crateOpenState exposes the open crate facts", { crateState: !!crateState });
     if (crateState) {
       ok(crateState.topOpen === true && crateState.frontOpen === true,
-        "the open crate exposes an open top and front (no blocking lid)", { crateState });
+        "the open crate exposes an open top and front (no blocking lid)", { topOpen: crateState.topOpen, frontOpen: crateState.frontOpen });
       ok(crateState.roof === false && crateState.innerLiner === false,
         "the open shell has no roof and no opaque inner liner",
         { roof: crateState.roof, innerLiner: crateState.innerLiner });
       ok(crateState.frontWallAboveSill === false,
-        "no front wall above the low sill blocks the boxes", { crateState });
+        "no front wall above the low sill blocks the boxes", { crateState: crateState.frontWallAboveSill });
       ok(isNum(crateState.sillHeight) && crateState.sillHeight <= 0.12,
         "the front sill is low (boxes stay readable above it)", { sillHeight: crateState.sillHeight });
       ok(Array.isArray(crateState.shellOccluders) && crateState.shellOccluderCount === 3
@@ -1768,121 +1943,466 @@ function collectAssertions() {
         && Number(occluderTypes.front || 0) === 0,
         "no roof/liner/front crate occluder planes exist", { occluderTypes });
       approxRange(crateState.settleMs, 250, 400, "open-crate settle duration is 250-400 ms");
-      ok(earlyShell && earlyShell.sx < 0.97,
-        "the open shell pops/settles in (scale start below 1)", { earlyShell });
+      const faces = crateState.shellFaces || {};
+      ok(faces.floor === true && faces.back === true && faces.left === true && faces.right === true
+        && Number(faces.topRim) === 4 && faces.frontFrame === true,
+        "the open shell is a COMPLETE frame (floor/back/left/right + 4 top rim rails + front frame)",
+        { shellFaces: faces });
+      ok(crateState.shellFaceCount === 6 && Array.isArray(crateState.shellFaceNames)
+        && ["floor", "back", "left", "right", "topRim", "frontFrame"].every(
+          (name) => crateState.shellFaceNames.indexOf(name) >= 0),
+        "crateOpenState names the six complete-frame faces", { shellFaceNames: crateState.shellFaceNames });
+      ok(crateState.closedAndShellSameFrame === false && crateState.closedBodyHidden === true,
+        "closed crate body is hidden in the same call the shell appears (never co-visible)",
+        { closedAndShellSameFrame: crateState.closedAndShellSameFrame, closedBodyHidden: crateState.closedBodyHidden });
+      ok(!!earlyShell && Math.abs(earlyShell.sx - 1) <= 1e-3
+        && Math.abs(earlyShell.sy - 1) <= 1e-3 && Math.abs(earlyShell.sz - 1) <= 1e-3,
+        "the open shell never scales (the old 0.9->1 pop is gone; scale stays 1)", { earlyShell });
+      ok(!!earlyShell && crateState.center && isNum(crateState.center.y)
+        && earlyShell.y >= Number(crateState.center.y) + 0.05,
+        "the open shell starts its 0.14 m lift/settle above the crate pose",
+        { earlyShellY: earlyShell && earlyShell.y, centerY: crateState.center && crateState.center.y });
       stepFor(0.35);
       const settledShell = instanceMatrixInfo(shell, 0);
-      ok(settledShell && Math.abs(settledShell.sx - 1) <= 0.02,
-        "the open shell settles to full scale after ~320 ms", { settledShell });
+      ok(!!settledShell && Math.abs(settledShell.sx - 1) <= 1e-3
+        && Math.abs(settledShell.sy - 1) <= 1e-3 && Math.abs(settledShell.sz - 1) <= 1e-3,
+        "the open shell stays at full scale when settled", { settledShell });
+      ok(!!settledShell && !!crateState.center
+        && Math.abs(settledShell.y - Number(crateState.center.y)) <= 0.01,
+        "the open shell settles back onto the crate pose",
+        { settledY: settledShell && settledShell.y, centerY: crateState.center && crateState.center.y });
+      /* pried front panel + lid are independent InstancedMeshes at the pile foot */
+      const panelMesh = namedMesh("openCrateFrontPanels");
+      const lidMesh = namedMesh("openCrateLids");
+      const labelMesh = namedMesh("openCratePanelLabels");
+      ok(!!panelMesh && !!panelMesh.isInstancedMesh && !!lidMesh && !!lidMesh.isInstancedMesh,
+        "pried front panel + lid InstancedMeshes exist",
+        { panel: !!panelMesh, lid: !!lidMesh, labels: !!labelMesh });
+      if (panelMesh) {
+        eq(panelMesh.instanceMatrix ? panelMesh.instanceMatrix.count : -1, 12, "front-panel instance cap is 12");
+        eq(panelMesh.count, crateState.priedPanelInstances,
+          "the pried front-panel instance count matches the QA fact");
+        const panelInstance = instanceMatrixInfo(panelMesh, 0);
+        const panelSize = geometrySize(panelMesh.geometry);
+        const center = crateState.center || { x: 0, z: 0 };
+        ok(!!panelInstance && panelInstance.x > Number(center.x) + 0.25,
+          "the pried front panel rests at the pile foot, in front of the crate front face",
+          { panelInstance, center });
+        ok(!!panelSize && Math.abs(panelSize.x - 0.022) <= 1e-3
+          && Math.abs(panelSize.y - 0.78) <= 1e-3 && Math.abs(panelSize.z - 1.16) <= 1e-3,
+          "the front panel geometry is the frozen 0.022x0.78x1.16 board", { panelSize });
+        ok(crateState.priedPanelRestsOnFloor === true && isNum(crateState.priedPanelBottomY)
+          && crateState.priedPanelBottomY >= -0.001 && crateState.priedPanelBottomY <= 0.06,
+          "the pried front panel has landed flat on the pile-foot floor",
+          { rests: crateState.priedPanelRestsOnFloor, bottomY: crateState.priedPanelBottomY });
+        const rest = crateState.priedPanelRest || null;
+        ok(!!rest && Math.abs(Number(rest.x) - Number(center.x) - 0.65) <= 0.04
+          && Math.abs(Number(rest.z) - Number(center.z)) <= 0.25,
+          "the front panel rests on the deterministic pile-foot spot (x = crate centre + 0.65)",
+          { rest, center });
+      }
+      if (lidMesh) {
+        eq(lidMesh.instanceMatrix ? lidMesh.instanceMatrix.count : -1, 8, "lid instance cap is 8");
+        eq(lidMesh.count, crateState.priedLidInstances,
+          "the pried lid instance count matches the QA fact");
+        const lidSize = geometrySize(lidMesh.geometry);
+        ok(!!lidSize && Math.abs(lidSize.x - 0.5) <= 1e-3
+          && Math.abs(lidSize.y - 0.024) <= 1e-3 && Math.abs(lidSize.z - 1.16) <= 1e-3,
+          "the lid geometry is the frozen 0.50x0.024x1.16 board", { lidSize });
+        const center = crateState.center || { x: 0 };
+        const lidInstance = instanceMatrixInfo(lidMesh, 0);
+        ok(!!lidInstance && lidInstance.x > Number(center.x) + 0.25,
+          "an exposed crate has no crate above, so its lid is pried to the pile foot",
+          { lidInstance, center });
+        ok(crateState.lid === "pried" && crateState.priedLidInstances === 1,
+          "the exposed crate reports lid:'pried' with one pried lid instance",
+          { lid: crateState.lid, priedLidInstances: crateState.priedLidInstances });
+      }
+      ok(crateState.frontPanel === "pried" && crateState.priedPanelInstances >= 1,
+        "the exposed crate reports frontPanel:'pried' + a pried panel instance",
+        { frontPanel: crateState.frontPanel, priedPanelInstances: crateState.priedPanelInstances });
+      ok(!/OPEN_BOX_SCALE|OPEN_BOX_GRID/.test(pileSource),
+        "the fake 0.40 display scale / 4x2 grid constants are removed from pile.js");
     }
   });
 
-  group("crate_readable_boxes", () => {
-    /* docs/17 §5: every opened crate must show EIGHT readable box props with
-     * no shell/liner plane blocking a front sight line. */
+  group("crate_true_2x2x2", () => {
+    /* docs/19 §5.1/§4: TRUE 2x2x2 crate display — crate 1.20x0.82x0.50, inner
+     * 1.156x0.768x0.456, 2x true boxes 0.572x0.378x0.222 (lid 0.028), 8 slots at
+     * x +/-0.111, y -0.187/+0.191, z +/-0.286, every present slot scale 1. */
     viewReset({});
     const openIndex = exposedCrateIndex();
     openCratePersisted(openIndex);
-    stepFor(0.4);
+    stepFor(0.45);
     const rigState = getRigState();
     const crateState = (Array.isArray(rigState.crateOpenState) ? rigState.crateOpenState[0] : null);
     ok(!!crateState, "crateOpenState is reported for the opened crate");
+    eq(rigState.crateLayout, "2x2x2", "getRigState().crateLayout is '2x2x2'");
+    const crateSize = rigState.crateSize || {};
+    approx(crateSize.w, 1.2, 1e-6, "crate width (z) is 1.20");
+    approx(crateSize.h, 0.82, 1e-6, "crate height (y) is 0.82");
+    approx(crateSize.d, 0.5, 1e-6, "crate depth (x) is 0.50");
+    const inner = rigState.crateInnerSize || {};
+    approx(inner.w, 1.156, 1e-6, "crate interior width 1.156");
+    approx(inner.h, 0.768, 1e-6, "crate interior height 0.768");
+    approx(inner.d, 0.456, 1e-6, "crate interior depth 0.456");
+    const boxTrue = rigState.crateBoxTrueSize || {};
+    approx(boxTrue.w, 0.572, 1e-6, "chocolate box true width 0.572");
+    approx(boxTrue.h, 0.378, 1e-6, "chocolate box true height 0.378 (body 0.35 + lid 0.028)");
+    approx(boxTrue.d, 0.222, 1e-6, "chocolate box true depth 0.222");
+    const body = rigState.crateBoxBodySize || {};
+    approx(body.h, 0.35, 1e-6, "chocolate box body height is 0.35");
+    approx(body.lidH, 0.028, 1e-6, "chocolate box lid height is 0.028");
+    const clearance = rigState.crateClearance || {};
+    approx(clearance.x, 0.012, 1e-6, "depth clearance 12 mm");
+    approx(clearance.y, 0.012, 1e-6, "height clearance 12 mm");
+    approx(clearance.z, 0.012, 1e-6, "width clearance 12 mm");
+    const walls = rigState.crateWallThickness || {};
+    approx(walls.wall, 0.022, 1e-6, "crate wall plate is 0.022 thick");
+    approx(walls.floor, 0.028, 1e-6, "crate floor plate is 0.028 thick");
+    approx(walls.lid, 0.024, 1e-6, "crate lid plate is 0.024 thick");
+    approx(rigState.crateBoxPad, 0.004, 1e-6, "crate-box pick proxy pad is 0.004");
+    const tuningCrate = TUNING.crate || {};
+    approx(tuningCrate.w, 1.2, 1e-6, "tuning.crate.w is 1.20");
+    approx(tuningCrate.h, 0.82, 1e-6, "tuning.crate.h is 0.82");
+    approx(tuningCrate.d, 0.5, 1e-6, "tuning.crate.d is 0.50");
+    const tuningBox = TUNING.chocolateBox || {};
+    approx(tuningBox.h, 0.35, 1e-6, "tuning.chocolateBox.h is 0.35");
+    approx(tuningBox.lidH, 0.028, 1e-6, "tuning.chocolateBox.lidH is 0.028");
+    ok(inner.w + 1e-9 >= boxTrue.w * 2 && inner.h + 1e-9 >= boxTrue.h * 2 && inner.d + 1e-9 >= boxTrue.d * 2,
+      "the crate interior physically fits 2x2 true boxes on every axis",
+      { inner, boxTrue, twice: { w: boxTrue.w * 2, h: boxTrue.h * 2, d: boxTrue.d * 2 } });
     if (!crateState) return;
-    const slots = Array.isArray(crateState.boxSlots) ? crateState.boxSlots : [];
+    ok(crateState.layout === "2x2x2", "crateOpenState.layout is '2x2x2'");
+    const slots = Array.isArray(crateState.slots) ? crateState.slots : [];
     eq(slots.length, 8, "the open crate exposes eight box slots");
     eq(crateState.boxSlotCount, 8, "crateOpenState.boxSlotCount is 8");
-    eq(crateState.visibleBoxes, 8, "all eight open-crate boxes are visible");
-    eq(crateState.readableBoxes, 8, "all eight open-crate boxes are readable");
-    ok(crateState.rearVisible === true, "the rear row is visible from the player side (rearVisible)");
-    ok(crateState.rearRowRaised === true && crateState.staggered === true,
-      "the rear row is raised/staggered for readability");
-    ok(crateState.boxesOverlap === false, "no two open-crate boxes exactly overlap");
-    ok(crateState.topOpen === true && crateState.roof === false && crateState.innerLiner === false,
-      "the eight boxes have an open top and no liner/roof sight-line blocker");
-    ok(isNum(crateState.settleMs) && crateState.settleMs >= 250 && crateState.settleMs <= 400,
-      "the open settle/lift lasts 250-400 ms", { settleMs: crateState.settleMs });
+    eq(crateState.presentBoxes, 8, "all eight true boxes are present");
+    eq(crateState.frontVisibleBoxes, 4, "the four FRONT boxes are visible from the front");
+    eq(crateState.topVisibleLids, 4, "the open lid exposes the four top-layer boxes from above");
+    eq(crateState.rearVisibleBottom, 0, "the two rear-bottom boxes are truthfully NOT visible at 8 boxes");
+    eq(crateState.rearVisibleTop, 2, "the two rear-top boxes are visible through the open top");
+    ok(crateState.rearOccludedAtFull === true, "rearOccludedAtFull reports the physical rear occlusion");
+    ok(crateState.boxesInsideInterior === true, "every true box slot sits inside the crate interior");
+    ok(crateState.boxShellOverlap === false, "no crate box intersects the shell/panels");
+    ok(crateState.boxesOverlap === false, "no two crate boxes overlap");
+    /* frozen slot coordinates (crate-local, docs/19 §4 order) */
+    const localSlots = Array.isArray(rigState.crateSlots) ? rigState.crateSlots : [];
+    eq(localSlots.length, 8, "getRigState().crateSlots exposes the eight frozen local slots");
+    const expectedLocal = [
+      { x: 0.111, y: -0.187, z: 0.286, row: "front", layer: "bottom", column: "left" },
+      { x: 0.111, y: -0.187, z: -0.286, row: "front", layer: "bottom", column: "right" },
+      { x: 0.111, y: 0.191, z: 0.286, row: "front", layer: "top", column: "left" },
+      { x: 0.111, y: 0.191, z: -0.286, row: "front", layer: "top", column: "right" },
+      { x: -0.111, y: -0.187, z: 0.286, row: "rear", layer: "bottom", column: "left" },
+      { x: -0.111, y: -0.187, z: -0.286, row: "rear", layer: "bottom", column: "right" },
+      { x: -0.111, y: 0.191, z: 0.286, row: "rear", layer: "top", column: "left" },
+      { x: -0.111, y: 0.191, z: -0.286, row: "rear", layer: "top", column: "right" },
+    ];
+    let slotErrors = 0;
+    let scaleErrors = 0;
     let presentCount = 0;
     let flagged = 0;
-    let overlapPairs = 0;
     const rows = { front: 0, rear: 0 };
-    for (let i = 0; i < slots.length; i += 1) {
-      const slot = slots[i] || {};
-      if (slot.boxIndex !== i) flagged += 1;
-      if (slot.present === true) presentCount += 1;
-      if (slot.frontFaceVisible !== true || slot.lidFaceVisible !== true || slot.occluded !== false) flagged += 1;
-      if (!isNum(slot.scale) || slot.scale < 0.3 || slot.scale > 0.5) flagged += 1;
-      if (slot.row === "front" || slot.row === "rear") rows[slot.row] += 1;
+    for (let i = 0; i < 8; i += 1) {
+      const slot = localSlots[i] || {};
+      const wanted = expectedLocal[i];
+      if (slot.boxIndex !== i) slotErrors += 1;
+      if (!isNum(slot.x) || Math.abs(Number(slot.x) - wanted.x) > 1e-6) slotErrors += 1;
+      if (!isNum(slot.y) || Math.abs(Number(slot.y) - wanted.y) > 1e-6) slotErrors += 1;
+      if (!isNum(slot.z) || Math.abs(Number(slot.z) - wanted.z) > 1e-6) slotErrors += 1;
+      if (slot.scale !== 1) scaleErrors += 1;
+      if (slot.row !== wanted.row || slot.layer !== wanted.layer || slot.column !== wanted.column) slotErrors += 1;
+      const world = slots[i] || {};
+      if (world.present === true) presentCount += 1;
+      if (world.proxyVisible !== true) flagged += 1;
+      if (world.row === "front" && world.frontFaceVisible !== true) flagged += 1;
+      if (world.layer === "top" && world.lidFaceVisible !== true) flagged += 1;
+      if (world.row === "front" || world.row === "rear") rows[world.row] += 1;
       else flagged += 1;
-      for (let j = i + 1; j < slots.length; j += 1) {
-        const other = slots[j] || {};
-        const distance = Math.hypot(Number(slot.x) - Number(other.x), Number(slot.y) - Number(other.y),
-          Number(slot.z) - Number(other.z));
-        if (distance < 0.02) overlapPairs += 1;
-      }
+      const center = crateState.center || { x: 0, y: 0, z: 0 };
+      if (!isNum(world.x) || Math.abs(Number(world.x) - Number(center.x) - wanted.x) > 1e-6) slotErrors += 1;
+      if (!isNum(world.y) || Math.abs(Number(world.y) - Number(center.y) - wanted.y) > 1e-6) slotErrors += 1;
+      if (!isNum(world.z) || Math.abs(Number(world.z) - Number(center.z) - wanted.z) > 1e-6) slotErrors += 1;
     }
-    eq(presentCount, 8, "all eight box props are present in the crate");
-    eq(flagged, 0, "every box slot reports front/lid faces visible, unoccluded and plausibly scaled");
+    eq(slotErrors, 0, "all eight slots are at the frozen x +/-0.111, y -0.187/+0.191, z +/-0.286 coordinates",
+      { expectedLocal, actual: localSlots });
+    eq(scaleErrors, 0, "every present slot is drawn at scale 1 (no 0.40 inset display)");
+    eq(presentCount, 8, "all eight true boxes are present");
+    eq(flagged, 0, "every present slot has its box proxy + true face flags");
     eq(rows.front, 4, "four front-row boxes");
     eq(rows.rear, 4, "four rear-row boxes");
-    eq(overlapPairs, 0, "no two open-crate box centres are coplanar/overlapping (min distance > 0.02 m)");
+    /* box AABBs inside the interior, not overlapping each other */
+    let boxOverlaps = 0;
+    let outsideInterior = 0;
+    const half = { x: boxTrue.d / 2, y: boxTrue.h / 2, z: boxTrue.w / 2 };
+    const center = crateState.center || { x: 0, y: 0, z: 0 };
+    for (let i = 0; i < 8; i += 1) {
+      const a = localSlots[i];
+      if (!a) continue;
+      if (Math.abs(Number(a.x)) + half.x > inner.d / 2 + 1e-9
+        || Math.abs(Number(a.y)) + half.y > inner.h / 2 + 1e-9
+        || Math.abs(Number(a.z)) + half.z > inner.w / 2 + 1e-9) outsideInterior += 1;
+      for (let j = i + 1; j < 8; j += 1) {
+        const b = localSlots[j];
+        if (!b) continue;
+        const gapX = Math.abs(Number(a.x) - Number(b.x)) - (half.x * 2);
+        const gapY = Math.abs(Number(a.y) - Number(b.y)) - (half.y * 2);
+        const gapZ = Math.abs(Number(a.z) - Number(b.z)) - (half.z * 2);
+        if (gapX < -1e-9 && gapY < -1e-9 && gapZ < -1e-9) boxOverlaps += 1;
+      }
+    }
+    eq(outsideInterior, 0, "every box AABB is inside the 1.156x0.768x0.456 interior",
+      { center, localSlots });
+    eq(boxOverlaps, 0, "no two box AABBs intersect", { boxOverlaps });
+    /* the true-size visual box mesh: all 6 faces, opaque FrontSide, winding out */
     const openBoxes = namedMesh("openCrateBoxes");
     ok(!!openBoxes && !!openBoxes.isInstancedMesh, "openCrateBoxes InstancedMesh exists");
     if (openBoxes) {
-      eq(openBoxes.count, 8, "openCrateBoxes draws exactly eight box props for one open crate");
-      eq(openBoxes.instanceMatrix ? openBoxes.instanceMatrix.count : 0, 400,
-        "openCrateBoxes capacity stays 400 (50 crates x 8)");
       const boxGeometry = geometrySize(openBoxes.geometry);
-      ok(!!boxGeometry && boxGeometry.x >= 0.18 && boxGeometry.x <= 0.3
-        && boxGeometry.y >= 0.3 && boxGeometry.y <= 0.45
-        && boxGeometry.z >= 0.5 && boxGeometry.z <= 0.66,
-        "the open-crate prop geometry is a readable chocolate-box model", { boxGeometry });
-      const displayInstance = instanceMatrixInfo(openBoxes, 0);
-      ok(!!displayInstance && displayInstance.sx >= 0.30 && displayInstance.sx <= 0.50,
-        "open-crate props are displayed at the plausible 0.40 inset scale", { displayInstance });
-      /* Independent real-three raycast: from a normal player-side viewpoint each
-       * of the eight props must be the FIRST hit (not the shell/liner/roof). */
-      if (sceneReady && world.scene) {
-        world.scene.updateMatrixWorld(true);
-        const shell = namedMesh("openCrateShells");
-        const eye = new THREE.Vector3(crateState.x + 1.9, crateState.y + 1.05, crateState.z + 0.55);
-        const raycaster = new THREE.Raycaster();
-        const target = new THREE.Vector3();
-        const direction = new THREE.Vector3();
-        let firstHitBoxes = 0;
-        const misses = [];
-        for (const slot of slots) {
-          target.set(slot.x, slot.y, slot.z);
-          direction.copy(target).sub(eye).normalize();
-          raycaster.set(eye, direction);
-          const objects = shell ? [openBoxes, shell] : [openBoxes];
-          const hits = raycaster.intersectObjects(objects, false);
-          const first = hits.length ? hits[0] : null;
-          if (first && first.object === openBoxes && Number(first.instanceId) >= 0
-            && Number(first.instanceId) < 8) {
-            firstHitBoxes += 1;
-          } else {
-            misses.push({ boxIndex: slot.boxIndex, first: first ? objectName(first.object) : null,
-              distance: first ? round3(first.distance) : null });
-          }
-        }
-        eq(firstHitBoxes, 8, "a front ray reaches every open-crate box centre (8/8 first-hit boxes)",
-          { misses });
+      ok(!!boxGeometry && Math.abs(boxGeometry.x - 0.222) <= 1e-3
+        && Math.abs(boxGeometry.y - 0.378) <= 1e-3 && Math.abs(boxGeometry.z - 0.572) <= 1e-3,
+        "the crate-box prop geometry is the TRUE 0.222x0.378x0.572 carton", { boxGeometry });
+      const boxNormals = geometryNormalStats(openBoxes.geometry);
+      ok(!!boxNormals && boxNormals.uniqueNormals === 6 && hasAllSixAxes(boxNormals),
+        "the crate-box geometry has all six face normals", boxNormals);
+      ok(!!boxNormals && boxNormals.nan === 0, "the crate-box normals are finite (no NaN)", boxNormals);
+      ok(!!boxNormals && boxNormals.windingMismatch === 0,
+        "the crate-box triangles wind outward so FrontSide shows all six faces", boxNormals);
+      ok(openBoxes.material && openBoxes.material.transparent === false
+        && openBoxes.material.side === THREE.FrontSide && openBoxes.material.depthWrite === true,
+        "the crate-box material is opaque FrontSide (no transparent white label)",
+        { material: meshInfo(openBoxes) && meshInfo(openBoxes).material, frontSide: THREE.FrontSide });
+      eq(openBoxes.instanceMatrix ? openBoxes.instanceMatrix.count : -1, 400,
+        "openCrateBoxes capacity stays 400 (50 crates x 8)");
+      eq(getRigState().instances.openBoxes, 8, "exactly eight box props are drawn for one open crate");
+      let displayErrors = 0;
+      for (let i = 0; i < 8; i += 1) {
+        const display = instanceMatrixInfo(openBoxes, i);
+        const world = slots[i] || {};
+        if (!display || display.hidden) { displayErrors += 1; continue; }
+        if (Math.abs(display.sx - 1) > 1e-6 || Math.abs(display.sy - 1) > 1e-6
+          || Math.abs(display.sz - 1) > 1e-6) displayErrors += 1;
+        if (Math.hypot(display.x - Number(world.x), display.y - Number(world.y),
+          display.z - Number(world.z)) > 1e-3) displayErrors += 1;
       }
-      /* The flight-to-hand uses the FULL-SIZE box model, not the inset prop. */
-      const takeIndex = openIndex;
-      safe(() => rig.takeBoxVisual(takeIndex, 0));
-      step(1, 0.1);
-      const flying = findMeshes((object) => /^takenCrateBox/.test(objectName(object))
-        && object.visible === true);
-      ok(flying.length >= 1, "taking a crate box starts a full-size box flight to the hand",
-        { names: flying.map(objectName) });
-      if (flying.length) {
-        const flyingSize = geometrySize(flying[0].geometry);
-        ok(!!flyingSize && Math.abs(flyingSize.x - 0.222) <= 0.03
-          && Math.abs(flyingSize.y - 0.35) <= 0.03 && Math.abs(flyingSize.z - 0.572) <= 0.03,
-          "the crate-box flight uses the full-size chocolate-box model (0.222x0.35x0.572)",
-          { flyingSize });
+      eq(displayErrors, 0, "the eight drawn boxes are true-size (scale 1) at the true slot positions");
+    }
+    ok(!/OPEN_BOX_SCALE|OPEN_BOX_GRID/.test(pileSource),
+      "the v0.7.5 OPEN_BOX_SCALE/OPEN_BOX_GRID fake display is removed from pile.js");
+    ok(/function buildCrateBoxPropGeometry/.test(pileSource)
+      && /function buildOpenShellGeometry/.test(pileSource),
+      "pile.js builds a dedicated true-size carton geometry + complete open shell geometry");
+    ok(/crateIndex\s*\*\s*BOXES_PER_CRATE\s*\+\s*boxIndex/.test(pileSource),
+      "pile.js keeps the stable crateIndex * 8 + boxIndex proxy mapping");
+    /* docs/19 §9: when a REAL crate sits above, the lid stays CLOSED as support.
+     * (An exposed crate never has a crate above, hence lid:'pried' above.) */
+    const coveredIndex = coveredCrateIndex();
+    ok(coveredIndex >= 0, "the frozen pile has a crate with a real crate above it", { coveredIndex });
+    if (coveredIndex >= 0) {
+      seedState({ openCrates: [coveredIndex] });
+      step(3);
+      const coveredState = (safe(() => rig.getCrateOpenState(), []) || [])[0] || null;
+      ok(!!coveredState, "the constructed covered crate reports open-crate facts", { coveredState: !!coveredState });
+      if (coveredState) {
+        eq(coveredState.lid, "closed", "a covered crate keeps its lid CLOSED (physical support)");
+        eq(coveredState.topOpen, false, "the covered crate top stays covered");
+        ok(coveredState.topCovered === true, "the covered crate reports topCovered:true");
+        eq(coveredState.priedLidInstances, 0, "no pried lid instance is created for a covered crate");
+        eq(coveredState.priedPanelInstances, 1, "the covered crate still has its pried front panel");
+        eq(coveredState.frontVisibleBoxes, 4, "the covered crate still shows four front boxes");
+        const closedLidMesh = namedMesh("openCrateLids");
+        const closedLid = closedLidMesh ? instanceMatrixInfo(closedLidMesh, 0) : null;
+        const expectedLidY = Number(coveredState.center.y) + 0.41 - 0.012;
+        ok(!!closedLid && Math.abs(closedLid.x - Number(coveredState.center.x)) <= 0.01
+          && Math.abs(closedLid.y - expectedLidY) <= 0.01
+          && Math.abs(closedLid.z - Number(coveredState.center.z)) <= 0.01,
+          "the closed lid instance sits on the crate top (not at the pile foot)",
+          { closedLid, expectedLidY, center: coveredState.center });
       }
+    }
+  });
+
+  group("crate_visibility", () => {
+    /* docs/19 §7: REAL three raycasts — front 4 boxes first-hit from a front eye;
+     * top-down first-hits the rear-top 2 through the pried lid; the rear-bottom 2
+     * are honestly blocked while 8 boxes are present and become first-hit after
+     * the front-bottom 0,1 are taken (through the now-open front opening). */
+    viewReset({});
+    const openIndex = exposedCrateIndex();
+    openCratePersisted(openIndex);
+    stepFor(0.45);
+    const crateState = (safe(() => rig.getCrateOpenState(), []) || [])[0] || null;
+    ok(!!crateState, "crateOpenState is reported for the visibility test");
+    if (!crateState) return;
+    ok(crateState.lid === "pried" && crateState.topOpen === true,
+      "the exposed crate's lid is pried open for the top-down view",
+      { lid: crateState.lid, topOpen: crateState.topOpen });
+    const proxyMesh = namedMesh("openBoxPickProxies");
+    const visualMesh = namedMesh("openCrateBoxes");
+    const shellMesh = namedMesh("openCrateShells");
+    const lidMesh = namedMesh("openCrateLids");
+    const panelMesh = namedMesh("openCrateFrontPanels");
+    ok(!!proxyMesh && !!visualMesh && !!shellMesh,
+      "pick proxies + true-size visual boxes + open shell exist in the scene",
+      { proxy: !!proxyMesh, visual: !!visualMesh, shell: !!shellMesh });
+    ok(!!proxyMesh && proxyMesh.visible === false, "the box pick proxies are an INVISIBLE InstancedMesh");
+    ok(getInteractables().some((object) => objectName(object) === "openBoxPickProxies"),
+      "the box pick proxies are part of rig.getInteractables()");
+    const objects = [proxyMesh, visualMesh, shellMesh, lidMesh, panelMesh].filter(Boolean);
+    const slots = Array.isArray(crateState.slots) ? crateState.slots : [];
+    const center = crateState.center || { x: 0, y: 0, z: 0 };
+    /* 1) a normal player-side eye: the 4 front boxes are the first hit. */
+    const frontEye = { x: Number(center.x) + 1.9, y: Number(center.y) + 1.05, z: Number(center.z) + 0.55 };
+    for (const boxIndex of [0, 1, 2, 3]) {
+      const slot = slots[boxIndex] || {};
+      raycastFirstIs(objects, frontEye, { x: slot.x, y: slot.y, z: slot.z },
+        "openBoxPickProxies", boxIndex,
+        "front ray first-hits the front box proxy #" + boxIndex + " (LMB target)");
+    }
+    /* 2) top-down through the pried/open lid: the 2 rear-top boxes are first-hit. */
+    for (const boxIndex of [6, 7]) {
+      const slot = slots[boxIndex] || {};
+      const topEye = { x: slot.x, y: Number(center.y) + 2.5, z: slot.z };
+      raycastFirstIs(objects, topEye, { x: slot.x, y: slot.y, z: slot.z },
+        "openBoxPickProxies", boxIndex,
+        "top-down ray first-hits the rear-top box proxy #" + boxIndex);
+    }
+    /* 3) at 8 boxes the rear-bottom boxes are honestly occluded by the front ones. */
+    eq(crateState.rearVisibleBottom, 0, "crateOpenState: rearVisibleBottom is 0 with all 8 boxes present");
+    eq(crateState.rearVisibleTop, 2, "crateOpenState: rearVisibleTop is 2 through the open top");
+    for (const pair of [{ rear: 4, blockedBy: 0 }, { rear: 5, blockedBy: 1 }]) {
+      const slot = slots[pair.rear] || {};
+      const eye = { x: Number(center.x) + 1.6, y: slot.y, z: slot.z };
+      const hit = raycastFirst(objects, eye, { x: slot.x, y: slot.y, z: slot.z });
+      ok(!!hit && hit.name === "openBoxPickProxies" && hit.instanceId === pair.blockedBy,
+        "rear-bottom box #" + pair.rear + " is NOT first-hit at 8 boxes (front box #"
+        + pair.blockedBy + " occludes it)",
+        { hit, expected: { name: "openBoxPickProxies", instanceId: pair.blockedBy } });
+    }
+    /* 4) simulate taking front-bottom 0,1 (real core take + visual) then the
+     *    rear-bottom rows become first-hit through the open front. */
+    const takeFirst = safe(() => core.takeBox(state, openIndex), null);
+    ok(!!takeFirst && takeFirst.ok === true, "core.takeBox takes the first front-bottom box",
+      { takeFirst: takeFirst && { remaining: takeFirst.remaining } });
+    if (state && state.data && Array.isArray(state.data.hand)) state.data.hand.length = 0;
+    safe(() => rig.takeBoxVisual(openIndex, 0));
+    step(2);
+    const takeSecond = safe(() => core.takeBox(state, openIndex), null);
+    ok(!!takeSecond && takeSecond.ok === true, "core.takeBox takes the second front-bottom box",
+      { takeSecond: takeSecond && { remaining: takeSecond.remaining } });
+    if (state && state.data && Array.isArray(state.data.hand)) state.data.hand.length = 0;
+    safe(() => rig.takeBoxVisual(openIndex, 1));
+    stepFor(0.45);
+    const afterState = (safe(() => rig.getCrateOpenState(), []) || [])[0] || null;
+    ok(!!afterState, "crateOpenState is reported after the two takes");
+    if (afterState) {
+      eq(afterState.slots[0].present, false, "slot 0 is empty after the take animation");
+      eq(afterState.slots[1].present, false, "slot 1 is empty after the take animation");
+      eq(afterState.presentBoxes, 6, "six true boxes remain in the crate");
+      eq(afterState.frontVisibleBoxes, 2, "only the two front-top boxes remain front-visible");
+      eq(afterState.rearVisibleBottom, 2, "the two rear-bottom boxes become visible after the front-bottom take");
+      eq(afterState.rearOccludedAtFull, false, "rearOccludedAtFull clears once the front-bottom boxes are gone");
+      for (const boxIndex of [4, 5]) {
+        const slot = afterState.slots[boxIndex] || {};
+        const eye = { x: Number(center.x) + 1.6, y: slot.y, z: slot.z };
+        raycastFirstIs(objects, eye, { x: slot.x, y: slot.y, z: slot.z },
+          "openBoxPickProxies", boxIndex,
+          "after the front-bottom take the rear-bottom proxy #" + boxIndex + " is first-hit");
+      }
+    }
+  });
+
+  group("crate_take_animation", () => {
+    /* docs/19 §5.1: taking a box flies the FULL-SIZE carton from the exact hit
+     * slot out through the +x front opening to the hand — never scaled, never
+     * clipping the front panel / floor / side walls. */
+    viewReset({});
+    const openIndex = exposedCrateIndex();
+    openCratePersisted(openIndex);
+    stepFor(0.45);
+    const crateState = (safe(() => rig.getCrateOpenState(), []) || [])[0] || null;
+    ok(!!crateState, "crateOpenState is reported for the take-animation test");
+    if (!crateState) return;
+    const slot = (crateState.slots || [])[0] || null;
+    ok(!!slot, "slot 0 is available for the take animation");
+    const takeCore = safe(() => core.takeBox(state, openIndex), null);
+    ok(!!takeCore && takeCore.ok === true, "core.takeBox records the take before the visual");
+    if (state && state.data && Array.isArray(state.data.hand)) state.data.hand.length = 0;
+    eq(rig.takeBoxVisual(openIndex, 0), true, "rig.takeBoxVisual(crate,0) starts the flight");
+    const fliers = findMeshes((object) => /^takenCrateBox/.test(objectName(object))
+      && object.visible === true);
+    ok(fliers.length === 1, "exactly one full-size taken box is in flight", { names: fliers.map(objectName) });
+    const flier = fliers[0] || null;
+    if (flier) {
+      const spawnPosition = cloneVector(flier.position);
+      ok(!!slot && vectorDistance(spawnPosition, { x: slot.x, y: slot.y, z: slot.z }) <= 0.02,
+        "the flight starts at the hit slot (+/-0.02 m)",
+        { spawnPosition, slot: { x: slot.x, y: slot.y, z: slot.z } });
+      const flyingSize = geometrySize(flier.geometry);
+      ok(!!flyingSize && Math.abs(flyingSize.x - 0.222) <= 1e-3
+        && Math.abs(flyingSize.y - 0.378) <= 1e-3 && Math.abs(flyingSize.z - 0.572) <= 1e-3,
+        "the flight uses the FULL-SIZE carton model (0.222x0.378x0.572, not 0.40 inset)",
+        { flyingSize });
+      ok(Math.abs(Number(flier.scale.x) - 1) <= 1e-6 && Math.abs(Number(flier.scale.y) - 1) <= 1e-6
+        && Math.abs(Number(flier.scale.z) - 1) <= 1e-6,
+        "the flight starts at scale 1", { scale: cloneVector(flier.scale) });
+      const samples = [];
+      let scaleErrors = 0;
+      let monotonicErrors = 0;
+      let previousX = Number(spawnPosition.x);
+      for (let frame = 0; frame < 34; frame += 1) {
+        step(1, 1 / 60);
+        if (!flier.visible) break;
+        const sample = { x: round3(flier.position.x), y: round3(flier.position.y), z: round3(flier.position.z) };
+        samples.push(sample);
+        if (Math.abs(Number(flier.scale.x) - 1) > 1e-6
+          || Math.abs(Number(flier.scale.y) - 1) > 1e-6
+          || Math.abs(Number(flier.scale.z) - 1) > 1e-6) scaleErrors += 1;
+        if (frame < 10 && Number(flier.position.x) + 1e-9 < previousX) monotonicErrors += 1;
+        previousX = Number(flier.position.x);
+      }
+      eq(scaleErrors, 0, "the taken box never scales during the flight (no pop)");
+      eq(monotonicErrors, 0, "phase 1 slides straight out of the front opening (+x, no first-frame snap)");
+      const firstSamples = samples.slice(0, 10);
+      const maxPhase1X = firstSamples.reduce((max, entry) => Math.max(max, entry.x), -Infinity);
+      ok(maxPhase1X > Number(crateState.center.x) + 0.25 + 0.1,
+        "the box exits +x through the crate front opening (beyond the front face)",
+        { maxPhase1X, frontFaceX: round3(Number(crateState.center.x) + 0.25), samples: firstSamples });
+      const phase1Z = firstSamples.map((entry) => Number(entry.z) - Number(slot.z));
+      ok(phase1Z.every((delta) => Math.abs(delta) <= 0.02),
+        "phase 1 keeps the slot z lane (the box clears the side walls / front panel)", { phase1Z });
+      const lastSample = samples.length ? samples[samples.length - 1] : null;
+      const camera = world.camera;
+      const cameraPosition = camera ? cloneVector(camera.position) : null;
+      ok(!!lastSample && !!cameraPosition
+        && vectorDistance(lastSample, cameraPosition) <= 0.8,
+        "the flight ends near the eye/hand (<= 0.8 m from the camera)",
+        { lastSample, cameraPosition, distance: lastSample && cameraPosition ? round3(vectorDistance(lastSample, cameraPosition)) : null });
+      if (lastSample && camera && camera.quaternion) {
+        const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+        const towardHand = new THREE.Vector3(
+          Number(lastSample.x) - Number(cameraPosition.x),
+          Number(lastSample.y) - Number(cameraPosition.y),
+          Number(lastSample.z) - Number(cameraPosition.z)
+        );
+        ok(towardHand.dot(forward) > 0.3, "the flight ends IN FRONT of the camera (into the hand)",
+          { dot: round3(towardHand.dot(forward)) });
+      }
+      ok(flier.visible === false, "the taken-box mesh is hidden when the flight completes");
+    }
+    const afterState = (safe(() => rig.getCrateOpenState(), []) || [])[0] || null;
+    ok(!!afterState, "crateOpenState is reported after the take animation");
+    if (afterState) {
+      eq(afterState.slots[0].present, false, "the hit slot 0 is marked taken");
+      eq(afterState.slots[1].present, true, "the other slot 1 is still present (exact hit indexing)");
+      eq(afterState.presentBoxes, 7, "seven boxes remain after one take");
+      eq(rig.isCrateBoxPresent(openIndex, 0), false, "rig.isCrateBoxPresent(crate,0) is false after the take");
+      eq(rig.isCrateBoxPresent(openIndex, 1), true, "rig.isCrateBoxPresent(crate,1) is still true");
+      const slotFacts = rig.getCrateBoxSlots(openIndex);
+      eq(Array.isArray(slotFacts) ? slotFacts.length : -1, 8, "rig.getCrateBoxSlots() still reports eight physical slots");
+      ok(Array.isArray(slotFacts) && slotFacts[0].present === false && slotFacts[1].present === true,
+        "rig.getCrateBoxSlots() reports the exact taken slot");
     }
   });
 
@@ -2776,6 +3296,124 @@ function collectAssertions() {
       "the tray settles at the requested table point (2.4, 0.5)", { returnedPose });
   });
 
+  group("tray_72", () => {
+    /* docs/19 §4/§7 tray_72: capacity 72 (6 cols x 4 rows x 3 layers) in the
+     * frozen 1.14x0.44 frame, VISIBLE_CHOCO_CAP 870; pouring 72 spawns and lands
+     * all of them and clears every tray hole. */
+    seedState({ nodes: ["t1-tray"], tray: { x: 3.35, z: 0.45, chocolates: 72 } });
+    step(6);
+    const rigState = getRigState();
+    const tray = rigState.tray || {};
+    eq(tray.capacity, 72, "rig tray capacity is 72");
+    eq(tray.count, 72, "72 chocolates are rendered in the tray");
+    eq(tray.cols, 6, "tray cols = 6");
+    eq(tray.rows, 4, "tray rows = 4");
+    eq(tray.layers, 3, "tray layers = 3");
+    const pitch = tray.pitch || {};
+    approx(pitch.x, 0.182, 1e-6, "tray x pitch 0.182");
+    approx(pitch.z, 0.099, 1e-6, "tray z pitch 0.099");
+    approx(pitch.y, 0.033, 1e-6, "tray y pitch 0.033");
+    approx(tray.outer && tray.outer.w, 1.14, 1e-6, "the tray frame width is still 1.14");
+    approx(tray.outer && tray.outer.d, 0.44, 1e-6, "the tray frame depth is still 0.44");
+    const layout = rigState.trayLayout || {};
+    eq(layout.cols, 6, "getRigState().trayLayout cols 6");
+    eq(layout.rows, 4, "getRigState().trayLayout rows 4");
+    eq(layout.layers, 3, "getRigState().trayLayout layers 3");
+    eq(layout.capacity, 72, "getRigState().trayLayout capacity 72");
+    const tuningTray = (TUNING.layout && TUNING.layout.table && TUNING.layout.table.tray) || {};
+    eq(tuningTray.capacity, 72, "tuning layout.table.tray.capacity is 72");
+    eq(rigState.trayCapacity, 72, "getRigState().trayCapacity is 72");
+    eq(rigState.visibleChocoCap, 870, "VISIBLE_CHOCO_CAP is 870 (780 stacks + 72 tray + 6 hand + 12 flying)");
+    eq(rigState.caps && rigState.caps.visibleChocolates, 870, "caps.visibleChocolates is 870");
+    eq(rigState.instances && rigState.instances.tray, 72, "72 tray instances are drawn");
+    eq((sceneQA() || {}).version, "v0.7.6", "scene QA version is v0.7.6");
+    /* the 72 layout positions: inside the 1.14x0.44 frame, pairwise distinct. */
+    const positions = [];
+    for (let layer = 0; layer < 3; layer += 1) {
+      for (let row = 0; row < 4; row += 1) {
+        for (let col = 0; col < 6; col += 1) {
+          positions.push({
+            col, row, layer,
+            x: (col - 2.5) * 0.182,
+            y: 0.058 + 0.016 + layer * 0.033,
+            z: (row - 1.5) * 0.099,
+          });
+        }
+      }
+    }
+    eq(positions.length, 72, "6 x 4 x 3 = 72 tray positions");
+    ok(positions.every((entry) => Math.abs(entry.x) <= 1.14 / 2 + 1e-9
+      && Math.abs(entry.z) <= 0.44 / 2 + 1e-9),
+      "all 72 tray positions are inside the 1.14x0.44 frame");
+    const uniquePositions = new Set(positions.map((entry) => [entry.x, entry.y, entry.z].join(",")));
+    eq(uniquePositions.size, 72, "the 72 tray positions are pairwise distinct");
+    const xSteps = new Set(positions.map((entry) => round3(entry.x)));
+    const zSteps = new Set(positions.map((entry) => round3(entry.z)));
+    const ySteps = new Set(positions.map((entry) => round3(entry.y)));
+    eq(xSteps.size, 6, "six distinct tray x columns");
+    eq(zSteps.size, 4, "four distinct tray z rows");
+    eq(ySteps.size, 3, "three distinct tray y layers");
+    const trayMesh = namedMesh("trayChocolates");
+    ok(!!trayMesh && !!trayMesh.isInstancedMesh, "the tray chocolate InstancedMesh exists");
+    if (trayMesh) {
+      eq(trayMesh.instanceMatrix ? trayMesh.instanceMatrix.count : -1, 72, "the tray mesh capacity is 72");
+      eq(trayMesh.count, 72, "the tray mesh draws 72 chocolates");
+      let positionErrors = 0;
+      for (let index = 0; index < 72; index += 1) {
+        const instance = instanceMatrixInfo(trayMesh, index);
+        const layer = Math.floor(index / 24);
+        const within = index % 24;
+        const col = within % 6;
+        const row = Math.floor(within / 6);
+        const expectedX = (col - 2.5) * 0.182 - 1.14 / 2;
+        const expectedY = 0.058 + 0.016 + layer * 0.033;
+        const expectedZ = (row - 1.5) * 0.099;
+        if (!instance || instance.hidden) { positionErrors += 1; continue; }
+        if (Math.hypot(instance.x - expectedX, instance.y - expectedY, instance.z - expectedZ) > 1e-3) {
+          positionErrors += 1;
+        }
+        if (Math.abs(instance.sx - 1) > 1e-6 || Math.abs(instance.sy - 1) > 1e-6
+          || Math.abs(instance.sz - 1) > 1e-6) positionErrors += 1;
+      }
+      eq(positionErrors, 0, "the drawn tray instances match the 6x4x3 layout at scale 1");
+    }
+    /* pour all 72 into the east window: spawn 72, land 72, clear the holes. */
+    const started = safe(() => rig.pourTrayToWindow({ count: 72, from: null, onDone: null }), false);
+    eq(started, true, "pourTrayToWindow({count:72}) starts");
+    let pourState = safe(() => rig.getTrayPourState(), null) || {};
+    ok(pourState.active === true && Number(pourState.count) === 72,
+      "the tray pour reports 72 pieces", { pourState });
+    const flyMesh = firstInstancedByName(/windowFlying/i);
+    let firstFly = null;
+    let maxSpawned = 0;
+    let maxLanded = 0;
+    for (let sample = 0; sample < 300; sample += 1) {
+      step(2);
+      pourState = safe(() => rig.getTrayPourState(), null) || {};
+      maxSpawned = Math.max(maxSpawned, Number(pourState.spawned) || 0);
+      maxLanded = Math.max(maxLanded, Number(pourState.landed) || 0);
+      if (!firstFly && flyMesh) {
+        const flying = instancePositions(flyMesh, 12);
+        /* pieces are emitted while the tray is tipping at the window STAGE, so the
+         * launch pose is the tray's CURRENT position, not the home pose. */
+        if (flying.length) firstFly = { count: flying.length, first: flying[0], tray: pourState.position };
+      }
+      if (!pourState.active && sample > 4) break;
+    }
+    eq(maxSpawned, 72, "all 72 tray chocolates spawned into flight");
+    eq(maxLanded, 72, "all 72 tray chocolates landed at the east window");
+    const endState = safe(() => rig.getTrayPourState(), null) || {};
+    eq(endState.active, false, "the 72-piece tray pour completes");
+    const endRig = getRigState();
+    eq(endRig.tray && endRig.tray.holes, 0, "every tray hole is cleared after the pour");
+    eq(endRig.instances && endRig.instances.tray, 72, "the visual tray stays at 72 after the return");
+    ok(!!firstFly && !!firstFly.tray
+      && Math.hypot(Number(firstFly.first.x) - Number(firstFly.tray.x),
+        Number(firstFly.first.z) - Number(firstFly.tray.z)) <= 0.9,
+      "the poured pieces launch from the carried tray rim into the window",
+      { firstFly });
+  });
+
   group("no_alley_mask", () => {
     ok(sceneSource.indexOf("buildAlley(") < 0, "scene.js no longer builds the service alley");
     ok(sceneSource.indexOf("outsideAlley") < 0, "scene.js has no outsideAlley reference");
@@ -2970,6 +3608,110 @@ function collectAssertions() {
       { fromBoxPos });
   });
 
+  group("golden_bright", () => {
+    /* docs/19 §5.1/§7 golden_bright: the old bug was a numeric emissive override
+     * becoming {r:undefined} -> NaN uniform -> black; every golden material must
+     * carry a THREE.Color emissive, warm gold, estimated lit luminance >= 0.35,
+     * r > g > b, map = goldFoil (>= 128x64), a thin additive rim with
+     * depthWrite:false and NO beam. */
+    const golden = { mode: "detector", state: "revealed", source: "detector", x: 2.0, y: tableTopY() + 0.05, z: 0.2 };
+    viewReset({ challenge: 3, nodes: ["t3-detector"], huntGolden: 1, golden });
+    safe(() => rig.spawnGolden(state));
+    stepFor(0.6);
+    const goldenObject = safe(() => rig.getGolden(), null);
+    const goldenState = safe(() => rig.getGoldenState(), null) || {};
+    ok(goldenState.visible === true, "the golden wrapper is visible after the reveal", { visible: goldenState.visible });
+    const material = goldenState.material || {};
+    ok(material.emissiveIsColor === true,
+      "getGoldenState().material.emissiveIsColor is true (THREE.Color, no NaN uniform)", material);
+    eq(material.emissiveHex, 0xffc24a, "the golden emissive is the warm 0xffc24a");
+    const emissiveValue = Number(material.emissiveHex) || 0;
+    const emissiveR = (emissiveValue >> 16) & 255;
+    const emissiveG = (emissiveValue >> 8) & 255;
+    const emissiveB = emissiveValue & 255;
+    ok(emissiveR > emissiveG && emissiveG > emissiveB,
+      "the golden emissive is warm (r > g > b)", { r: emissiveR, g: emissiveG, b: emissiveB });
+    ok(emissiveR >= 200 && emissiveG >= 120 && emissiveB <= 120,
+      "the golden emissive is bright gold (no dark/black emissive)", { r: emissiveR, g: emissiveG, b: emissiveB });
+    ok(isNum(material.emissiveIntensity) && material.emissiveIntensity >= 0.45
+      && material.emissiveIntensity <= 0.75,
+      "the revealed golden emissiveIntensity pulses inside 0.45-0.75", { intensity: material.emissiveIntensity });
+    ok(isNum(material.luminance) && material.luminance >= 0.35,
+      "the estimated lit golden luminance is >= 0.35", { luminance: material.luminance });
+    eq(material.map, "goldFoil", "the golden material maps the goldFoil canvas");
+    ok(material.rim === true, "getGoldenState().material.rim is true");
+    ok(material.colorIsColor === true && material.colorHex === 0xffffff,
+      "the golden base color stays white (the canvas carries the gold palette)", material);
+    eq(material.transparent, false, "the golden wrapper body is opaque");
+    /* EVERY golden mesh material must carry a THREE.Color emissive + goldFoil map */
+    const goldenObjects = goldenObject ? [goldenObject].concat(descendants(goldenObject)) : [];
+    const meshes = goldenObjects.filter((object) => object.isMesh);
+    ok(meshes.length >= 3, "the golden model has a body + two twisted foil ends (>= 3 meshes)",
+      { meshCount: meshes.length, names: meshes.map(objectName) });
+    let emissiveErrors = 0;
+    let mapErrors = 0;
+    let mapSizeErrors = 0;
+    const materials = [];
+    for (const mesh of meshes) {
+      const info = materialInfo(mesh.material);
+      materials.push(Object.assign({ name: objectName(mesh) }, info));
+      if (!info) { emissiveErrors += 1; continue; }
+      if (info.emissiveIsColor !== true) emissiveErrors += 1;
+      if (info.emissiveHex !== 0xffc24a) emissiveErrors += 1;
+      if (!isNum(info.emissiveIntensity) || info.emissiveIntensity < 0.3 || info.emissiveIntensity > 0.8) {
+        emissiveErrors += 1;
+      }
+      if (!info.hasMap || info.mapName !== "goldFoil") mapErrors += 1;
+      if (!info.mapImage || info.mapImage.width < 128 || info.mapImage.height < 64) mapSizeErrors += 1;
+    }
+    eq(emissiveErrors, 0, "EVERY golden mesh material has a THREE.Color 0xffc24a emissive (finite, no black)",
+      { materials });
+    eq(mapErrors, 0, "every golden mesh material carries the goldFoil map", { materials });
+    eq(mapSizeErrors, 0, "the goldFoil map is at least 128x64", { materials });
+    /* thin bright additive rim, no beam */
+    const model = goldenState.model || {};
+    ok(model.rim === true && model.rimAdditive === true && model.rimDepthWrite === false,
+      "the golden thin rim exists, is additive and depthWrite:false (no overbright beam)",
+      { rim: model.rim, rimAdditive: model.rimAdditive, rimDepthWrite: model.rimDepthWrite });
+    const rimObject = findMeshes((object) => objectName(object) === "goldenBarRim")[0] || null;
+    ok(!!rimObject && rimObject.material && rimObject.material.blending === THREE.AdditiveBlending
+      && rimObject.material.depthWrite === false && rimObject.renderOrder === 5,
+      "the golden rim object renders additively at renderOrder 5",
+      rimObject ? { material: materialInfo(rimObject.material), renderOrder: rimObject.renderOrder } : null);
+    const beamMeshes = findMeshes((object) => /beam/i.test(objectName(object)));
+    eq(beamMeshes.length, 0, "no golden-beam mesh exists in the scene", { names: beamMeshes.map(objectName) });
+    eq(model.beam, false, "getGoldenState().model.beam is false");
+    ok(!/goldenBeam\s*\(/.test(fxSource), "fx.js defines no goldenBeam()");
+    /* the model still is a bar at the safe spot, outside every container */
+    const barSize = model.barSize || {};
+    ok(Math.abs(Number(barSize.x) - 0.19) <= 1e-6 && Math.abs(Number(barSize.y) - 0.034) <= 1e-6
+      && Math.abs(Number(barSize.z) - 0.1) <= 1e-6,
+      "the golden body is the frozen 0.19x0.034x0.10 bar", { barSize });
+    const goldenWorldBox = worldBox(goldenObject);
+    ok(!!goldenWorldBox && goldenWorldBox.size.x >= 0.1 && goldenWorldBox.size.x <= 0.4
+      && goldenWorldBox.size.y >= 0.02 && goldenWorldBox.size.y <= 0.12
+      && goldenWorldBox.size.z >= 0.05 && goldenWorldBox.size.z <= 0.25,
+      "the golden world box stays bar sized", { goldenWorldBox });
+    if (goldenWorldBox) {
+      ok(goldenWorldBox.min.y >= tableTopY() - 0.002, "the golden wrapper never clips through the table",
+        { goldenWorldBox, tableTop: tableTopY() });
+    }
+    const presentation = goldenState.presentation || {};
+    approx(presentation.x, 2.0, 0.05, "the golden presentation x is the goldenSpot x (2.0)");
+    approx(presentation.z, 0.2, 0.05, "the golden presentation z is the goldenSpot z (0.2)");
+    approxRange(presentation.riseMs, 300, 450, "the golden rise duration is 300-450 ms");
+    ok(presentation.halo === true, "the golden presentation keeps its warm halo");
+    const position = goldenState.position || null;
+    ok(!!position && Math.abs(Number(position.x) - 2.0) <= 0.06
+      && Math.abs(Number(position.z) - 0.2) <= 0.06,
+      "the bright golden wrapper rests on the frozen goldenSpot (2.0, 0.2)", { position });
+    eq(goldenState.insideContainer, false, "the revealed golden wrapper is NOT inside a container");
+    ok(goldenState.raycastVisible === true, "the settled golden wrapper is crosshair-visible");
+    const glowSprites = goldenObjects.filter((object) => object.isSprite);
+    ok(glowSprites.length >= 1, "the golden model keeps its soft additive glow sprite(s)",
+      { count: glowSprites.length, names: glowSprites.map(objectName) });
+  });
+
   group("detector_model", () => {
     ok(!!magic, "src/world/magic.js is loaded (replaces objects.js)", { hook: safe(() => Object.keys(magic || {}), []) });
     ok(typeof safe(() => magic.getInteractables, null) === "function", "magic.getInteractables() exported");
@@ -3018,6 +3760,235 @@ function collectAssertions() {
       "hint range is NEAR within 3 m", { nearHint });
     ok(!!farHint && String(farHint.range).toUpperCase() === "FAR",
       "hint range is FAR beyond 3 m", { farHint });
+  });
+
+  group("detector_hand", () => {
+    /* docs/19 §5.3/§7 detector_hand: RMB carries the SAME detector group into the
+     * lower-right hand pose (camera-space (0.28,-0.12,-0.73), 0.793 m), the dial
+     * normal follows the camera VIEW AXIS (not the lens vector), the rendered
+     * needle matches the hint bearing, the proxy leaves getInteractables(), and
+     * stow/reset restore the exact frozen table pose. */
+    const detectorGroupCount = () => findMeshes((object) => objectName(object) === "foilDetector").length;
+    const cameraPlayerPose = () => {
+      const view = safe(() => world.getView(), null) || {};
+      const camera = world.camera;
+      return {
+        x: camera.position.x, y: camera.position.y, z: camera.position.z,
+        yaw: isNum(view.yaw) ? Number(view.yaw) : 0,
+      };
+    };
+    const worldQuatOf = (object) => {
+      const quat = new THREE.Quaternion();
+      object.getWorldQuaternion(quat);
+      return quat;
+    };
+    const wrapAngle = (value) => {
+      let angle = Number(value) || 0;
+      while (angle > Math.PI) angle -= Math.PI * 2;
+      while (angle < -Math.PI) angle += Math.PI * 2;
+      return angle;
+    };
+    viewReset({ nodes: ["t3-detector"], challenge: 3,
+      golden: { mode: "detector", state: "revealed", source: "detector", x: 2.0, y: 1.0, z: 0.2 } });
+    safe(() => magic.reset(state));
+    step(3);
+    setCameraPose(1.35, 1.6, -1.25, 1.02, -0.04);
+    /* table needle tracks with dt*7 smoothing: let it settle on the compass bearing */
+    step(45);
+    const detectorGroup = namedMesh("foilDetector");
+    ok(!!detectorGroup, "the foil detector group exists in the scene");
+    eq(detectorGroupCount(), 1, "exactly ONE detector group/model (reused when carried)");
+    const before = safe(() => magic.getDetectorState(), null) || {};
+    ok(before.carried === false && before.mode === "table", "the detector starts on the table",
+      { carried: before.carried, mode: before.mode });
+    ok(before.proxyVisible === true, "the table pick proxy is visible before the carry");
+    eq((safe(() => magic.getInteractables(), []) || []).length, 1, "one detector raycast target on the table");
+    const tablePose = before.tablePose || {};
+    approx(tablePose.position && tablePose.position.x, 2.65, 1e-6, "table pose x 2.65");
+    approx(tablePose.position && tablePose.position.y, 0.95, 1e-6, "table pose y = table top 0.95");
+    approx(tablePose.position && tablePose.position.z, 0.15, 1e-6, "table pose z 0.15");
+    const compass = Math.atan2(2.0 - 2.65, -(0.2 - 0.15));
+    approx(before.needleAngle, compass, 0.03, "desktop needleAngle is the world compass bearing (table behaviour unchanged)");
+    approx(before.needleScreenAngle, before.needleAngle, 1e-9, "desktop needleScreenAngle mirrors the needle angle");
+    /* carry: the proxy leaves the raycast list immediately */
+    const carry = safe(() => magic.setDetectorCarry(state, true), null);
+    ok(!!carry && carry.ok === true && carry.carried === true,
+      "magic.setDetectorCarry(state,true) -> {ok:true,carried:true}", carry);
+    eq(magic.isDetectorCarried(), true, "magic.isDetectorCarried() is true after the carry");
+    eq((safe(() => magic.getInteractables(), []) || []).length, 0,
+      "the detector table proxy leaves getInteractables() while carried");
+    const proxyObject = namedMesh("detectorTarget");
+    ok(!!proxyObject && proxyObject.visible === false, "the detector table proxy object is hidden while carried");
+    ok((safe(() => magic.getDetectorState(), null) || {}).mode === "carrying",
+      "the mode is 'carrying' during the 240 ms lift");
+    step(45);
+    world.scene.updateMatrixWorld(true);
+    const carried = safe(() => magic.getDetectorState(), null) || {};
+    ok(carried.carried === true && carried.mode === "hand", "the carried detector settles in hand mode",
+      { carried: carried.carried, mode: carried.mode });
+    ok(!!carried.handPose, "getDetectorState().handPose exists while carried");
+    ok(carried.visible === true, "the carried detector group is visible");
+    const camera = world.camera;
+    const measuredSpace = new THREE.Vector3().subVectors(
+      detectorGroup.getWorldPosition(new THREE.Vector3()), camera.position
+    ).applyQuaternion(new THREE.Quaternion().copy(camera.quaternion).invert());
+    approx(measuredSpace.x, 0.28, 0.02, "hand-pose camera-space x ~ 0.28");
+    approx(measuredSpace.y, -0.12, 0.02, "hand-pose camera-space y ~ -0.12");
+    approx(measuredSpace.z, -0.73, 0.02, "hand-pose camera-space z ~ -0.73");
+    const cameraDistance = measuredSpace.length();
+    approx(cameraDistance, 0.793, 0.02, "the held detector sits ~0.793 m in front of the eye");
+    ok(cameraDistance <= 0.8, "the held detector stays inside 0.8 m of the camera",
+      { cameraDistance: round3(cameraDistance) });
+    const handPose = carried.handPose || {};
+    approx(handPose.cameraSpace && handPose.cameraSpace.x, measuredSpace.x, 0.003,
+      "handPose.cameraSpace reports the measured offset x");
+    approx(handPose.cameraSpace && handPose.cameraSpace.y, measuredSpace.y, 0.003,
+      "handPose.cameraSpace reports the measured offset y");
+    approx(handPose.cameraSpace && handPose.cameraSpace.z, measuredSpace.z, 0.003,
+      "handPose.cameraSpace reports the measured offset z");
+    approx(handPose.distance, cameraDistance, 0.003, "handPose.distance reports the measured camera distance");
+    /* the whole physical detector must be inside the 1280x720 (fov 70, 16:9) view:
+     * project the REAL vertices of every detector mesh to NDC (an AABB over the
+     * torus bezel would over-estimate the empty near corners). */
+    camera.aspect = 1280 / 720;
+    if (typeof camera.updateProjectionMatrix === "function") camera.updateProjectionMatrix();
+    world.scene.updateMatrixWorld(true);
+    const detectorMeshes = (detectorGroup ? descendants(detectorGroup) : [])
+      .filter((object) => object.isMesh && object.geometry);
+    ok(detectorMeshes.length >= 7,
+      "the detector model has its base/housing/lid/knob/dial/glass/bezel/needle meshes",
+      { count: detectorMeshes.length, names: detectorMeshes.map(objectName) });
+    let frameFits = detectorMeshes.length >= 7;
+    let verticesProjected = 0;
+    const union = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+    for (const mesh of detectorMeshes) {
+      const bounds = objectNdcVertexBounds(mesh);
+      if (!bounds || bounds.behind > 0) { frameFits = false; continue; }
+      verticesProjected += bounds.vertices;
+      union.minX = Math.min(union.minX, bounds.minX);
+      union.maxX = Math.max(union.maxX, bounds.maxX);
+      union.minY = Math.min(union.minY, bounds.minY);
+      union.maxY = Math.max(union.maxY, bounds.maxY);
+    }
+    ok(verticesProjected > 0, "the detector vertices project into the camera frustum",
+      { verticesProjected });
+    ok(frameFits && union.minX >= -1 && union.maxX <= 1 && union.minY >= -1 && union.maxY <= 1,
+      "the complete carried detector (bezel + dial + needle) is inside the frame at fov 70 / 16:9",
+      { ndcBounds: union, verticesProjected });
+    ok(union.minX >= -1 && union.maxX <= 1 && union.minY >= -1 && union.maxY <= 1
+      && (union.minX + union.maxX) / 2 > 0.1 && (union.minY + union.maxY) / 2 < -0.05,
+      "the carried detector sits in the lower-right of the frame",
+      { ndcBounds: union, center: { x: round3((union.minX + union.maxX) / 2), y: round3((union.minY + union.maxY) / 2) } });
+    /* the dial faces the CAMERA VIEW AXIS (not the lens-centre vector) */
+    const dial = namedMesh("detectorDialMesh");
+    const needle = namedMesh("detectorNeedle");
+    ok(!!dial && !!needle, "the detector dial + needle meshes exist");
+    if (dial && needle) {
+      const dialQuat = worldQuatOf(dial);
+      const dialNormal = new THREE.Vector3(0, 0, 1).applyQuaternion(dialQuat).normalize();
+      const cameraBackward = new THREE.Vector3(0, 0, 1).applyQuaternion(camera.quaternion).normalize();
+      const facingDot = dialNormal.dot(cameraBackward);
+      ok(facingDot >= Math.cos((2 * Math.PI) / 180),
+        "the dial normal is the camera-facing axis (<= 2 deg from the view axis, not the lens vector)",
+        { facingDot: round3(facingDot), dialNormal: cloneVector(dialNormal), cameraBackward: cloneVector(cameraBackward) });
+      const dialUp = new THREE.Vector3(0, 1, 0).applyQuaternion(dialQuat).normalize();
+      const cameraUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
+      ok(dialUp.dot(cameraUp) >= Math.cos((3 * Math.PI) / 180),
+        "the dial +y stays aligned to screen +y (<= 3 deg)",
+        { upDot: round3(dialUp.dot(cameraUp)) });
+      /* rendered needle screen direction must match the hint arrow/bearing */
+      const hint = safe(() => magic.getDetectorHint(state, cameraPlayerPose()), null);
+      ok(!!hint && hint.known === true, "the HUD hint is known while carried", hint);
+      if (hint) {
+        const needleWorld = new THREE.Vector3(0, 1, 0).applyQuaternion(worldQuatOf(needle)).normalize();
+        const needleCamera = needleWorld.clone()
+          .applyQuaternion(new THREE.Quaternion().copy(camera.quaternion).invert());
+        const screenAngle = Math.atan2(needleCamera.x, needleCamera.y);
+        const screenErrorDeg = Math.abs(wrapAngle(screenAngle - hint.bearing)) * (180 / Math.PI);
+        ok(screenErrorDeg <= 45,
+          "the rendered needle points along the hint arrow bearing (<= 45 deg)",
+          { screenAngle: round3(screenAngle), hintBearing: round3(hint.bearing), errorDeg: round3(screenErrorDeg), arrow: hint.arrow });
+        approx(carried.needleScreenAngle, hint.bearing, 0.02,
+          "getDetectorState().needleScreenAngle == hint.bearing (screen clockwise from up)");
+        approx(carried.needleAngle, -hint.bearing, 0.02, "carried needleAngle == -hint.bearing");
+        approx(carried.targetBearing, hint.bearing, 0.02, "getDetectorState().targetBearing == hint.bearing");
+        approx(carried.targetDistance, hint.distance, 0.02, "getDetectorState().targetDistance == hint.distance");
+      }
+      ok(carried.targetKnown === true, "getDetectorState().targetKnown is true with a golden target");
+    }
+    /* stow: 220 ms back to the EXACT table pose, proxy restored afterwards */
+    const stow = safe(() => magic.setDetectorCarry(state, false), null);
+    ok(!!stow && stow.ok === true && stow.carried === false,
+      "magic.setDetectorCarry(state,false) -> {ok:true,carried:false}", stow);
+    eq(magic.isDetectorCarried(), false, "isDetectorCarried() is false after the stow request");
+    eq((safe(() => magic.getDetectorState(), null) || {}).mode, "stowing",
+      "the mode is 'stowing' during the 220 ms return");
+    eq((safe(() => magic.getInteractables(), []) || []).length, 0,
+      "the detector proxy stays non-raycastable during the stow animation");
+    step(20);
+    world.scene.updateMatrixWorld(true);
+    const stowed = safe(() => magic.getDetectorState(), null) || {};
+    eq(stowed.mode, "table", "the stow finishes in table mode");
+    eq(stowed.carried, false, "the stowed detector reports carried:false");
+    const stowedPosition = detectorGroup ? detectorGroup.getWorldPosition(new THREE.Vector3()) : null;
+    ok(!!stowedPosition && vectorDistance(stowedPosition, { x: 2.65, y: 0.95, z: 0.15 }) <= 1e-6,
+      "the stow restores the exact frozen table pose", { stowedPosition });
+    if (stowedPosition) {
+      const stowedQuat = worldQuatOf(detectorGroup);
+      approx(stowedQuat.x, 0, 1e-9, "stow restores the identity quaternion x");
+      approx(stowedQuat.y, 0, 1e-9, "stow restores the identity quaternion y");
+      approx(stowedQuat.z, 0, 1e-9, "stow restores the identity quaternion z");
+      approx(stowedQuat.w, 1, 1e-9, "stow restores the identity quaternion w");
+    }
+    ok(stowed.proxyVisible === true, "the stow restores the table pick proxy");
+    eq((safe(() => magic.getInteractables(), []) || []).length, 1,
+      "the detector is raycastable again after the stow");
+    ok(!!proxyObject && proxyObject.visible === true, "the detector table proxy object is visible again");
+    eq(stowed.heldQuat, null, "the stow clears heldQuat");
+    /* reset()/pause put the detector back on the table too */
+    ok((safe(() => magic.setDetectorCarry(state, true), null) || {}).ok === true,
+      "carry again for the reset test");
+    step(30);
+    eq(magic.isDetectorCarried(), true, "carried before the reset");
+    safe(() => magic.reset(state));
+    const resetDetector = safe(() => magic.getDetectorState(), null) || {};
+    eq(resetDetector.carried, false, "reset() clears the carried flag");
+    eq(resetDetector.mode, "table", "reset() restores table mode");
+    eq(resetDetector.proxyVisible, true, "reset() restores the table pick proxy");
+    eq((safe(() => magic.getInteractables(), []) || []).length, 1, "reset() restores the raycast target");
+    world.scene.updateMatrixWorld(true);
+    const resetPosition = detectorGroup ? detectorGroup.getWorldPosition(new THREE.Vector3()) : null;
+    ok(!!resetPosition && vectorDistance(resetPosition, { x: 2.65, y: 0.95, z: 0.15 }) <= 1e-6,
+      "reset() restores the exact frozen table pose", { resetPosition });
+    /* no golden target: hint known:false, needle idles, still carry-able */
+    viewReset({ nodes: ["t3-detector"], challenge: 3,
+      golden: { mode: "detector", state: "pending", source: "detector" } });
+    safe(() => magic.reset(state));
+    step(5);
+    const pendingHint = safe(() => magic.getDetectorHint(state, cameraPlayerPose()), null);
+    ok(!!pendingHint && pendingHint.known === false,
+      "the hint reports known:false with no resolvable golden target", pendingHint);
+    ok((safe(() => magic.setDetectorCarry(state, true), null) || {}).ok === true,
+      "the detector can still be carried with no golden target");
+    step(45);
+    const idle = safe(() => magic.getDetectorState(), null) || {};
+    ok(idle.carried === true && idle.mode === "hand", "the detector is in hand with no target");
+    eq(idle.targetKnown, false, "targetKnown is false with no target");
+    ok(isNum(idle.needleAngle) && Math.abs(idle.needleAngle) <= 0.46,
+      "no target -> slow idle needle swing (|needleAngle| <= 0.46 rad)", { needleAngle: idle.needleAngle });
+    approx(idle.needleScreenAngle, -idle.needleAngle, 1e-3,
+      "the idle needleScreenAngle mirrors needleAngle");
+    /* not owned: refuse the carry, no model/proxy exposed */
+    viewReset({ nodes: [] });
+    safe(() => magic.reset(state));
+    step(2);
+    const refused = safe(() => magic.setDetectorCarry(state, true), null);
+    ok(!!refused && refused.ok === false && refused.carried === false && refused.reason === "notOwned",
+      "setDetectorCarry refuses when t3-detector is not owned", refused);
+    eq(magic.isDetectorCarried(), false, "a refused carry leaves the detector on the table");
+    eq((safe(() => magic.getDetectorState(), null) || {}).installed, false,
+      "the detector reports installed:false when not owned");
+    eq(detectorGroupCount(), 1, "still exactly one detector group after the carry/stow/reset cycles");
   });
 
   group("magic_motes_carriers", () => {
@@ -3263,9 +4234,9 @@ if (MODE === "audit") {
     const failedChecks = checks.filter((entry) => !entry.ok);
     const summary = [
       "",
-      "The Golden Wrapper v0.7.5 - scene probe (post-fix assertions, browser-free)",
+      "The Golden Wrapper v0.7.6 - scene probe (post-fix assertions, browser-free)",
       "generated: " + STARTED_AT,
-      "contract: docs/17-v0.7.5-polish-contract.md section 9",
+      "contract: docs/19-v0.7.6-contract.md section 7",
       "",
     ];
     for (const entry of groupResults) {
