@@ -121,7 +121,8 @@
 - 开箱/箱：开壳无顶/无挡视线内衬，**8 个 0.40 缩放箱体 4×2 展示全部可读**；320 ms 开壳沉降 + 木板抛飞；巧克力箱改开顶托盘 + 后铰链盖；糖块从盘内实际位置飞出；空箱 0.5 s 侧倒淡出。
 - 金券：总在桌面安全点 (2.0,0.2) **箱外**出现，380 ms 升起/放大 + 暖光；`insideContainer:false`。
 - 魔法：删除魔法手；光点 + 载体模型（迷你箱/带纸糖/裸糖），阶段 1 悬浮箱、阶段 2 拆纸→裸糖、阶段 3 送窗；2/3 并行载体池；光点大小/亮度/尾迹细化。
-- 最终 build：`game/the-golden-wrapper.html` **1,446,840 B / sha256 `13f538cc12450968a3cdd1c13ef9cae05aaca2f9263aff29f471f5d982ef63f2`**；24,249 lines；预算 1,450,000 B（用户 2026-11-01 为本轮批准）；1 inline script/0 external。
+- 最终 build：`game/the-golden-wrapper.html` **1,446,840 B / sha256 `13f538cc12450968a3cdd1c13ef9cae05aaca2f9263aff29f471f5d982ef63f2`**；24,249 lines；v0.7.5 时预算 1,450,000 B（用户 2026-11-01 为本轮批准）；1 inline script/0 external。
+- 检查点后预算变更：用户 2026-11-01 把项目单文件预算提高到 **5,000,000 B**（v0.7.6 使用；见 docs/18）。
 - 浏览器无关门禁：check_copy OK；core 634/0；select 134/0；automation 339/0；interaction **186/186（23 groups）**；scene_probe **469/469（21 groups）**；e2e static **45/0/0**；`node --check`/`py_compile` 干净。
 - 平衡沿用 v0.7.4 的 lower-bound 数据：**4–6 分钟 band 未达成/未证明**；未改冻结成本，未伪造 PASS。
 - 检查点：用户 2026-11-01 要求保存 **`v0.7.5-checkpoint`**（阶段性检查点，非 release/acceptance tag）；下一轮提示词 [docs/18](18-next-conversation-prompt-v0.7.6.md)。

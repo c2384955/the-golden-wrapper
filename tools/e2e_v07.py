@@ -150,12 +150,12 @@ from e2e_test import (  # noqa: E402
 ROOT = base.ROOT
 DEFAULT_BUILD = ROOT / "game" / "the-golden-wrapper.html"
 DEFAULT_OUT = ROOT / ".tmp" / "qa"
-# docs/17 §2 + user sign-off 2026-11-01: v0.7.5 budget raised to 1,450,000 B (no compression).
-SIZE_BUDGET = 1_450_000
+# docs/18 + user sign-off 2026-11-01: project budget raised to 5,000,000 B (no compression).
+SIZE_BUDGET = 5_000_000
 
 # ---------------------------------------------------------------------------
 # Frozen v0.7.4 numbers (docs/16 §2/§3/§4/§5/§7) plus the v0.7.5 docs/17
-# polish changes (budget 1,450,000; belt removed, east iron window target).
+# polish changes (project budget 5,000,000; belt removed, east iron window target).
 # ---------------------------------------------------------------------------
 EXPECTED_ROOM = (15.0, 10.0, 5.0)
 EXPECTED_TABLE = {"length": 7.4, "width": 1.6, "topY": 0.95, "legHeight": 0.9}
@@ -1892,7 +1892,7 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
     section = run_static_checks(build_path)
     checks: list[dict] = section["checks"]
     info: dict = section["info"]
-    # docs/17 §2 + user sign-off 2026-11-01: v0.7.5 budget is 1,450,000 B.
+    # docs/18 + user sign-off 2026-11-01: project budget is 5,000,000 B.
     # The imported base harness still carries the historical 1,250,000 B
     # file.size_budget check; drop it and re-evaluate below with SIZE_BUDGET.
     checks[:] = [check for check in checks if check.get("id") != "file.size_budget"]
@@ -1922,7 +1922,7 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
     add("static.build_meta", "pass",
         f"{info['bytes']:,} bytes, {info['lines']:,} lines, sha256 {info['sha256']}")
     mark("static.v075_size_budget", len(data) <= SIZE_BUDGET,
-         f"{len(data):,} bytes <= {SIZE_BUDGET:,} single-file budget (user-approved 1.45 MB)",
+         f"{len(data):,} bytes <= {SIZE_BUDGET:,} single-file budget (user-approved 5 MB)",
          f"{len(data):,} bytes exceeds {SIZE_BUDGET:,} single-file budget")
 
     # -- embedded v0.7.4 tuning (parse GW.TUNING instead of fragile regexes) --

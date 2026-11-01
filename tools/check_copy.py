@@ -146,9 +146,9 @@ def main() -> int:
                 fail(f"{label} in fact {name}: {value!r}")
 
     size = len(html.encode("utf-8"))
-    # docs/17 §2 + user sign-off 2026-11-01: v0.7.5 budget is 1,450,000 bytes.
-    if size > 1_450_000:
-        fail(f"built HTML is too large for the single-file target: {size:,} bytes (> 1,450,000)")
+    # docs/18 + user sign-off 2026-11-01: project budget raised to 5,000,000 bytes.
+    if size > 5_000_000:
+        fail(f"built HTML is too large for the single-file target: {size:,} bytes (> 5,000,000)")
 
     # ---- v0.7.5 frozen tuning contract (docs/17) -------------------------
     if tuning.get("version") != 6:

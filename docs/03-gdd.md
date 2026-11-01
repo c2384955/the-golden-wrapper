@@ -5,7 +5,7 @@
 对应作业：EAP AI Foundations — Winter Concert AI Project（产品选项：**Game**）
 当前实现合同：[docs/17-v0.7.5-polish-contract.md](17-v0.7.5-polish-contract.md)；规则基础 [docs/16-v0.7.4-contract.md](16-v0.7.4-contract.md)。历史版本与旧验收见 [docs/13-history.md](13-history.md)。
 
-> 最终 build：`game/the-golden-wrapper.html` **1,446,840 B / sha256 `13f538cc12450968a3cdd1c13ef9cae05aaca2f9263aff29f471f5d982ef63f2`**（预算 1,450,000 B，用户 2026-11-01 为本轮批准提高；不压缩/不 gzip）。
+> 最终 build：`game/the-golden-wrapper.html` **1,446,840 B / sha256 `13f538cc12450968a3cdd1c13ef9cae05aaca2f9263aff29f471f5d982ef63f2`**（v0.7.5 时预算 1,450,000 B；用户在检查点后把项目预算提高到 **5,000,000 B** 供 v0.7.6；不压缩/不 gzip）。
 > 浏览器无关门禁：check_copy OK；core **634/0**；select **134/0**；automation **339/0**；interaction **186/186（23 groups）**；scene_probe **469/469（21 groups）**；`e2e_v07 --static-only` **45/0/0**；`node --check`/`py_compile` 干净。**Chrome/Edge 运行验收 HELD。**
 > **平衡目标未达成**：lower-bound efficient policy normal p50 **3:46.1**、fast **3:03.0**（band 4:00–6:00 / fast ≥3:30）；normal p95、slow p95、100% 完成、全清 2.8–3.3 h 达标；未改冻结成本、未伪造 PASS。
 
@@ -29,7 +29,7 @@
 | 三个显式挑战 | 手动拆 15 → 3 个自动节点 → 探测器/最后一箱 |
 | 玩家读到演出信息 | 标题页/事实板/结局页 F1–F5 |
 | 巧克力工厂、雪夜、暖灯、金色 | 15×10×5 仓库、单主窗 3D 城市、东墙铁窗、暖灯/金箔/魔法光点载体 |
-| 单 HTML、离线可分享 | three.js r158 内联、运行时零网络、≤1.45 MB（用户 2026-11-01 为本轮批准提高） |
+| 单 HTML、离线可分享 | three.js r158 内联、运行时零网络、当前项目预算 **≤5,000,000 B**（用户 2026-11-01 检查点后提高到 5 MB） |
 | 原创、不抄电影 | 只用几何体与 Canvas 程序纹理 |
 
 **明确不做**：2D 降级、多房间、跳跃/重力、物理引擎、实时阴影/后处理/PBR、外部素材/CDN、联网、音效文件、背包 UI、游戏内按钮、新浏览器 profile。
@@ -207,7 +207,7 @@ src/boot.js   菜单、存档、主循环、性能治理、慢动作
 src/tuning.json / copy.json  唯一数值/文案来源
 ```
 
-- 构建：`tools/build_game.py` 合并 shell + copy + tuning + core/world/input/boot + 去 warning 的 three.min.js；构建时只删除**整行源码注释**以守住 1.45 MB（用户 2026-11-01 为本轮批准提高预算），源码保留完整注释。
+- 构建：`tools/build_game.py` 合并 shell + copy + tuning + core/world/input/boot + 去 warning 的 three.min.js；构建时只删除**整行源码注释**；项目预算已提高到 **5,000,000 B**（用户 2026-11-01 检查点后批准），源码保留完整注释。
 - 单文件内 `GW` 命名空间；core 不 import three/DOM/window。
 - 启动：DOM ready → 存档/WebGL 检测 → 场景/箱堆/魔法层 → 标题页 → PLAY 指针锁定 → 主循环。
 - 主循环：input → core.tick（真实 dt） → interaction.update（真实 dt） → world.update（动画 dt 可被金券慢动作缩放） → hud → board → events。
@@ -224,7 +224,7 @@ src/tuning.json / copy.json  唯一数值/文案来源
 | 像素比 | min(dpr,1.5)；低帧率降 |
 | 可见巧克力 | ≤822（13×60 堆 + 24 托盘 + 6 手 + 12 飞行；箱内 60 与目标堆此消彼长） |
 | 传送带 | **无短传送带**；只保留东墙铁窗框/窗扇 + 黑色渐变蒙版；**无墙外模型** |
-| 单文件 | 用户 2026-11-01 为本轮 v0.7.5 批准 **1,450,000 B** 上限（不压缩/不 gzip）；实现 1,446,840 B |
+| 单文件 | 当前项目上限 **5,000,000 B**（用户 2026-11-01 检查点后批准；v0.7.5 当时为 1,450,000）；当前实现 1,446,840 B |
 
 - 窗外仍是 3D 近/中/远低多边形 + 雾/雪/视差；东墙窗口内只有铁窗结构 + 黑渐变蒙版，没有短传送带。
 - 无实时阴影/后处理/PBR/外部素材/CDN；自动化视觉只用几何体/Canvas/粒子；v0.7.5 的光点载体是几何体 + 发光 sprite，不是魔法手。

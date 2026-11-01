@@ -1877,8 +1877,8 @@ def run_static_checks(build_path: Path) -> dict:
     data = build_path.read_bytes()
     info.update({"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
     add("file.exists", "pass", f"{info['bytes']:,} bytes, sha256 {info['sha256'][:16]}...")
-    add("file.size_budget", "pass" if len(data) <= 1_450_000 else "fail",
-        f"{len(data):,} bytes (budget 1,450,000; v0.7.5 user-approved increase)")
+    add("file.size_budget", "pass" if len(data) <= 5_000_000 else "fail",
+        f"{len(data):,} bytes (budget 5,000,000; user-approved 2026-11-01)")
 
     try:
         text = data.decode("utf-8")

@@ -112,8 +112,9 @@ def strip_build_comments(text: str) -> str:
     """Drop FULL-LINE comments from the generated bundle only.
 
     The source stays fully commented for review; the single-file artifact has a
-    1.45 MB budget (user-approved 2026-11-01 for the v0.7.5 polish pass;
-    the earlier v0.7.4 ceiling was 1.40 MB). This deliberately removes only comments that start at the
+    5.0 MB project budget (user-approved 2026-11-01 after the v0.7.5 checkpoint;
+    earlier ceilings were 1.45 MB for v0.7.5 and 1.40 MB for v0.7.4). This
+    deliberately removes only comments that start at the
     beginning of a line (after indentation), preserving strings/templates and
     inline comments.  Newlines are kept so generated line numbers stay stable.
     """
@@ -269,7 +270,7 @@ def check_final(html: str, output: Path) -> dict:
         # only check our generated wrapper and shell before the vendor marker.
         pass
     size = len(html.encode("utf-8"))
-    if size > 1_450_000:
+    if size > 5_000_000:
         fail(f"final file is unexpectedly large: {size:,} bytes")
     meta = {
         "output": str(output.relative_to(ROOT)) if output.is_relative_to(ROOT) else str(output),

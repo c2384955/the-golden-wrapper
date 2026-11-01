@@ -61,8 +61,9 @@
 | 36 | 分工/实施 | 11-01 | DeepSeek Harness Lead → rig-vis / scene-vis / window-dev / interaction-dev / auto-rules / qa-dev | 共享任务 task-7..task-13（完整 description 在 task board；均指向 docs/17）：pile 删带+8 箱+开顶盒+托盘+金券；magic 光点载体；scene 删带碰撞+铁窗目标；drag/interaction 手托/铁窗释放；软件审查渲染；scene_probe/interaction/e2e/check_copy v0.7.5。Lead 冻结 API/QA 事实，组员不 commit、不写 game/docs。 | 组员真实交付；中途修两个 seam：scene 直选窗口需 interaction 追加 getHatchInteractables，pile 曾重复 opening proxy 已删；构建 1,445,846 B 超出上轮 1.40 MB，Lead 给用户 1,450,000 B 选项，用户批准**不压缩、预算提高到 1.45 MB**。 | 接受预算决定；不改冻结规则/成本，不 gzip；更新 build/check/e2e 预算到 1,450,000 B。 | 最终 build 1,446,840 B；继续 QA 修工具。 |
 | 37 | 测试 | 11-01 | DeepSeek Harness Lead（无浏览器） | 用户批准 1.45 MB 后要求继续完成；本轮不启动浏览器。 | Lead/qa 独立复跑最终 build（`13f538cc…`，1,446,840 B）：check_copy OK；core **634/0**；select **134/0**；automation **339/0**；interaction **186/186（23 groups）**；scene_probe **469/469（21 groups）**；e2e static **45/0/0**；`node --check`/`py_compile` 干净。balance 沿用 v0.7.4 lower-bound：normal p50 3:46.1/fast 3:03.0，band 未达成。soft_render.py 生成 pile/table/tray/magic/golden/window 审查渲染。 | 接受门禁数据；不把软件渲染/浏览器无关 probe 当 Chrome/Edge 验收；不声称最终完成。 | 用户手动打开 build 做视觉冒烟；Chrome/Edge、真人 5 局、教室 fps、M4、M1/M2 手工修改仍 HELD/未做。 |
 | 38 | 检查点/下一轮 | 11-01 | 用户 → DeepSeek Harness Lead | "保存阶段性检查点，写下一轮新对话优化提示词：1.板条箱按2*2*2箱子大小真实建模，箱子也按照长宽高各二来摆。2.继续优化检查开箱的建模和动画，会穿模和透视。而且箱子建模视觉不正确，感觉少了一两个面。3.手上拿着已拆封巧克力时自动放到托盘。4.托盘的巧克力上限*3。5.探测器要可以右键拿在手上，实时指示金奖券位置。6.优化金奖券的建模，目前是偏黑偏暗。" | Lead 只更新 docs/README/checkpoint 记录：写 `docs/18-next-conversation-prompt-v0.7.6.md`、docs/06 §5、README/01/02/13/17 检查点与提示词链接；创建 annotated `v0.7.5-checkpoint`。6 项优化本轮不实现。 | 接受“只保存检查点、不实现下一轮”；计划批准前不改 src/game；不启动浏览器、不 tag release。 | 新对话按 docs/18 先只读探索，计划批准后实现 6 点。 |
+| 39 | 预算变更 | 11-01 | 用户 → DeepSeek Harness Lead | "大小预算改到5M" | Lead 把项目单文件上限从 1.45 MB 改为 **5,000,000 B**：更新 `tools/build_game.py`、`check_copy.py`、`e2e_test.py`、`e2e_v07.py` SIZE_BUDGET 与 messages；docs/18 提示词/README/01/02/03/06/13/17 记录预算；build 产物不变（1,446,840 B / `13f538cc…`），未压缩。 | 接受 5 MB 预算；不压缩/不 gzip；仍保留人工项/浏览器 HELD；本轮不改游戏代码。 | 重新跑 build/check_copy/e2e static；checkpoint tag 与预算文档同步。 |
 
-**v0.7.5 状态说明**：第 35–38 条为本轮真实记录；最终 build 1,446,840 B / `13f538cc…`；浏览器无关门禁全绿，但 **4–6 分钟 band 未达成（lower-bound 3:46/3:03）**，**Chrome/Edge 运行验收 HELD**，M1/M2 手工修改仍未发生（保持“待用户手改”）。检查点 tag `v0.7.5-checkpoint` 已保存（非 release/acceptance）。
+**v0.7.5 状态说明**：第 35–39 条为本轮真实记录；最终 build 1,446,840 B / `13f538cc…`；浏览器无关门禁全绿，但 **4–6 分钟 band 未达成（lower-bound 3:46/3:03）**，**Chrome/Edge 运行验收 HELD**，M1/M2 手工修改仍未发生（保持“待用户手改”）。检查点 tag `v0.7.5-checkpoint` 已保存（非 release/acceptance）；用户随后把项目预算改为 5,000,000 B。
 
 阶段取值建议：`垂直切片` / `交互` / `手感` / `数值` / `内容` / `修复` / `测试` / `需求变更` / `需求确认` / `设计/决策` / `诊断` / `分工`。
 
@@ -86,7 +87,7 @@
 
 ## 4. 提交前自检
 
-- [x] 主表 ≥ 8 条（当前 38 条；v0.7.4 条目 32–34、v0.7.5 条目 35–38 为真实记录）
+- [x] 主表 ≥ 8 条（当前 39 条；v0.7.4 条目 32–34、v0.7.5 条目 35–39 为真实记录）
 - [x] 迭代记录 ≥ 3 条（R1–R4；R4 为用户环境未验证的工程迭代）
 - [ ] 手工修改 ≥ 2 条（M1–M2）——**待用户亲手做**，当前未完成
 - [x] 所有 prompt 均为原文，没有事后补写（节选处标注原文节选/任务板 description 引用）
