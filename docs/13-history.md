@@ -92,11 +92,26 @@
 - 未做：Chrome/Edge 运行验收 HELD；真人 5 局、教室 fps、M4、M1/M2 手工修改；未打 tag。
 - 已知问题：旧文档把“箱堆/主窗”写成屏幕左侧，实际面向主窗时屏幕右 = 世界 -x，v0.7.3 已修正；旧压机/拆纸垫/Tongs/Peeler/Gloves 已在 v0.7.3 移除。
 
-## 9. v0.7.3 变更摘要（当前）
+## 9. v0.7.3 变更摘要（历史）
 
 - 布局：桌面右→左箱位 → 工作区 → 托盘 → 东墙传送带舱门；箱堆/主窗不动。
 - 交互：右键拿放巧克力/箱子；长按 700ms 拆整叠；撬棍 1 下/无撬棍 4 下；拖拽只保留托盘。
 - 系统：单托盘科技解锁/自动放置；桌面 5 固定堆+8 散堆、托盘 24 堆叠；传送带回收替代压机；14 节点/C2 156；save v5；放大拾取代理。
-- 真实门禁：build `1,234,597 B / bf41db00…`；core 523/0、select 113/0、interaction 69/69、static 32/0、balance 1000×3 PASS（rebaselined）、真实集成审计 43/43。
+- 真实门禁：build `1,234,597 B / bf41db00…`；core 523/0、select 113/0、interaction 69/69、static 32/0、balance 1000×3 PASS（rebaselined）。
 - 平衡：normal ≈5:16（集成 5:27）、slow ≈7:03（7:18）、fast ≈4:07（4:15）；原 3–5 分钟目标未达成，用户 2026-10-31 知情接受保留 156 成本。
 - 仍未做：Chrome/Edge 运行验收 HELD；真人 5 局、教室 fps、M4、M1/M2 手工修改；未打 tag。
+
+## 10. v0.7.4 变更摘要（当前 → 下一轮归档）
+
+- 经济：2 FOIL/块（拆 +1、送窗口 +1）；`t2-double` 手动拆 +2（合计 3/块）；`t2-free-taste` 无冷却吃 +0.5；C1 改为手动拆 15；旧 1:1 废除。
+- 科技树：11 节点（T1 5 / T2 5 / T3 1）；T2 auto-pry 30 / auto-unwrap 50 / auto-export 76 / double 40 / free-taste 60；T3 detector 80；C2 156；旧 T2 机械/旧 T3 删除。
+- 自动线：真实库存三阶段（搬箱/拆糖/送窗口），同一时间 1 箱，按块事务，玩家可抢，金券保护；save v6；jobs/reservations；事件。
+- 布局：桌 8.4→7.4 m；东墙只留窗口 + 短带 6.3–7.5，删除墙外巷道；托盘拖到短带倾倒回位；黑渐变蒙版。
+- 修复：手部 wrapped/bare 两网格、开壳 woodCrate 贴图/内衬、label 同步晃动、巧克力箱铰链/内衬/60 块、空箱 0.5 s 淡出、左键长按倒箱/右键拿回桌箱。
+- C3：探测器定位浅层金券（HUD 方位/NEAR/FAR）或清完 50 箱最后一箱；金券金色糖纸巧克力条、揭示暂停+0.35x/0.7s 慢动作、左键夺取。
+- 最终 build：`game/the-golden-wrapper.html` **1,396,815 B / sha256 `d48e52b9130dcc626f14cbbf878ce29eb06d5e0452bd4a800adff938ce13d0a4`**；预算 1,400,000 B（用户 2026-11-01 批准）；单 inline script/0 external。
+- 浏览器无关门禁：check_copy OK；core 634/0；select 134/0；automation 339/0；interaction 132/132；scene_probe 232/232；e2e static 37/0/0；`node --check`/`py_compile` 干净。
+- 平衡：lower-bound efficient 1000×3：normal p50 3:46.1/p95 3:47.3；slow 5:20.4/5:22.4；fast 3:03.0/3:03.9；100% 完成；全清 slow 2.93 h / normal 2.91 h / fast 2.89 h（2.8–3.3 h 内）。**4–6 分钟 band 未达成/未证明**；tray-min normal 4:05 但 fast 3:17；未改冻结成本，未伪造 PASS。
+- 未做：Chrome/Edge 运行验收 HELD；真人 5 局、教室 fps、M4、M1/M2 手工修改；本轮不打 tag。
+
+

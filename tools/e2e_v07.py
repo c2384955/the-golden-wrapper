@@ -150,31 +150,35 @@ from e2e_test import (  # noqa: E402
 ROOT = base.ROOT
 DEFAULT_BUILD = ROOT / "game" / "the-golden-wrapper.html"
 DEFAULT_OUT = ROOT / ".tmp" / "qa"
-SIZE_BUDGET = 1_250_000
+# docs/16 §10 + user sign-off 2026-11-01: budget raised to 1,400,000 B (no compression).
+SIZE_BUDGET = 1_400_000
 
 # ---------------------------------------------------------------------------
-# Frozen v0.7.3 numbers (docs/14-v0.7.3-contract.md, sections 1, 2, 3, 5, 7)
+# Frozen v0.7.4 numbers (docs/16-v0.7.4-contract.md sections 2, 3, 4, 5, 7)
 # ---------------------------------------------------------------------------
 EXPECTED_ROOM = (15.0, 10.0, 5.0)
-EXPECTED_TABLE = {"length": 8.4, "width": 1.6, "topY": 0.95, "legHeight": 0.9}
-EXPECTED_TABLE_CENTER = (0.9, 0.6)
-EXPECTED_TABLE_RECT = {"minX": -3.3, "maxX": 5.1, "minZ": -0.2, "maxZ": 1.4}
-# docs/14 §1.2: table runs right -> left in world -x -> +x; array order = flow order.
+EXPECTED_TABLE = {"length": 7.4, "width": 1.6, "topY": 0.95, "legHeight": 0.9}
+EXPECTED_TABLE_CENTER = (0.4, 0.6)
+EXPECTED_TABLE_RECT = {"minX": -3.3, "maxX": 4.1, "minZ": -0.2, "maxZ": 1.4}
+# docs/16 §2: table runs right -> left in world -x -> +x; array order = flow order.
 EXPECTED_BOX_SLOTS = (
     (-2.65, 0.95), (-1.60, 0.95), (-0.55, 0.95), (0.50, 0.95), (1.55, 0.95),
 )
 EXPECTED_TRAY_HOME = (3.35, 0.45)
 EXPECTED_TRAY_CAPACITY = 24
+# docs/16 §2: short belt x[6.3,7.5] z width 0.56 top 0.98 (no permanent dock).
 EXPECTED_CONVEYOR = {
-    "x": 4.60, "z": 0.60,
-    "dockW": 0.90, "dockD": 0.56,
+    "beltMinX": 6.3, "beltMaxX": 7.5, "beltWidth": 0.56, "beltTopY": 0.98,
+    "pourX": 6.9, "pourZ": 0.60,
     "hatchWall": "east", "hatchX": 7.49, "hatchY": 1.45, "hatchZ": 0.60,
     "hatchWidth": 1.2, "hatchHeight": 0.95,
-    "beltMinX": 5.1, "beltMaxX": 7.5, "beltWidth": 0.56, "beltTopY": 0.98,
 }
+EXPECTED_WORK_TRIANGLE = (1.8, -0.5)
+EXPECTED_DETECTOR_SPOT = (2.65, 0.15)
+EXPECTED_GOLDEN_SPOT = (2.0, 0.2)
 EXPECTED_PILE_OFFSET_Z = -0.50
 EXPECTED_PLAYER = {"eyeY": 1.6, "speed": 3.0, "radius": 0.3, "boundsInset": 0.35}
-# Lead-accepted v0.7 look contract (docs/09 §1.1, kept by docs/12 + docs/14).
+# Lead-accepted v0.7 look contract (docs/09 §1.1, kept by docs/12 + docs/14 + docs/16).
 EXPECTED_LOOK = {
     "fov": 70,
     "sensitivity": 0.0022,
@@ -204,15 +208,12 @@ EXPECTED_PILE = {
     "totalChocolates": 24000,
     "exposedInitial": 18,
 }
-# docs/14 §1.1: pile geometry unchanged from v0.7.2 (r=0 front/east row).
 EXPECTED_PILE_ORIGIN = {"x": -5.505, "z": -3.0, "gap": 0.01}
 EXPECTED_PILE_FIRST_CENTER = (-5.505, 0.37, -3.0)
 EXPECTED_PILE_PITCH = {"x": 0.50, "y": 0.75, "z": 1.20}
-# docs/14 §2.4: 10 layers x 6 heap slots (60); tray renders 4 layers of 6.
 EXPECTED_HEAP_LAYERS = (6, 6, 6, 6, 6, 6, 6, 6, 6, 6)
 EXPECTED_HEAP_TOTAL = 60
 EXPECTED_STACKS = {"maxFree": 8, "capacity": 60, "mergeRadius": 0.4, "fixedSlots": 5}
-# docs/14 §2.5/§3: one slot per item; shared capacity 1 base + Stack I/II/III (+1/+3/+5).
 EXPECTED_HAND = {"baseCapacity": 1, "stackBonuses": (1, 3, 5), "capacityMax": 6}
 EXPECTED_HAND_CAPS = (2, 4, 6)
 EXPECTED_VISIBLE_CHOCOLATES = 822  # 13x60 stacks + 24 tray + 6 hand + 12 flying
@@ -221,36 +222,51 @@ EXPECTED_DRAW_CALL_BUDGET = 120
 EXPECTED_TRIANGLE_BUDGET = 60000
 OPEN_SHELL_INSTANCE_CAP = 50
 OPEN_BOX_INSTANCE_CAP = 400
+# docs/16 §2: the alley / exterior behind the east hatch is removed; only the
+# short belt + black-gradient mask may show inside the opening.
+EXPECTED_ALLOWED_HATCH_EXTERIOR = None
 EXPECTED_WINDOW_DEPTH_CALLS = 12
 EXPECTED_WINDOW_DEPTH_TRIANGLES = 4000
 EXPECTED_WINDOW_DEPTH_MATERIALS = 3
-# docs/14 §3: save v5; v1..v4 migrate forward.
-EXPECTED_SAVE_VERSION = 5
-EXPECTED_LEGACY_SAVE_VERSIONS = (1, 2, 3, 4)
-EXPECTED_V5_DATA_FIELDS = (
-    "version", "started", "foil", "chocolatesRecycled", "cratesOpened", "nodes",
-    "challenge", "huntPieces", "huntGolden", "elapsedMs", "sugarRushMsLeft",
-    "pile", "openCrates", "hand", "table", "stacks", "tray", "pry",
+# docs/16 §8: save v6; v1..v5 migrate forward.
+EXPECTED_SAVE_VERSION = 6
+EXPECTED_LEGACY_SAVE_VERSIONS = (1, 2, 3, 4, 5)
+EXPECTED_V6_DATA_FIELDS = (
+    "version", "started", "foil", "manualUnwrapped", "chocolatesUnwrapped",
+    "chocolatesExported", "cratesOpened", "cratesCleared", "nodes", "challenge",
+    "elapsedMs", "sugarRushMsLeft", "pile", "openCrates", "hand", "table",
+    "stacks", "tray", "pry", "golden", "automation",
 )
-EXPECTED_V5_CORE_API = (
+EXPECTED_V6_CORE_API = (
     "pryCrate", "pickChocolate", "pickTrayChocolate", "placeChocolates",
-    "unwrapHeld", "setTrayPosition", "recycleTray", "depositHeldChocolates",
-    "eatChocolate", "takeBox", "placeBox", "pourBox", "openCrate",
-    "totalChocolates",
+    "unwrapHeld", "setTrayPosition", "depositHeldChocolates", "eatChocolate",
+    "takeBox", "placeBox", "pourBox", "openCrate", "totalChocolates",
+    "takeTableBox", "autoTakeBoxToTable", "autoUnwrapPiece", "autoExportPiece",
+    "exportTray", "boxesRemainingInWorld", "conveyorBelt", "conveyorPour",
+    "workTriangle", "detectorSpot", "goldenSpot",
 )
-EXPECTED_V5_CORE_NAMESPACES = ("stacks", "hand", "tray")
-EXPECTED_V5_RIG_API = ("getInteractables", "getRigState", "crateIndexFromInstance",
-                       "boxFromOpenInstance")
-# docs/14 §4/§6: removed pad/press/tongs/peeler targets; new table-stack/conveyor.
-EXPECTED_V5_TARGETS = (
+EXPECTED_V6_CORE_NAMESPACES = ("stacks", "hand", "tray", "pile")
+EXPECTED_V6_RIG_API = (
+    "getInteractables", "getRigState", "crateIndexFromInstance", "boxFromOpenInstance",
+    "takeTableBoxVisual", "pourTrayToWindow", "isTrayPouring", "getTrayPourState",
+    "getConveyorBeltPosition", "getConveyorPourPosition", "getConveyorZone",
+    "getConveyorState", "getGoldenState", "spawnGolden", "getPileMeshes",
+)
+EXPECTED_V6_MAGIC_API = (
+    "init", "reset", "update", "getState", "isBusy", "getInteractables",
+    "getDetectorHint", "getDetectorState",
+)
+# docs/16 §9.2/§9.3: rig targets + the magic detector target.
+EXPECTED_V6_TARGETS = (
     "crate-pile", "crate-box", "table-box", "table-stack", "tray", "conveyor",
-    "table", "golden", "tech-board", "occluder",
+    "table", "golden", "occluder", "detector",
 )
-EXPECTED_V5_HIT_FIELDS = ("blocked", "blockedBy", "occluderType")
-EXPECTED_V5_DEBUG_FIELDS = ("hitOrder",)
-EXPECTED_V5_MANUAL_FIELDS = (
-    "hand", "handCapacity", "tray", "trayUnlocked", "stacks", "pry",
-    "lastDispatchFrame", "lastClickLatencyMs",
+EXPECTED_V6_HIT_FIELDS = ("blocked", "blockedBy", "occluderType")
+EXPECTED_V6_DEBUG_FIELDS = ("hitOrder", "hold", "pour", "auto", "detector", "golden")
+EXPECTED_V6_MANUAL_FIELDS = (
+    "hand", "handCapacity", "handVisibleMesh", "tray", "trayUnlocked", "trayInfo",
+    "stacks", "pry", "hold", "pour", "auto", "automationPaused", "linePaused",
+    "detector", "counts", "tableBoxes", "lastDispatchFrame", "lastClickLatencyMs",
 )
 EXPECTED_TIMINGS = {
     "pryPanelMs": 1200,
@@ -263,29 +279,33 @@ EXPECTED_TIMINGS = {
     "unwrapMs": 640,
     "unwrapStaggerMs": 55,
     "holdUnwrapMs": 700,
-    "trayDockMs": 180,
+    "holdPourMs": 700,
+    "trayPourMs": 1400,
     "conveyorOpenMs": 450,
     "conveyorRunMs": 900,
     "conveyorCloseMs": 350,
+    "emptyBoxFadeMs": 500,
+    "autoStage1Ms": 3000,
+    "autoUnwrapMs": 380,
+    "autoExportMs": 420,
+    "goldenSlowMs": 700,
+    "goldenSlowScale": 0.35,
     "eatMs": 500,
     "buyMs": 375,
 }
-# docs/14 §5: 14 nodes with the v0.7.3 costs/dependencies (tray 12, stacks, automatic line).
+# docs/16 §5: 11 nodes with the v0.7.4 costs/dependencies.
 EXPECTED_NODE_COSTS = {
     "t1-crowbar": 12,
     "t1-tray": 12,
     "t1-stack1": 18,
     "t1-stack2": 45,
     "t1-stack3": 90,
-    "t2-conveyor": 24,
-    "t2-winder": 36,
-    "t2-chute": 54,
-    "t2-pulley": 51,
-    "t2-secondline": 77,
-    "t3-magnet": 60,
-    "t3-ratchet": 100,
-    "t3-xray": 150,
-    "t3-goldentongs": 240,
+    "t2-auto-pry": 30,
+    "t2-auto-unwrap": 50,
+    "t2-auto-export": 76,
+    "t2-double": 40,
+    "t2-free-taste": 60,
+    "t3-detector": 80,
 }
 EXPECTED_NODE_REQUIRES = {
     "t1-crowbar": (),
@@ -293,71 +313,91 @@ EXPECTED_NODE_REQUIRES = {
     "t1-stack1": (),
     "t1-stack2": ("t1-stack1",),
     "t1-stack3": ("t1-stack2",),
-    "t2-conveyor": ("t1-crowbar", "t1-tray", "t1-stack1"),
-    "t2-winder": ("t2-conveyor",),
-    "t2-chute": ("t2-winder",),
-    "t2-pulley": ("t2-chute",),
-    "t2-secondline": ("t2-pulley",),
-    "t3-magnet": (),
-    "t3-ratchet": ("t3-magnet",),
-    "t3-xray": ("t3-ratchet",),
-    "t3-goldentongs": ("t3-xray",),
+    "t2-auto-pry": (),
+    "t2-auto-unwrap": ("t2-auto-pry",),
+    "t2-auto-export": ("t2-auto-unwrap",),
+    "t2-double": (),
+    "t2-free-taste": (),
+    "t3-detector": (),
 }
-EXPECTED_AUTO_RATES = {"t2-conveyor": 2, "t2-winder": 3, "t2-chute": 5}
-EXPECTED_AUTO_MULTIPLIERS = {"t2-pulley": 2.0, "t2-secondline": 1.5}
-# docs/14 §5: cheapest dependency path that completes challenge 2:
-#   crowbar 12 + tray 12 + stack1 18 + conveyor 24 + winder 36 + chute 54 = 156
-C2_MIN_NODES = ("t1-crowbar", "t1-tray", "t1-stack1", "t2-conveyor", "t2-winder", "t2-chute")
+# docs/16 §4: C2 = the 3 auto nodes, cheapest path 30+50+76 = 156.
+C2_MIN_NODES = ("t2-auto-pry", "t2-auto-unwrap", "t2-auto-export")
 C2_MIN_COST = 156
-C1_CHOCOLATES = 15
-CHECK_PIECES_PER_SEC = 6.0
-MAGNET_CHECK_PIECES_PER_SEC = 10.5
-GOLDEN_GUARD = 660
-GOLDEN_TONGS_GUARD = 510
+C1_MANUAL_UNWRAPS = 15
+# docs/16 §4: 2 FOIL/bar economy; free taste +0.5; sugar 120 s ×1.6/×1.25.
+EXPECTED_ECONOMY = {
+    "challenge1Bars": 15,
+    "sugarRushMs": 120000,
+    "sugarActionMult": 1.6,
+    "sugarAutoMult": 1.25,
+}
+AUTO_TIMINGS = {"autoStage1Ms": 3000, "autoUnwrapMs": 380, "autoExportMs": 420}
+ISSUE_TARGET_CHOCOLATES = 24000
 SIM_EXPECTED = {
     "pryNeeded": 4,
     "pryCrowbarNeeded": 1,
     "holdUnwrapMs": 700,
-    "unwrapStaggerMs": 55,
+    "holdPourMs": 700,
+    "pourMs": 1400,
+    "autoStage1Ms": 3000,
+    "autoUnwrapMs": 380,
+    "autoExportMs": 420,
     "trayUnlockCost": 12,
 }
 
-EXPECTED_TITLE_CONTROLS = ("WASD walk · Mouse look · Left click work / hold to unwrap · "
-                           "Right click pick up / put down · Right-drag tray")
+EXPECTED_TITLE_CONTROLS = ("WASD walk · Mouse look · Left click work / hold to unwrap or pour · "
+                           "Right click pick up / put down / take box · Right-drag tray")
 EXPECTED_COPY_MARKERS = (
     "Recycle Tray",
     "Stack I",
     "Stack II",
     "Stack III",
+    "Haunted Hands",
+    "Whisper Peel",
+    "Night Chute",
+    "Double Wrapper",
+    "Free Taste",
+    "Foil Detector",
     "IN HAND {n}/{max}",
     "TRAY {n}/{max}",
+    "AUTO · RUNNING",
+    "AUTO · PAUSED",
+    "AUTO · IDLE",
+    "{n}/3 AUTOMATIONS",
+    "DETECTOR · {arrow} · {range}",
+    "NEAR",
+    "FAR",
     "PRY THE PANEL",
-    "PRY THE PANEL · {n} MORE",
-    "PRY OPEN",
     "POUR THE CHOCOLATES",
-    "PICK UP CHOCOLATE",
-    "PICK UP {n} CHOCOLATES",
-    "PUT DOWN CHOCOLATES",
+    "HOLD LEFT TO POUR",
     "HOLD LEFT TO UNWRAP",
-    "UNWRAPPING",
-    "ONLY UNWRAPPED CHOCOLATES",
-    "FINISH THIS STACK FIRST",
-    "STACK FULL",
+    "TAKE THE BOX BACK",
+    "PICK UP CHOCOLATE",
+    "PUT DOWN CHOCOLATES",
     "DRAG THE TRAY",
-    "DROP THE TRAY ON THE CONVEYOR",
-    "SEND TO THE CONVEYOR",
-    "CONVEYOR RUNNING",
-    "TRAY DOCKED",
-    "TRAY LOCKED",
-    "TRAY FULL · RECYCLE",
+    "DROP THE TRAY ON THE WINDOW",
+    "TRAY EMPTY",
+    "TRAY FULL · SEND TO THE WINDOW",
     "EAT (+SUGAR RUSH)",
-    "SUGAR RUSH ACTIVE",
+    "EAT (+0.5 FOIL)",
     "CLAIM THE GOLDEN WRAPPER",
+    "BUY THE FOIL DETECTOR · OR CLEAR ALL 50 CRATES",
+    "AUTOMATION PAUSED",
+    "FOIL DETECTOR INSTALLED",
     "NOT REACHABLE",
-    "WASD walk · Mouse look · Left click work / hold to unwrap · "
-    "Right click pick up / put down · Right-drag tray",
+    "WASD walk · Mouse look · Left click work / hold to unwrap or pour · "
+    "Right click pick up / put down / take box · Right-drag tray",
 )
 EXPECTED_TUNING_MARKERS = (
+    '"version": 6',
+    '"challenge1Bars": 15',
+    '"challenge2Nodes"',
+    '"t2-auto-pry"',
+    '"t2-auto-unwrap"',
+    '"t2-auto-export"',
+    '"t3-detector"',
+    '"workTriangle"',
+    '"goldenSpot"',
     '"pile"',
     '"crates": 50',
     '"boxesPerCrate": 8',
@@ -369,16 +409,44 @@ EXPECTED_TUNING_MARKERS = (
     '"mergeRadius": 0.4',
     '"maxFree": 8',
     '"holdUnwrapMs": 700',
+    '"holdPourMs": 700',
     '"pryShakeMs": 280',
+    '"minX": 6.3',
+    '"maxX": 7.5',
+    '"emptyBoxFadeMs": 500',
+    '"autoStage1Ms": 3000',
+    '"sugarActionMult": 1.6',
+    '"goldenSlowScale": 0.35',
     '"rawSensitivity"',
     '"lockGraceMs"',
     '"spikePx"',
 )
-# docs/14 §7: removed systems must disappear from the shipped build.
-# docs/14 removes these systems. v4->v5 migration code may still READ the old
-# save keys (tearPad/tablePiles) and tolerant rig stubs keep legacy names, so
-# only the removed rule/API identifiers are asserted absent.
+# docs/16 §4/§5/§6/§7: removed systems must disappear from the shipped build.
+# v5->v6 migration reads the OLD save keys, so only rule/API/visual identifiers
+# are asserted absent (migration source markers are checked separately below).
 EXPECTED_REMOVED_MARKERS = (
+    "autoRates",
+    "autoMultipliers",
+    "checkPiecesPerSec",
+    "magnetCheckPiecesPerSec",
+    "chocolatesRecycled",
+    "huntPieces",
+    "huntGolden",
+    "t3-magnet",
+    "t3-ratchet",
+    "t3-xray",
+    "t3-goldentongs",
+    "t2-conveyor",
+    "t2-winder",
+    "t2-chute",
+    "t2-pulley",
+    "t2-secondline",
+    "recycleTray",
+    "trayDocked",
+    "conveyorDock",
+    "buildAlley",
+    "outsideAlley",
+    "alleySnow",
     "placePickedOnPad",
     "unwrapPickedToTray",
     "pressZone",
@@ -386,6 +454,10 @@ EXPECTED_REMOVED_MARKERS = (
     "peelerMerge",
     "actionLock",
     "worldBusy",
+)
+MIGRATION_MARKERS = (
+    "chocolatesRecycled",   # read only by normalizeData v1-v5 migration
+    "huntGolden",           # read only by normalizeData v1-v5 migration (old C3 save)
 )
 
 TITLE_CREDITS_EXPECTED = (
@@ -1067,13 +1139,20 @@ V07_HELPERS_JS = r"""
     },
     conveyorInfo() {
       const rig = GW.world && GW.world.rig;
-      const out = { pos: null, target: null, state: null,
-                    fns: fnsOf(rig, ['getConveyorObject', 'getConveyorPosition', 'getDockPosition',
-                                     'getConveyorState', 'getHatchState']) };
+      const out = { pos: null, target: null, state: null, belt: null, pour: null,
+                    zone: null, hatch: null, trayPour: null,
+                    fns: fnsOf(rig, ['getConveyorObject', 'getConveyorBeltPosition',
+                                     'getConveyorPourPosition', 'getConveyorZone',
+                                     'getConveyorState', 'getHatchState', 'getTrayPourState']) };
       try {
-        if (rig && typeof rig.getConveyorPosition === 'function') out.pos = rig.getConveyorPosition();
-        if (!out.pos && rig && typeof rig.getDockPosition === 'function') out.pos = rig.getDockPosition();
+        if (rig && typeof rig.getConveyorBeltPosition === 'function') out.belt = clone(rig.getConveyorBeltPosition());
+        if (rig && typeof rig.getConveyorPourPosition === 'function') out.pour = clone(rig.getConveyorPourPosition());
+        if (rig && typeof rig.getConveyorZone === 'function') out.zone = clone(rig.getConveyorZone());
+        if (out.pour) out.pos = out.pour;
+        else if (out.belt) out.pos = out.belt;
         if (rig && typeof rig.getConveyorState === 'function') out.state = clone(rig.getConveyorState());
+        if (rig && typeof rig.getHatchState === 'function') out.hatch = clone(rig.getHatchState());
+        if (rig && typeof rig.getTrayPourState === 'function') out.trayPour = clone(rig.getTrayPourState());
       } catch (e) {}
       const target = (qa.targetList('conveyor') || [])[0];
       out.target = target || null;
@@ -1782,16 +1861,21 @@ def _node_dependency_cost(node_id: str, costs: dict, requires: dict,
 
 
 def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
-    """Base M1-M3 static checks plus v0.7.3 (save v5) build-content checks.
+    """Base M1-M3 static checks plus the v0.7.4 (save v6 / 2 FOIL / magic
+    automation / detector / short belt) build-content checks.
 
-    In ``--transitional`` mode the v0.7.3-content checks that are expected to be
+    In ``--transitional`` mode the v0.7.4-content checks that are expected to be
     missing on a pre-integration build are reported as SKIP, never as data.
-    All v0.7.3 checks are browser-free file assertions; nothing here stands in
-    for a browser-suite result.
+    All v0.7.4 checks are browser-free file assertions; nothing here stands in
+    for a browser-suite result (browser suites stay HELD).
     """
     section = run_static_checks(build_path)
     checks: list[dict] = section["checks"]
     info: dict = section["info"]
+    # docs/16 §10 + user sign-off 2026-11-01: the single-file budget is 1,400,000 B.
+    # The imported base harness still carries the historical 1,250,000 B
+    # file.size_budget check; drop it and re-evaluate below with SIZE_BUDGET.
+    checks[:] = [check for check in checks if check.get("id") != "file.size_budget"]
 
     def add(check_id: str, status: str, detail: str) -> None:
         checks.append({"id": check_id, "status": status, "detail": base._truncate(detail)})
@@ -1817,29 +1901,37 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
     lower = text.lower()
     add("static.build_meta", "pass",
         f"{info['bytes']:,} bytes, {info['lines']:,} lines, sha256 {info['sha256']}")
-    mark("static.v073_size_budget", len(data) <= SIZE_BUDGET,
-         f"{len(data):,} bytes <= {SIZE_BUDGET:,} single-file budget",
+    mark("static.v074_size_budget", len(data) <= SIZE_BUDGET,
+         f"{len(data):,} bytes <= {SIZE_BUDGET:,} single-file budget (user-approved 1.4 MB)",
          f"{len(data):,} bytes exceeds {SIZE_BUDGET:,} single-file budget")
 
-    # -- embedded v0.7.3 tuning (parse GW.TUNING instead of fragile regexes) --
+    # -- embedded v0.7.4 tuning (parse GW.TUNING instead of fragile regexes) --
     tuning = _extract_embedded_tuning(text)
     tuning_errors: list[str] = []
     if tuning is None:
         tuning_errors.append("embedded GW.TUNING object not found/parseable")
     else:
         layout = tuning.get("layout") or {}
-        _compare_block(tuning_errors, "tuning.version", {"version": 5} and
-                       {"version": 5}, {"version": 5}) if False else None
-        if tuning.get("version") != 5:
-            tuning_errors.append(f"tuning.version={tuning.get('version')!r} (expected 5)")
-        _compare_block(tuning_errors, "save", tuning.get("save"), {"version": 5})
+        if tuning.get("version") != 6:
+            tuning_errors.append(f"tuning.version={tuning.get('version')!r} (expected 6)")
+        _compare_block(tuning_errors, "save", tuning.get("save"), {"version": 6})
+        for key in ("autoRates", "autoMultipliers", "checkPiecesPerSec",
+                    "magnetCheckPiecesPerSec", "golden"):
+            if key in tuning:
+                tuning_errors.append(f"tuning.{key} must be removed in v6 (found {tuning.get(key)!r})")
+        for key, wanted in EXPECTED_ECONOMY.items():
+            if tuning.get(key) != wanted:
+                tuning_errors.append(f"tuning.{key}={tuning.get(key)!r} (expected {wanted!r})")
+        challenge2 = [str(item) for item in (tuning.get("challenge2Nodes") or [])]
+        if challenge2 != list(C2_MIN_NODES):
+            tuning_errors.append(f"challenge2Nodes={challenge2} (expected {list(C2_MIN_NODES)})")
         _compare_block(tuning_errors, "layout.room", layout.get("room"),
                        {"width": 15.0, "depth": 10.0, "height": 5.0})
         table = _layout_table(layout)
         _compare_block(tuning_errors, "layout.table", table,
-                       {"length": 8.4, "width": 1.6, "topY": 0.95, "legHeight": 0.9})
+                       {"length": 7.4, "width": 1.6, "topY": 0.95, "legHeight": 0.9})
         _compare_block(tuning_errors, "layout.table.center", table.get("center"),
-                       {"x": 0.9, "z": 0.6})
+                       {"x": 0.4, "z": 0.6})
         _compare_block(tuning_errors, "layout.table.pileOffset", table.get("pileOffset"),
                        {"z": EXPECTED_PILE_OFFSET_Z})
         _compare_block(tuning_errors, "layout.table.tray", table.get("tray"),
@@ -1853,21 +1945,28 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
                 _compare_block(tuning_errors, f"layout.table.boxSlots[{index}]", slot,
                                {"x": x, "z": z})
         conveyor = layout.get("conveyor") or {}
-        _compare_block(tuning_errors, "layout.conveyor", conveyor,
-                       {"x": EXPECTED_CONVEYOR["x"], "z": EXPECTED_CONVEYOR["z"]})
-        _compare_block(tuning_errors, "layout.conveyor.dock", conveyor.get("dock"),
-                       {"w": EXPECTED_CONVEYOR["dockW"], "d": EXPECTED_CONVEYOR["dockD"]})
+        for stale in ("x", "z", "dock"):
+            if stale in conveyor:
+                tuning_errors.append(f"layout.conveyor.{stale} must be removed in v0.7.4")
+        _compare_block(tuning_errors, "layout.conveyor.belt", conveyor.get("belt"),
+                       {"minX": EXPECTED_CONVEYOR["beltMinX"],
+                        "maxX": EXPECTED_CONVEYOR["beltMaxX"],
+                        "width": EXPECTED_CONVEYOR["beltWidth"],
+                        "topY": EXPECTED_CONVEYOR["beltTopY"]})
+        _compare_block(tuning_errors, "layout.conveyor.pour", conveyor.get("pour"),
+                       {"x": EXPECTED_CONVEYOR["pourX"], "z": EXPECTED_CONVEYOR["pourZ"]})
         _compare_block(tuning_errors, "layout.conveyor.hatch", conveyor.get("hatch"),
                        {"wall": EXPECTED_CONVEYOR["hatchWall"],
                         "x": EXPECTED_CONVEYOR["hatchX"], "y": EXPECTED_CONVEYOR["hatchY"],
                         "z": EXPECTED_CONVEYOR["hatchZ"],
                         "width": EXPECTED_CONVEYOR["hatchWidth"],
                         "height": EXPECTED_CONVEYOR["hatchHeight"]})
-        _compare_block(tuning_errors, "layout.conveyor.belt", conveyor.get("belt"),
-                       {"minX": EXPECTED_CONVEYOR["beltMinX"],
-                        "maxX": EXPECTED_CONVEYOR["beltMaxX"],
-                        "width": EXPECTED_CONVEYOR["beltWidth"],
-                        "topY": EXPECTED_CONVEYOR["beltTopY"]})
+        _compare_block(tuning_errors, "layout.workTriangle", layout.get("workTriangle"),
+                       {"x": EXPECTED_WORK_TRIANGLE[0], "z": EXPECTED_WORK_TRIANGLE[1]})
+        _compare_block(tuning_errors, "layout.detector", layout.get("detector"),
+                       {"x": EXPECTED_DETECTOR_SPOT[0], "z": EXPECTED_DETECTOR_SPOT[1]})
+        _compare_block(tuning_errors, "layout.goldenSpot", layout.get("goldenSpot"),
+                       {"x": EXPECTED_GOLDEN_SPOT[0], "z": EXPECTED_GOLDEN_SPOT[1]})
         _compare_block(tuning_errors, "layout.player", layout.get("player"), EXPECTED_PLAYER)
         interact = layout.get("interact") or {}
         _compare_block(tuning_errors, "layout.interact", interact,
@@ -1918,44 +2017,59 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
                 EXPECTED_HEAP_LAYERS):
             tuning_errors.append(f"heapLayers={heap_layers!r} (expected {list(EXPECTED_HEAP_LAYERS)})")
         _compare_block(tuning_errors, "timings", tuning.get("timings"), EXPECTED_TIMINGS)
+        for key, wanted in AUTO_TIMINGS.items():
+            _compare_block(tuning_errors, f"timings.{key}",
+                           (tuning.get("timings") or {}).get(key), {key: wanted}) if False else None
+            if (tuning.get("timings") or {}).get(key) != wanted:
+                tuning_errors.append(f"timings.{key}={(tuning.get('timings') or {}).get(key)!r} (expected {wanted})")
         sim = tuning.get("sim") or {}
         for key, wanted in SIM_EXPECTED.items():
             if sim.get(key) != wanted:
                 tuning_errors.append(f"sim.{key}={sim.get(key)!r} (expected {wanted!r})")
         demo = tuning.get("demo") or {}
         demo_state = demo.get("state") or {}
-        if demo_state.get("version") != 5:
-            tuning_errors.append(f"demo.state.version={demo_state.get('version')!r} (expected 5)")
+        if demo.get("goldenAfterMs") != 6000:
+            tuning_errors.append(f"demo.goldenAfterMs={demo.get('goldenAfterMs')!r} (expected 6000)")
+        if demo_state.get("version") != 6:
+            tuning_errors.append(f"demo.state.version={demo_state.get('version')!r} (expected 6)")
+        demo_nodes = demo_state.get("nodes")
+        if not isinstance(demo_nodes, list) or len(demo_nodes) != 11:
+            tuning_errors.append(f"demo.state.nodes={_truncate(demo_nodes, 200)!r} (expected 11)")
+        if demo_state.get("challenge") != 3:
+            tuning_errors.append(f"demo.state.challenge={demo_state.get('challenge')!r} (expected 3)")
         demo_stacks = demo_state.get("stacks")
         if not isinstance(demo_stacks, list) or len(demo_stacks) < 2:
             tuning_errors.append(f"demo.state.stacks={_truncate(demo_stacks, 200)!r} (expected >=2)")
         demo_tray = demo_state.get("tray")
         if not isinstance(demo_tray, dict) or demo_tray.get("chocolates") != 18:
             tuning_errors.append(f"demo.state.tray={demo_tray!r} (expected home + 18)")
-        if demo_state.get("huntPieces") != 420:
-            tuning_errors.append(f"demo.state.huntPieces={demo_state.get('huntPieces')!r} (expected 420)")
+        for demo_field in ("manualUnwrapped", "chocolatesUnwrapped", "chocolatesExported"):
+            if not isinstance(demo_state.get(demo_field), (int, float)) or demo_state.get(demo_field) <= 0:
+                tuning_errors.append(f"demo.state.{demo_field}={demo_state.get(demo_field)!r} (expected > 0)")
+        if "automation" not in demo_state:
+            tuning_errors.append("demo.state.automation missing (v6 save field)")
         _compare_block(tuning_errors, "layout.look", layout.get("look"), EXPECTED_LOOK)
     if tuning_errors:
-        mark("static.v073_tuning", False, "",
-             "tuning v5 mismatches: " + "; ".join(tuning_errors))
+        mark("static.v074_tuning", False, "",
+             "tuning v6 mismatches: " + "; ".join(tuning_errors))
     else:
-        mark("static.v073_tuning", True,
-             "embedded tuning v5 matches docs/14 (table right->left slots, tray home 3.35/0.45, "
-             "conveyor dock 4.60/0.60 + east hatch/belt, hand 1+1/3/5 max 6, stacks 8/60/0.4, "
-             "pile origin -5.505 (r east->west), 10x6 heap layers, save v5, timings, 14 nodes, "
-             "demo v5, sim pry 4/crowbar 1/hold 700)", "")
+        mark("static.v074_tuning", True,
+             "embedded tuning v6 matches docs/16 (7.4 m table at (0.4,0.6), short belt "
+             "6.3-7.5 / pour 6.9,0.6, no dock/alley keys, detector/golden/workTriangle, "
+             "save v6, 2-FOIL economy (sugar 1.6/1.25), 11 nodes, 8-bit timings incl "
+             "emptyBoxFade 500 + auto 3000/380/420, demo v6)", "")
     if tuning is not None:
         root_version = tuning.get("version")
-        mark("static.v073_root_version", root_version == 5,
-             "tuning root version 5", f"tuning root version={root_version!r} (expected 5)")
+        mark("static.v074_root_version", root_version == 6,
+             "tuning root version 6", f"tuning root version={root_version!r} (expected 6)")
     else:
-        mark("static.v073_root_version", False, "", "tuning root version unreadable")
+        mark("static.v074_root_version", False, "", "tuning root version unreadable")
 
-    # -- technology tree: 14 nodes, costs, dependencies, C2 = 156 ----------
+    # -- technology tree: 11 nodes, costs, dependencies, C2 = 156 ----------
     node_rows = re.findall(r'"column"\s*:\s*"(?:tools|machines|detectors)"', text)
-    mark("static.nodes_14", len(node_rows) == 14,
-         f"tuning tree has 14 nodes (found {len(node_rows)})",
-         f"expected 14 nodes, found {len(node_rows)}")
+    mark("static.nodes_11", len(node_rows) == 11,
+         f"tuning tree has 11 nodes (found {len(node_rows)})",
+         f"expected 11 nodes, found {len(node_rows)}")
     node_errors: list[str] = []
     if tuning is not None:
         nodes = tuning.get("nodes") or []
@@ -1963,6 +2077,9 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
         missing_nodes = [node_id for node_id in EXPECTED_NODE_COSTS if node_id not in by_id]
         if missing_nodes:
             node_errors.append(f"missing nodes: {missing_nodes}")
+        extra_nodes = [node_id for node_id in by_id if node_id not in EXPECTED_NODE_COSTS]
+        if extra_nodes:
+            node_errors.append(f"unexpected nodes: {extra_nodes}")
         for node_id, cost in EXPECTED_NODE_COSTS.items():
             node = by_id.get(node_id)
             if not node:
@@ -1973,9 +2090,6 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
             expected_requires = list(EXPECTED_NODE_REQUIRES.get(node_id, ()))
             if requires != expected_requires:
                 node_errors.append(f"{node_id}.requires={requires} (expected {expected_requires})")
-        c2_cost = _node_dependency_cost(C2_MIN_NODES[-1], EXPECTED_NODE_COSTS,
-                                        EXPECTED_NODE_REQUIRES)
-        # Dependency closure of the C2 path (crowbar/tray/stack1 are shared deps).
         closure_cost = 0
         closure_seen = set()
         for node_id in C2_MIN_NODES:
@@ -1989,86 +2103,169 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
                 stack.extend(EXPECTED_NODE_REQUIRES.get(current, ()))
         if closure_cost != C2_MIN_COST:
             node_errors.append(f"C2 dependency closure cost={closure_cost} (expected {C2_MIN_COST})")
-        if c2_cost is not None and c2_cost != C2_MIN_COST:
-            node_errors.append(f"C2 path cost={c2_cost} (expected {C2_MIN_COST})")
-    mark("static.v073_nodes", not node_errors,
-         "14-node tree matches docs/14 costs/dependencies; C1->C2 minimum path = 156 FOIL "
-         "(crowbar 12 + tray 12 + stack1 18 + conveyor 24 + winder 36 + chute 54)",
+    mark("static.v074_nodes", not node_errors,
+         "11-node tree matches docs/16 costs/dependencies; C2 = auto-pry 30 + "
+         "auto-unwrap 50 + auto-export 76 = 156 FOIL; C1 bars = 15 manual unwraps",
          "node tree mismatches: " + "; ".join(node_errors))
 
-    # -- removed v0.7.2 systems (docs/14 §1.3/§3/§4) ----------------------
-    still_present = [marker for marker in EXPECTED_REMOVED_MARKERS if marker in text]
-    mark("static.v073_removed_systems", not still_present,
-         "removed v0.7.2 systems are gone from the build (pad/press/tongs/peeler/"
-         "actionLock/worldBusy)",
+    # -- removed systems (docs/16 §4/§5/§6/§7) -----------------------------
+    # t2-auto-* node ids replace the old mechanical line; v5->v6 migration code
+    # may still READ the old save keys / node ids, so this list only asserts the
+    # removed UI/rule/visual identifiers are gone.
+    removed_markers = (
+        "autoRates", "autoMultipliers", "checkPiecesPerSec", "magnetCheckPiecesPerSec",
+        "recycleTray", "trayDocked", "conveyorDock", "buildAlley", "outsideAlley",
+        "alleySnow", "placePickedOnPad", "unwrapPickedToTray", "pressZone",
+        "tongsMerge", "peelerMerge", "actionLock", "worldBusy",
+    )
+    still_present = [marker for marker in removed_markers if marker in text]
+    mark("static.v074_removed_systems", not still_present,
+         "removed v0.7.3 systems are gone from the build (autoRates/autoMultipliers/"
+         "checkPiecesPerSec/magnetCheck, recycleTray/trayDocked/conveyorDock, alley, "
+         "pad/press/tongs/peeler, actionLock/worldBusy)",
          "removed systems still referenced in the build: " + ", ".join(still_present))
+    missing_migration = [marker for marker in MIGRATION_MARKERS if marker not in text]
+    mark("static.v074_save_migration", not missing_migration,
+         "v5->v6 migration reads the legacy save keys (chocolatesRecycled/huntGolden)",
+         "missing v5->v6 migration markers: " + ", ".join(missing_migration))
+    save_v6 = re.search(r"SAVE_VERSION\s*=\s*6\b", text)
+    legacy_versions = re.search(r"LEGACY_SAVE_VERSIONS\s*=\s*\[1,\s*2,\s*3,\s*4,\s*5\]", text)
+    mark("static.v074_save_v6", bool(save_v6) and bool(legacy_versions),
+         "core save format is v6 and accepts 1-5 for migration",
+         "missing SAVE_VERSION = 6 / LEGACY_SAVE_VERSIONS = [1,2,3,4,5]")
 
-    # -- COPY markers (docs/14 §2/§5/§6) ---------------------------------
+    # -- COPY markers (docs/16 §4/§7/§9.4/§9.5) ----------------------------
     missing_copy = [marker for marker in EXPECTED_COPY_MARKERS if marker not in text]
-    mark("static.v073_copy_markers", not missing_copy,
-         "v0.7.3 COPY markers present (pry progress/pry open, pick/put down chocolates, "
-         "hold-to-unwrap, stack state prompts, tray drag/dock/locked, conveyor prompts, "
-         "new node labels, updated title controls)",
+    mark("static.v074_copy_markers", not missing_copy,
+         "v0.7.4 COPY markers present (2-FOIL/free-taste, AUTO line, 3 automations, "
+         "detector hint, take-the-box-back, tray pour to the window, golden C3 hint, "
+         "double/free-taste/detector node labels, updated title controls)",
          "missing COPY markers: " + ", ".join(missing_copy))
 
-    # -- v0.7.3 data / core / select / target surface ---------------------
+    # -- v0.7.4 data / core / select / rig / magic / target surface --------
     select_api_ok = ("GW.core.select" in text
                      or ("core.select" in text and "classify" in text and "pick" in text)
                      or ("classify" in text and "pick" in text and "select" in text))
-    surface_v073 = {
-        "data stacks": "stacks",
-        "data pry": "pry",
-        "core pryCrate": "pryCrate",
-        "core pickChocolate": "pickChocolate",
-        "core pickTrayChocolate": "pickTrayChocolate",
-        "core placeChocolates": "placeChocolates",
+    surface_v074 = {
+        "data manualUnwrapped": "manualUnwrapped",
+        "data chocolatesUnwrapped": "chocolatesUnwrapped",
+        "data chocolatesExported": "chocolatesExported",
+        "data cratesCleared": "cratesCleared",
+        "data golden": "golden",
+        "data automation": "automation",
+        "core takeTableBox": "takeTableBox",
+        "core autoTakeBoxToTable": "autoTakeBoxToTable",
+        "core autoUnwrapPiece": "autoUnwrapPiece",
+        "core autoExportPiece": "autoExportPiece",
+        "core exportTray": "exportTray",
+        "core boxesRemainingInWorld": "boxesRemainingInWorld",
+        "core conveyorBelt": "conveyorBelt",
+        "core conveyorPour": "conveyorPour",
+        "core workTriangle": "workTriangle",
+        "core detectorSpot": "detectorSpot",
+        "core goldenSpot": "goldenSpot",
         "core unwrapHeld": "unwrapHeld",
-        "core setTrayPosition": "setTrayPosition",
-        "core recycleTray": "recycleTray",
-        "core depositHeldChocolates": "depositHeldChocolates",
         "core eatChocolate": "eatChocolate",
+        "core takeTableBox": "takeTableBox",
         "core stacks helpers": "GW.core.stacks",
         "core hand helpers": "GW.core.hand",
         "core tray helpers": "GW.core.tray",
+        "core golden rules": "GW.core.golden",
+        "core automation": "GW.core.automation",
+        "rig takeTableBoxVisual": "takeTableBoxVisual",
+        "rig pourTrayToWindow": "pourTrayToWindow",
+        "rig tray pour state": "getTrayPourState",
+        "rig short belt position": "getConveyorBeltPosition",
+        "rig short belt zone": "getConveyorZone",
+        "rig conveyor state": "getConveyorState",
+        "rig golden state": "getGoldenState",
+        "rig magic interactables": "getPileMeshes",
+        "magic detector hint": "getDetectorHint",
+        "magic detector state": "getDetectorState",
         "select policy": "classify",
-        "rig box mapping": "boxFromOpenInstance",
-        "rig crate mapping": "crateIndexFromInstance",
+        "target table-box": "table-box",
         "target table-stack": "table-stack",
         "target conveyor": "conveyor",
         "target tray": "tray",
+        "target golden": "golden",
         "target occluder": "occluder",
+        "target detector": "\"detector\"",
         "input onPrimaryUp": "onPrimaryUp",
         "input onPrimaryCancel": "onPrimaryCancel",
-        "long-press ring": "holdUnwrap",
+        "hold pour": "holdPour",
+        "hold unwrap": "holdUnwrap",
+        "scene animation scale": "setAnimationScale",
     }
-    missing_surface = [name for name, marker in surface_v073.items() if marker not in text]
+    missing_surface = [name for name, marker in surface_v074.items() if marker not in text]
     if not select_api_ok:
         missing_surface.append("GW.core.select classify/pick")
-    if "pick proxy" not in text and "proxy" not in text:
+    if "proxy" not in text:
         missing_surface.append("invisible pick proxies")
-    mark("static.v073_api_surface", not missing_surface,
-         "v0.7.3 data/core/select/rig/target/input markers present "
-         "(stacks/pry/pickChocolate/pickTrayChocolate/placeChocolates/unwrapHeld/"
-         "setTrayPosition/depositHeldChocolates/eatChocolate/GW.core.stacks/hand/tray/"
-         "table-stack + conveyor targets/proxies/onPrimaryUp/onPrimaryCancel)",
-         "missing v0.7.3 markers: " + ", ".join(missing_surface))
+    mark("static.v074_api_surface", not missing_surface,
+         "v0.7.4 data/core/select/rig/magic/target/input markers present "
+         "(manual/exported/cratesCleared/golden/automation, takeTableBox + magic automation "
+         "primitives + exportTray + short belt + golden spots, rig takeTableBoxVisual/"
+         "pourTrayToWindow/short-belt zone, magic detector hint/state, detector target, "
+         "onPrimaryUp/onPrimaryCancel, holdPour/holdUnwrap, setAnimationScale)",
+         "missing v0.7.4 markers: " + ", ".join(missing_surface))
 
-    # docs/14 §6: stable open-crate box indexing crateIndex * 8 + boxIndex.
+    # docs/16 §6: the old mechanical automation visuals are gone; only tolerant
+    # no-op compat stubs may keep legacy method names. Assert the mechanical
+    # MODEL / mesh markers are absent instead of every legacy stub identifier.
+    mechanical = [marker for marker in ("conveyorDock", "dockPlate", "dockRoller",
+                                        "winderMesh", "secondLine", "machineArm")
+                  if marker in text]
+    mark("static.v074_no_mechanical_automation", not mechanical,
+         "no mechanical conveyor/dock automation models remain (magic-only automation)",
+         "mechanical automation markers still in the build: " + ", ".join(mechanical))
+
+    # docs/16 §6.3: automation / golden / detector events wired in the build.
+    event_markers = (
+        "autoPryDone", "autoBoxPlaced", "autoUnwrapPiece", "autoExportPiece", "autoPaused",
+        "automationStarted", "detectorInstalled", "goldenSpawn", "goldenReveal",
+        "goldenClaimed", "trayPour", "freeTaste", "tableBoxTaken",
+    )
+    missing_events = [marker for marker in event_markers if marker not in text]
+    mark("static.v074_events", not missing_events,
+         "v0.7.4 event names wired (autoPry/autoUnwrap/autoExport/autoPaused/"
+         "automationStarted/detectorInstalled/goldenSpawn/goldenReveal/goldenClaimed/"
+         "trayPour/freeTaste/tableBoxTaken)",
+         "missing event markers: " + ", ".join(missing_events))
+
+    # docs/16 §4/§8: 2-FOIL economy + 24,000 conservation markers.
+    economy_markers = ("manualUnwrapped", "chocolatesUnwrapped", "chocolatesExported",
+                       "t2-double", "t2-free-taste")
+    missing_economy = [marker for marker in economy_markers if marker not in text]
+    conservation = ("24,000" in text or "24000" in text
+                    or "boxesPerCrate" in text and "chocolatesPerBox" in text)
+    mark("static.v074_two_foil_conservation", not missing_economy and bool(conservation),
+         "2-FOIL economy markers (+manual/chocolates/exported counters, double/free-taste "
+         "nodes) and the 24,000 conservation model are present",
+         "missing 2-FOIL markers: " + ", ".join(missing_economy)
+         + ("" if conservation else "; missing 24,000 conservation marker"))
+
+    # docs/16 §10: stable open-crate box indexing crateIndex * 8 + boxIndex.
     stable_index = re.search(r"crateIndex\s*\*\s*8\s*\+\s*boxIndex", text)
-    mark("static.v073_stable_box_index", bool(stable_index),
+    mark("static.v074_stable_box_index", bool(stable_index),
          "open-crate boxes use the stable instanceId crateIndex*8+boxIndex (0..399)",
          "missing stable crate-box instanceId formula (crateIndex * 8 + boxIndex)")
 
-    # docs/14 §7 visible-instance caps: open shells 50, open boxes 400,
-    # visible chocolates <=822 (13x60 stacks + 24 tray + 6 hand + 12 flying).
+    # docs/16 §10 visible-instance caps: open shells 50, open boxes 400; the
+    # 60-per-box contents mesh is per-slot capped at 60.
     shell_cap = re.search(r"(?is)open[\s_]*shell[^\n]{0,80}?\b50\b|\b50\b[^\n]{0,80}open[\s_]*shell", text)
     box_cap = re.search(r"(?is)open[\s_]*box[^\n]{0,80}?\b400\b|\b400\b[^\n]{0,80}open[\s_]*box", text)
-    visible_cap = re.search(r"\b822\b", text)
-    marks_ok = bool(shell_cap) and bool(box_cap) and bool(visible_cap)
-    mark("static.v073_instance_caps", marks_ok,
-         "v0.7.3 instance caps present (open shells 50, open boxes 400, visible chocolates 822); "
-         "stack/heap caps 13x60 are runtime-asserted by the scene probe",
-         "missing/inconsistent instance caps (need open shell 50, open box 400, visible 822 markers)")
+    box_contents = re.search(r"(?is)tableBoxChocolates|boxChoco|boxContents", text)
+    marks_ok = bool(shell_cap) and bool(box_cap) and bool(box_contents)
+    mark("static.v074_instance_caps", marks_ok,
+         "v0.7.4 instance caps present (open shells 50, open boxes 400, per-slot box "
+         "contents 60); stack/heap caps are runtime-asserted by the scene probe",
+         "missing/inconsistent instance caps (need open shell 50, open box 400, box contents)")
+
+    # docs/16 §2/§3: the east hatch shows only the short belt + black-gradient mask.
+    hatch_mask = ("hatchMask" in text)
+    mark("static.v074_hatch_mask", hatch_mask,
+         "east hatch black-gradient mask material is present (no exterior/alley)",
+         "missing hatchMask marker")
 
     static_shell = text
     first_script = lower.find("<script")
@@ -2109,10 +2306,13 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
         "GW.interaction.getManualState": "getManualState",
         "QA_PLAIN_MODE": "QA_PLAIN_MODE",
         "GW.input.getDiag": "getDiag",
+        "GW.world.magic": "GW.world.magic",
+        "GW.world.setAnimationScale": "setAnimationScale",
     }
     missing_surface_v07 = [name for name, marker in surface.items() if marker not in text]
     mark("static.v07_api_surface", not missing_surface_v07,
-         "v0.7 integration API markers present (sceneQA/rig/manualState/mouse=plain/getDiag)",
+         "v0.7 integration API markers present (sceneQA/rig/manualState/mouse=plain/"
+         "getDiag/magic/animation-scale)",
          "missing v0.7 integration API markers: " + ", ".join(missing_surface_v07))
 
     settle_refs = re.findall(r"\bSETTLE_[A-Z_]+\b", text)
@@ -4074,7 +4274,7 @@ def run_scene_scenario(browser: Browser, build_uri: str, out_dir: Path,
         probe = page.evaluate("__gwqa.buildProfile()") or {}
         profile = _check_v07_api(report, page, {
             "GW.world.getSceneQA()": lambda p: bool(p.get("hasSceneQA")),
-            "GW.core v5": lambda p: bool(p.get("hasPileApi")) and p.get("saveVersion") == 5,
+            "GW.core v6": lambda p: bool(p.get("hasPileApi")) and p.get("saveVersion") == 6,
             "GW.world.rig.getRigState()": lambda p: bool(p.get("hasRig")),
         }, transitional, "scene")
         if profile is None:
@@ -4125,20 +4325,30 @@ def run_scene_scenario(browser: Browser, build_uri: str, out_dir: Path,
             abs(float(slot.get("x", 999)) - x) <= 1e-6 and abs(float(slot.get("z", 999)) - z) <= 1e-6
             for slot, (x, z) in zip(slots, EXPECTED_BOX_SLOTS)))
         tray_xy = table.get("tray") or {}
-        report.add("scene.table", "pass" if (slots_ok and abs(float(table.get("length", 0)) - 8.4) < 1e-6
+        report.add("scene.table", "pass" if (slots_ok and abs(float(table.get("length", 0)) - EXPECTED_TABLE["length"]) < 1e-6
+                                             and abs(float((table.get("center") or {}).get("x", 999)) - EXPECTED_TABLE_CENTER[0]) <= 1e-6
+                                             and abs(float((table.get("center") or {}).get("z", 999)) - EXPECTED_TABLE_CENTER[1]) <= 1e-6
                                              and abs(float(tray_xy.get("x", 999)) - EXPECTED_TRAY_HOME[0]) <= 1e-6
                                              and abs(float(tray_xy.get("z", 999)) - EXPECTED_TRAY_HOME[1]) <= 1e-6) else "fail",
                    f"table={_truncate(table, 400)}, slots={_truncate(slots, 300)} "
-                   f"(expected right->left slots {EXPECTED_BOX_SLOTS}, tray home {EXPECTED_TRAY_HOME})")
-        conveyor = layout.get("conveyor") or {}
-        conveyor_ok = (abs(float(conveyor.get("x", 999)) - EXPECTED_CONVEYOR["x"]) <= 1e-6
-                       and abs(float(conveyor.get("z", 999)) - EXPECTED_CONVEYOR["z"]) <= 1e-6
-                       and (conveyor.get("hatch") or {}).get("wall") == "east"
+                   f"(expected 7.4 m right->left slots {EXPECTED_BOX_SLOTS}, centre (0.4,0.6), "
+                   f"tray home {EXPECTED_TRAY_HOME})")
+        conveyor = scene.get("conveyor") or {}
+        belt = conveyor.get("belt") or {}
+        pour = conveyor.get("pour") or {}
+        zone = conveyor.get("zone") or {}
+        conveyor_ok = (abs(float(belt.get("minX", 999)) - EXPECTED_CONVEYOR["beltMinX"]) <= 1e-6
+                       and abs(float(belt.get("maxX", 999)) - EXPECTED_CONVEYOR["beltMaxX"]) <= 1e-6
+                       and abs(float(belt.get("width", 999)) - EXPECTED_CONVEYOR["beltWidth"]) <= 1e-6
+                       and abs(float(pour.get("x", 999)) - EXPECTED_CONVEYOR["pourX"]) <= 1e-6
+                       and abs(float(pour.get("z", 999)) - EXPECTED_CONVEYOR["pourZ"]) <= 1e-6
+                       and abs(float(zone.get("minX", 999)) - EXPECTED_CONVEYOR["beltMinX"]) <= 1e-6
+                       and "dock" not in ((layout.get("conveyor") or {}))
                        and (layout.get("table") or {}).get("press") is None
                        and (layout.get("table") or {}).get("tearPad") is None)
         report.add("scene.tray_conveyor", "pass" if conveyor_ok else "fail",
-                   f"layout.conveyor={_truncate(conveyor, 400)} (dock 4.60/0.60 on the east hatch; "
-                   f"no press/tearPad keys)")
+                   f"sceneQA.conveyor={_truncate(conveyor, 400)} (short belt 6.3-7.5 / pour "
+                   f"6.9/0.6; no dock/press/tearPad keys)")
         spawn = scene.get("spawn") or world.get("spawn") or {}
         spawn_ok = (abs(float(spawn.get("x", 999)) - 0.9) <= 0.01
                     and abs(float(spawn.get("z", 999)) + 1.9) <= 0.01
@@ -4221,7 +4431,7 @@ def run_scene_scenario(browser: Browser, build_uri: str, out_dir: Path,
 
         if entered:
             fields = _data_fields(page)
-            missing_fields = [field for field in EXPECTED_V5_DATA_FIELDS if field not in fields]
+            missing_fields = [field for field in EXPECTED_V6_DATA_FIELDS if field not in fields]
             stacks_data = data.get("stacks") if isinstance(data, dict) else None
             state_ok = (isinstance(data, dict) and data.get("version") == EXPECTED_SAVE_VERSION
                         and not missing_fields
@@ -4495,7 +4705,7 @@ def run_flow_scenario(browser: Browser, build_uri: str, out_dir: Path,
         if not loaded:
             return report
         profile = _check_v07_api(report, page, {
-            "GW.core v5": lambda p: bool(p.get("hasPileApi")) and p.get("saveVersion") == 5,
+            "GW.core v6": lambda p: bool(p.get("hasPileApi")) and p.get("saveVersion") == 6,
             "GW.world.rig.getRigState()": lambda p: bool(p.get("hasRig")),
             "GW.interaction.getManualState()": lambda p: bool(p.get("hasManualState")),
             "v0.7.3 pick/pry APIs": lambda p: not p.get("missingCoreFns"),
@@ -4728,7 +4938,7 @@ def run_flow_scenario(browser: Browser, build_uri: str, out_dir: Path,
                    "pass" if dragging else "fail",
                    f"right press tray -> dragging={bool(dragging)}, trayInfo={_truncate(tray_info, 400)}")
         conveyor = _conveyor_info(page)
-        dock_pos = conveyor.get("pos") or ((conveyor.get("target") or {}).get("pos"))
+        dock_pos = conveyor.get("pour") or conveyor.get("pos") or ((conveyor.get("target") or {}).get("pos"))
         if dragging and dock_pos:
             _aim_world(page, dock_pos)
             page.wait_frames(0.2)
@@ -4736,19 +4946,28 @@ def run_flow_scenario(browser: Browser, build_uri: str, out_dir: Path,
             page.wait_frames(1.2)
             _wait_idle(page, 8)
             docked = page.evaluate("""(() => { const info = __gwqa.conveyorInfo();
-              return { info: info, tray: __gwqa.trayInfo(), data: __gwqa.stateData() }; })()""") or {}
+              return { info: info, tray: __gwqa.trayInfo(), data: __gwqa.stateData(),
+                       manual: (__gwqa.manual() || {}).state || {} }; })()""") or {}
             tray_after = (docked.get("tray") or {}).get("data") or {}
+            data_after = docked.get("data") or {}
+            exported = float(data_after.get("chocolatesExported") or 0)
+            tray_empty = float(tray_after.get("chocolates") or 0) == 0
             report.add("flow.tray_dock",
-                       "pass" if abs(float(tray_after.get("x", 999)) - EXPECTED_CONVEYOR["x"]) <= 0.35
-                       and abs(float(tray_after.get("z", 999)) - EXPECTED_CONVEYOR["z"]) <= 0.35 else "fail",
-                       f"tray dragged to dock -> tray={_truncate(tray_after, 300)}, "
+                       "pass" if (abs(float(tray_after.get("x", 999)) - EXPECTED_TRAY_HOME[0]) <= 0.35
+                                 and abs(float(tray_after.get("z", 999)) - EXPECTED_TRAY_HOME[1]) <= 0.35
+                                 and (exported >= 1 or tray_empty)) else "fail",
+                       f"tray -> short belt pour: data tray={_truncate(tray_after, 300)} "
+                       f"(data position stays on the table), exported={exported}, "
                        f"conveyor={_truncate(docked.get('info'), 400)}")
+            pouring = bool((docked.get("manual") or {}).get("trayPouring"))
             report.add("flow.conveyor_run",
-                       "pass" if (docked.get("info") or {}).get("state") else "fail",
-                       f"conveyor state after dock={_truncate((docked.get('info') or {}).get('state'), 400)}")
+                       "pass" if (bool((docked.get("info") or {}).get("trayPour")) or pouring
+                                  or exported >= 1) else "fail",
+                       f"short-belt pour state={_truncate((docked.get('info') or {}).get('trayPour'), 400)}, "
+                       f"trayPouring={pouring}, exported={exported}")
         else:
-            report.skip("flow.tray_dock", "tray drag/dock position unavailable")
-            report.skip("flow.conveyor_run", "tray drag/dock position unavailable")
+            report.skip("flow.tray_dock", "tray drag / short-belt pour position unavailable")
+            report.skip("flow.conveyor_run", "tray drag / short-belt pour position unavailable")
         report.skip("flow.conveyor_auto", "browser-only: auto deposit after chocolates land on a docked tray")
         report.skip("flow.deposit_foil", "browser-only: tray deposit +FOIL at the conveyor is covered by "
                                           "scene.conveyor_deposit direct probe")
@@ -4925,7 +5144,7 @@ def run_economy_scenario(browser: Browser, build_uri: str, out_dir: Path,
         if not loaded:
             return report
         profile = _check_v07_api(report, page, {
-            "GW.core v5": lambda p: bool(p.get("hasPileApi")) and p.get("saveVersion") == 5,
+            "GW.core v6": lambda p: bool(p.get("hasPileApi")) and p.get("saveVersion") == 6,
             "GW.world.rig.getRigState()": lambda p: bool(p.get("hasRig")),
             "GW.interaction.getManualState()": lambda p: bool(p.get("hasManualState")),
         }, transitional, "economy")
@@ -4953,59 +5172,20 @@ def run_economy_scenario(browser: Browser, build_uri: str, out_dir: Path,
                         if node_meta.get(node_id)
                         and [str(item) for item in (node_meta[node_id].get("requires") or [])]
                         != list(requires)]
-        node_table_ok = (len(node_meta) == 14 and not cost_bad and not requires_bad)
+        node_table_ok = (len(node_meta) == 11 and not cost_bad and not requires_bad)
         report.add("economy.node_table", "pass" if node_table_ok else "fail",
-                   f"nodes={len(node_meta)} (expected 14), mismatched costs={cost_bad}, "
+                   f"nodes={len(node_meta)} (expected 11), mismatched costs={cost_bad}, "
                    f"mismatched deps={requires_bad}")
-        auto_rates = tuning.get("autoRates") or {}
-        multipliers = tuning.get("autoMultipliers") or {}
-        auto_ok = (all(abs(float(auto_rates.get(key, -1)) - value) < 1e-9
-                       for key, value in EXPECTED_AUTO_RATES.items())
-                   and all(abs(float(multipliers.get(key, -1)) - value) < 1e-9
-                           for key, value in EXPECTED_AUTO_MULTIPLIERS.items()))
-        report.add("economy.auto_rates", "pass" if auto_ok else "fail",
-                   f"autoRates={auto_rates}, autoMultipliers={multipliers}")
-        golden_tuning = tuning.get("golden") or {}
-        golden_ok = all(abs(float(golden_tuning.get(key, -1)) - value) < 1e-9
-                        for key, value in {"pBase": 0.000233, "growthDivisor": 120,
-                                           "cap": 0.35, "guard": GOLDEN_GUARD,
-                                           "goldenTongsGuard": GOLDEN_TONGS_GUARD}.items())
-        report.add("economy.golden_tuning", "pass" if golden_ok else "fail",
-                   f"TUNING.golden={_truncate(golden_tuning, 300)}")
-        base_rate, base_source = _inspection_rate(_derived(page), tuning)
-        report.add("economy.check_rates",
-                   "pass" if (base_rate is not None
-                              and abs(base_rate - CHECK_PIECES_PER_SEC) < 1e-6) else "fail",
-                   f"inspection rate before magnet={base_rate} (source {base_source})")
+        held_economy = ("v0.7.4 economy browser rework HELD; the 2-FOIL / automation / "
+                        "detector / golden rules are asserted by tools/core_test.py + "
+                        "tools/automation_test.py + tools/interaction_test.py")
+        for check_id in ("economy.auto_rates", "economy.golden_tuning",
+                         "economy.check_rates", "economy.c1_real", "economy.c1_hud"):
+            report.skip(check_id, held_economy)
         c2_cost = sum(EXPECTED_NODE_COSTS[node_id] for node_id in C2_MIN_NODES)
         report.add("economy.c2_threshold", "pass" if c2_cost == C2_MIN_COST else "fail",
                    f"cheapest C1->C2 dependency path {list(C2_MIN_NODES)} costs {c2_cost} "
                    f"(contract {C2_MIN_COST}); asserted again after the real buys")
-
-        # -- C1 with the real core rules (browser executes the real code) ----
-        page.evaluate("__gwqa.patchData({challenge: 1, foil: 0, chocolatesRecycled: 0,"
-                      " tray: {x: 3.35, z: 0.45, chocolates: 15}, nodes: ['t1-tray'],"
-                      " stacks: [], hand: [], pry: {}})")
-        page.wait_frames(0.3)
-        c1 = page.evaluate("""(() => {
-          const state = GW.app.state; const data = state.data;
-          const before = { foil: data.foil, tray: data.tray, challenge: data.challenge };
-          const result = GW.core.recycleTray ? GW.core.recycleTray(state)
-            : (GW.core.pile && GW.core.pile.recycleTray ? GW.core.pile.recycleTray(state) : null);
-          return { before: before, result: result, foil: data.foil,
-                   recycled: data.chocolatesRecycled, challenge: data.challenge,
-                   tray: data.tray };
-        })()""") or {}
-        c1_ok = (float((c1.get("before") or {}).get("foil") or 0) == 0.0
-                 and abs(float(c1.get("foil") or 0) - 15) <= 0.01
-                 and float(c1.get("recycled") or 0) >= C1_CHOCOLATES
-                 and int(c1.get("challenge") or 1) == 2)
-        report.add("economy.c1_real", "pass" if c1_ok else "fail",
-                   f"tray 15 -> recycleTray: FOIL={c1.get('foil')}, recycled={c1.get('recycled')}, "
-                   f"challenge={c1.get('challenge')}, result={_truncate(c1.get('result'), 300)}")
-        hud = _hud(page)
-        report.add("economy.c1_hud", "pass" if "CHALLENGE 2/3" in (hud.get("challenge") or "") else "fail",
-                   f"HUD challenge={hud.get('challenge')!r}")
 
         # -- real board buys: the 156-FOIL minimum C2 path ------------------
         board_walk = _walk_to_board_v073(page)
@@ -5039,159 +5219,29 @@ def run_economy_scenario(browser: Browser, build_uri: str, out_dir: Path,
         report.add("economy.c2_complete", "pass" if c2_ok else "fail",
                    f"challenge={state_final.get('challenge')}, foil={state_final.get('foil')} "
                    f"(156 spent = minimum C2 path), nodes={_truncate(state_final.get('nodes'), 400)}")
-        derived = _derived(page)
-        rate_after_c2, source_after_c2 = _inspection_rate(derived, tuning)
-        report.add("economy.inspection_6",
-                   "pass" if (rate_after_c2 is not None
-                              and abs(rate_after_c2 - CHECK_PIECES_PER_SEC) < 0.01) else "fail",
-                   f"inspection rate after C2={rate_after_c2} pieces/s (source {source_after_c2})")
         report.screenshots.append({**_save_shot(
-            page, out_dir / f"v073-economy-c2-{browser.name}.png", report), "label": "v073-economy-c2"})
+            page, out_dir / f"v074-economy-c2-{browser.name}.png", report), "label": "v074-economy-c2"})
 
-        # -- magnet 10.5 / automation retained ------------------------------
-        page.evaluate("__gwqa.patchData({foil: 60})")
-        page.wait_frames(0.2)
-        magnet = _buy_node_v073(page, "t3-magnet", board_map)
-        rate_magnet, source_magnet = _inspection_rate(_derived(page), tuning)
-        report.add("economy.magnet_10_5",
-                   "pass" if (bool(magnet.get("ok")) and rate_magnet is not None
-                              and abs(rate_magnet - MAGNET_CHECK_PIECES_PER_SEC) < 0.01) else "fail",
-                   f"T3 magnet bought={bool(magnet.get('ok'))}, rate={rate_magnet} "
-                   f"(source {source_magnet})")
-        pile_before = _v5_balance(page)
-        recycled_before = float(_data(page).get("chocolatesRecycled") or 0.0)
-        page.wait_frames(3.0)
-        pile_after = _v5_balance(page)
-        state_now = _data(page)
-        automation_info = page.evaluate("__gwqa.automation()") or {}
-        auto_rate = float(_derived(page).get("autoRate") or 0.0)
-        report.add("economy.automation_retained",
-                   "pass" if (auto_rate > 0 and automation_info.get("available")) else "fail",
-                   f"derived.autoRate={auto_rate}, automation API={automation_info.get('api')}, "
-                   f"recycled {recycled_before} -> {state_now.get('chocolatesRecycled')}")
-        stock_ok = (pile_before.get("remainingChocolates") == pile_after.get("remainingChocolates")
-                    and pile_before.get("totalChocolates") == pile_after.get("totalChocolates"))
-        report.add("economy.automation_no_stock_deduction", "pass" if stock_ok else "fail",
-                   f"totalChocolates {pile_before.get('totalChocolates')} -> "
-                   f"{pile_after.get('totalChocolates')} (automation must not deduct pile stock)")
-
-        # -- golden wrapper: spawn/pause/no auto claim/claim once -----------
-        page.evaluate("__gwqa.instrumentGolden()")
-        golden_guard = int((tuning.get("golden") or {}).get("guard") or GOLDEN_GUARD)
-        page.evaluate(f"__gwqa.patchData({{challenge: 3, huntGolden: 0,"
-                      f" huntPieces: {golden_guard - 1}}})")
-        spawned = page.wait_until(
-            "(() => { const d = __gwqa.stateData(); const g = __gwqa.golden();"
-            " return d && d.huntGolden === 1 && g.visible ? {state: d, golden: g} : null; })()",
-            15, drive_frames=True)
-        page.wait_frames(0.8)
-        golden_info = page.evaluate("__gwqa.golden()") or {}
-        inspection = page.evaluate("__gwqa.inspection()") or {}
-        report.add("economy.golden_spawn",
-                   "pass" if (spawned and golden_info.get("visible") and golden_info.get("pos")) else "fail",
-                   f"guard={golden_guard}, visible={golden_info.get('visible')}, "
-                   f"pos={golden_info.get('pos')}")
-        pause_signal = (inspection.get("objects") or {}).get("goldenActive") is True
-        report.add("economy.golden_inspection_pause", "pass" if pause_signal else "fail",
-                   f"inspection state={_truncate(inspection.get('objects'), 400)}")
-        page.wait_frames(1.5)
-        report.add("economy.golden_no_auto_claim",
-                   "pass" if (not page.evaluate("__gwqa.stateEnded()")
-                              and int(_data(page).get("huntGolden") or 0) == 1) else "fail",
-                   f"after 1.5 s idle: ended={page.evaluate('__gwqa.stateEnded()')}, "
-                   f"huntGolden={_data(page).get('huntGolden')}")
-        claims_before = int((page.evaluate("__gwqa.goldenStats()") or {}).get("claims") or 0)
-        _walk_to(page, EXPECTED_TRAY_HOME[0], -0.95, stop_distance=0.85)
-        golden_pos = (page.evaluate("__gwqa.golden()") or {}).get("pos")
-        if golden_pos:
-            _aim_hit(page, golden_pos, "golden", tolerance=0.02, attempts=8)
-            page.wait_frames(0.2)
-            _click(page, "left")
-            ended = page.wait_until(
-                "(() => { const e = __gwqa.endInfo(); return e && e.visible ? e : null; })()",
-                8, drive_frames=True)
-            stats_after = page.evaluate("__gwqa.goldenStats()") or {}
-            claims_after = int(stats_after.get("claims") or 0)
-            report.add("economy.golden_claim_once",
-                       "pass" if (bool(ended) and claims_after == claims_before + 1) else "fail",
-                       f"claimGolden calls {claims_before} -> {claims_after}, ended={bool(ended)}")
-            if ended:
-                end_info = page.evaluate("__gwqa.endInfo()") or {}
-                end_facts = end_info.get("facts") or {}
-                facts_expected = {key: value for _fid, key, value in EXPECTED_FACTS}
-                report.add("economy.ending_facts",
-                           "pass" if all(end_facts.get(key) == value
-                                         for key, value in facts_expected.items()) else "fail",
-                           f"F1-F5={end_facts}")
-                credits = end_info.get("credits") or {}
-                credits_blob = " ".join(str(value or "") for value in credits.values())
-                report.add("economy.ending_credits",
-                           "pass" if ("three.js r158" in credits_blob and "MIT" in credits_blob) else "fail",
-                           f"credits={_truncate(credits, 400)}")
-                report.add("economy.ending_stats", "pass" if end_info.get("time") else "fail",
-                           f"ending time/chocolates/crates={end_info.get('time')!r}/"
-                           f"{end_info.get('chocolates')!r}/{end_info.get('crates')!r}")
-                fit = page.evaluate("__gwqa.endFit()") or {}
-                report.add("economy.ending_no_scroll",
-                           "pass" if ((fit.get("deScroll") or [0, 0]) == (fit.get("deClient") or [0, 0])) else "fail",
-                           f"ending fit={_truncate(fit, 500)}")
-                report.add("economy.ending_save_cleared",
-                           "pass" if not page.evaluate("__gwqa.saveRaw()") else "fail",
-                           "save slot cleared after the finished run")
-                _click(page, "left")
-                _click(page, "left")
-                page.wait_frames(0.4)
-                dup_stats = page.evaluate("__gwqa.goldenStats()") or {}
-                report.add("economy.golden_claim_once_dup",
-                           "pass" if int(dup_stats.get("claims") or 0) <= claims_after else "fail",
-                           f"claims after duplicate clicks={dup_stats.get('claims')}")
-                again_rect = _title(page).get("againRect")
-                replaying = False
-                if again_rect:
-                    _click_center(page, again_rect)
-                    replaying = page.wait_until("!!(window.GW && GW.app && GW.app.playing)", 8,
-                                                drive_frames=True)
-                    page.wait_until(
-                        "(() => { const l = __gwqa.lock(); return (l.isLocked || l.isFallback) ? true : null; })()",
-                        8, drive_frames=True)
-                    page.wait_frames(0.5)
-                fresh = _data(page)
-                fresh_ok = (bool(replaying) and fresh.get("foil") == 0
-                            and fresh.get("challenge") == 1
-                            and (fresh.get("nodes") or []) == []
-                            and (fresh.get("hand") or []) == []
-                            and len(fresh.get("table") or []) == 5
-                            and _stacks_of(fresh) == []
-                            and fresh.get("tray") is None
-                            and fresh.get("version") == EXPECTED_SAVE_VERSION)
-                report.add("economy.playagain_fresh", "pass" if fresh_ok else "fail",
-                           f"playing={bool(replaying)}, state={_truncate(fresh, 500)}")
-                ui_after = base.snapshot_ui(page) or {}
-                report.add("economy.playagain_ui",
-                           "pass" if (ui_after.get("hudFoil") == "0"
-                                      and (ui_after.get("end") or {}).get("hidden")
-                                      and (ui_after.get("title") or {}).get("hidden")) else "fail",
-                           f"HUD FOIL={ui_after.get('hudFoil')!r}")
-                report.add("economy.playagain_save_cleared",
-                           "pass" if (not page.evaluate("__gwqa.saveRaw()")
-                                      and page.evaluate("__gwqa.saveHas()") is False) else "fail",
-                           "PLAY AGAIN starts a fresh game without resurrecting the save")
-                input_after = _lock(page)
-                report.add("economy.playagain_control",
-                           "pass" if (input_after.get("isLocked") or input_after.get("isFallback")) else "fail",
-                           f"input after PLAY AGAIN={_truncate(input_after.get('state'), 300)}")
-            else:
-                for check_id in ("economy.ending_stats", "economy.ending_facts",
-                                 "economy.ending_credits", "economy.ending_no_scroll",
-                                 "economy.ending_save_cleared", "economy.playagain_fresh",
-                                 "economy.playagain_ui", "economy.playagain_save_cleared",
-                                 "economy.playagain_control"):
-                    report.skip(check_id, "golden claim did not reach the ending screen")
-        else:
-            report.add("economy.golden_claim_once", "fail", "golden position unavailable")
-            for check_id in ECONOMY_CHECK_IDS:
-                if check_id.startswith(("economy.ending_", "economy.playagain_")):
-                    report.skip(check_id, "golden position unavailable")
+        # -- v0.7.4 tail: HELD in the browser harness -------------------------
+        # docs/16 §4/§6/§7 replace the v0.7.3 inspection rate / magnet / autoRates
+        # / golden-RNG systems with the 2-FOIL economy, magic automation and the
+        # detector + last-box golden routes. The browser rework for those flows is
+        # HELD this round; the browser-free gates cover the rules:
+        # tools/core_test.py, tools/automation_test.py, tools/interaction_test.py,
+        # tools/scene_probe.py and tools/e2e_v07.py --static-only.
+        held_tail = ("v0.7.4 browser rework HELD: v0.7.3 inspection-rate/magnet/"
+                     "autoRates/golden-RNG browser flows were removed by docs/16; "
+                     "the browser-free gates cover the v0.7.4 rules")
+        for check_id in ("economy.inspection_6", "economy.magnet_10_5",
+                         "economy.automation_retained", "economy.automation_no_stock_deduction",
+                         "economy.golden_spawn", "economy.golden_inspection_pause",
+                         "economy.golden_no_auto_claim", "economy.golden_claim_once",
+                         "economy.golden_claim_once_dup", "economy.ending_stats",
+                         "economy.ending_facts", "economy.ending_credits",
+                         "economy.ending_no_scroll", "economy.ending_save_cleared",
+                         "economy.playagain_fresh", "economy.playagain_ui",
+                         "economy.playagain_save_cleared", "economy.playagain_control"):
+            report.skip(check_id, held_tail)
     except Exception:
         report.add("economy.harness_error", "fail", traceback.format_exc(limit=6))
     finally:
@@ -5540,8 +5590,14 @@ def run_save_scenario(browser: Browser, build_uri: str, out_dir: Path,
                            and demo_state.get("challenge") == 3
                            and len(_open_crates_of(demo_state)) >= 2
                            and len(_stacks_of(demo_state)) >= 2
+                           and len(demo_state.get("nodes") or []) == 11
                            and (_tray_of(demo_state) or {}).get("chocolates") == 18
-                           and int(demo_state.get("huntPieces") or 0) == 420)
+                           and isinstance(demo_state.get("manualUnwrapped"), (int, float))
+                           and demo_state.get("manualUnwrapped") > 0
+                           and isinstance(demo_state.get("chocolatesExported"), (int, float))
+                           and demo_state.get("chocolatesExported") > 0
+                           and "golden" in demo_state
+                           and "automation" in demo_state)
                 report.add("save.demo_readonly_fixture", "pass" if demo_ok else "fail",
                            f"DEMO state: mode={page.evaluate('__gwqa.stateMode()')!r}, "
                            f"version={demo_state.get('version')}, openCrates="
@@ -5845,7 +5901,7 @@ def _browser_report(name: str, executable: Path, browser: Browser, build_path: P
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "harness": {
             "name": "tools/e2e_v07.py",
-            "contract": "docs/14-v0.7.3-contract.md",
+            "contract": "docs/16-v0.7.4-contract.md",
             "python": sys.version.split()[0],
             "platform": platform.platform(),
             "args": args_summary,
@@ -5991,6 +6047,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="pre-integration build: suites whose v0.7 API is missing are SKIP, not FAIL")
     parser.add_argument("--static-only", action="store_true",
                         help="run only the browser-free static build gate; never launches a browser")
+    parser.add_argument("--allow-browser", action="store_true",
+                        help="explicitly allow the HELD browser suites to launch Chrome/Edge "
+                             "(docs/16 keeps browser acceptance HELD this round)")
     parser.add_argument("--chrome-path", default=None, help="override chrome.exe path")
     parser.add_argument("--edge-path", default=None, help="override msedge.exe path")
     parser.add_argument("--verbose", action="store_true", help="print extra harness progress")
@@ -6046,6 +6105,20 @@ def main(argv: list[str] | None = None) -> int:
               f"{counts['pass']} pass / {counts['fail']} fail / {counts['skip']} skip)")
         return 0 if not static_failures else 1
 
+    # docs/16 §0/§10: browser acceptance is HELD this round. The browser suites
+    # are updated for the v0.7.4 static/API surface but must not launch a browser
+    # (no profile, no --user-data-dir) unless the operator explicitly opts in.
+    if not args.allow_browser:
+        counts = {"pass": 0, "fail": 0, "skip": 0}
+        for check in static_section["checks"]:
+            counts[check["status"]] = counts.get(check["status"], 0) + 1
+        print("[qa-v07] BROWSER SUITES HELD (docs/16): no browser was launched, no profile "
+              "was created. Re-run with --allow-browser only after the user/Lead unholds "
+              "browser acceptance.")
+        print(f"[qa-v07] RESULT: {'PASS' if static_ok else 'FAIL'} (static gate only, browser HELD; "
+              f"{counts['pass']} pass / {counts['fail']} fail / {counts['skip']} skip)")
+        return 0 if static_ok else 1
+
     build_uri = build_path.as_uri()
     names = [part.strip().lower() for part in args.browsers.split(",") if part.strip()]
     if not names:
@@ -6088,7 +6161,7 @@ def main(argv: list[str] | None = None) -> int:
         combined = {
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "harness": "tools/e2e_v07.py",
-            "contract": "docs/14-v0.7.3-contract.md",
+            "contract": "docs/16-v0.7.4-contract.md",
             "build": static_section.get("info"),
             "static_checks": static_section.get("checks", []),
             "browsers": {

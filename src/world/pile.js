@@ -1,85 +1,86 @@
-/* OWNER: world-rig-dev — v0.7.3 manual rig (docs/14 §1.3/§2.4/§6, task-9).
+/* OWNER: world-rig-dev — v0.7.4 rig (docs/16 §1/§2/§3/§7/§9.2, task-4).
  *
  * Right→left table workflow, instanced and state driven (no physics engine, no
- * external assets, no 24,000 meshes):
- *   - 50 closed crates in ONE InstancedMesh + label InstancedMesh (v0.7.2 pile),
- *     per-crate AABB colliders and the 0.8 s empty-crate ghost fade;
- *   - ONE open-shell InstancedMesh (<=50, dark lining + cut edges) that keeps
- *     PARTICIPATING IN RAYCAST as userData.type="occluder"/occluder="shell";
- *     the visual open-crate chocolate boxes have raycast OFF and are picked
- *     through an INVISIBLE padded proxy InstancedMesh (<=400, stable
- *     instanceId = crateIndex*8 + boxIndex, +0.05 m) — three r158 raycasts
- *     invisible objects (docs/14 §6);
- *   - 5 closed table chocolate boxes (body+lid) with INVISIBLE padded (+0.04 m)
- *     pick proxies; right-click pour animation tips the body -75°, opens the lid
- *     and pours 60 chocolates in 6 waves of 10 over 1.4 s onto the fixed heap;
- *     afterwards the empty body rests behind the heap as occluder("empty-box")
- *     and fades 0.8 s after that fixed stack empties (no instant refresh);
- *   - UNIFIED table stacks: 5 fixed (slot 0..4, z = 0.45) + up to 8 free stacks,
- *     one wrapped/bare chocolate InstancedMesh (cap 780 = 13 x 60), deterministic
- *     10 x 6 heap layout (3 cols x 2 rows per layer) seeded per stack; adding or
- *     removing a bit never re-lays-out the rest; hidden instances park at
- *     y=-80 / scale .001; one INVISIBLE padded box proxy per stack
- *     (userData.type="table-stack", stackId);
- *   - tray (unlocked by t1-tray): one group at data.tray.x/z (home 3.35/0.45),
- *     ONE InstancedMesh of 24 bare chocolates stacked 4 x 6, invisible padded
- *     pick proxy, right-hold drag via GW.world.drag + setTrayPositionVisual,
- *     conveyor dock detection;
- *   - conveyor dock (4.60,0.60) + animated belt slats + animated hatch door
- *     (450 ms open / 900 ms run / 350 ms close) and beginConveyorDeposit() for
- *     the tray-to-belt-to-hatch deposit animation; scene owns only the wall
- *     opening/frame/exterior alley;
- *   - right-click hand visual: ONE InstancedMesh of chocolateBox <=6 (real size)
- *     + ONE InstancedMesh of wrapped/bare chocolates <=6 (camera lower area,
- *     never raycastable); rig derives hand items from data.hand;
- *   - long-press unwrap visual reuses the M1–M3 tear choreography (lift/tilt
- *     0–120 ms, 2 foil scraps + fx.burst("foil",…,8–10) 100–220 ms, bare
- *     emerges 220–520 ms, tray landing 520–640 ms, 55 ms stagger) for the whole
- *     held batch; Tongs/Peeler/Gloves/press/tear-pad visuals are REMOVED;
- *   - pry: rattlePanelVisual() 280 ms shake + dust for the 1..3 non-crowbar
- *     hits, openCrate() full prying animation (panel toss + shell) on the final
+ * external assets, no 24,000 meshes, no mechanical automation models):
+ *   - 50 closed crates in ONE InstancedMesh + label InstancedMesh, per-crate
+ *     AABB colliders and the empty-crate ghost fade; opening a crate flushes
+ *     the closed body+label instances in the SAME call;
+ *   - ONE open-shell InstancedMesh (<=50) using the repeated woodCrate texture,
+ *     dark-wood inward liner faces and a warm cut rim (no white/grey faces); it
+ *     keeps PARTICIPATING IN RAYCAST as userData.type="occluder";
+ *     the visual open-crate chocolate boxes are picked through an INVISIBLE
+ *     padded proxy InstancedMesh (<=400);
+ *   - 5 table chocolate boxes rebuilt as real props: body pivot on the
+ *     front-bottom edge, rear-hinged lid, inner liner tray and a per-slot
+ *     InstancedMesh (cap 60) of wrapped chocolates in a frozen 3x2x10 grid.
+ *     Contents show only while pouring / auto-unwrapping and hide piece by
+ *     piece; the closed box is flush (no gap). Pouring rotates the body about
+ *     the front-bottom edge, the lid about the rear hinge, then the empty body
+ *     side-falls, fades in 0.5 s and drops its occluder — it never waits for
+ *     the fixed stack to empty. Table-stack proxies keep the picks;
+ *   - table stacks split into wrapped/bare InstancedMeshes (cap 780 each) so a
+ *     bare stack uses the CHOCO geometry + chocolate material; deterministic
+ *     10x6 heap layout seeded per stack; one invisible padded proxy per stack;
+ *   - tray (unlocked by t1-tray): group + tipping pivot; the data tray position
+ *     is always the table position. Drag visuals are owned by GW.world.drag;
+ *     pourTrayToWindow({count,from,onDone}) moves the tray to the short belt,
+ *     tips it, flies the pieces into the east hatch (hatch opens + belt runs)
+ *     and returns the tray to the pre-drag table position;
+ *   - short belt x[6.3,7.5] / z width .56 / top .98 with legs, guardrails,
+ *     slats, an invisible belt proxy and the animated hatch door leaf; the old
+ *     dock plate / rollers / long belt are REMOVED. scene owns the wall opening
+ *     and the black gradient mask;
+ *   - hand visual split into wrapped (WRAP + wrappedChocolate) and bare
+ *     (CHOCO + chocolate) InstancedMeshes; getHandState().visibleMesh reports
+ *     which one is visible, so a bare hand can never show wrapper geometry;
+ *   - long-press unwrap choreography unchanged (lift/tilt, foil scraps, bare
+ *     emergence, tray/hand landing, 55 ms stagger); Tongs/Peeler/press/tear-pad
+ *     visuals stay REMOVED;
+ *   - pry: rattlePanelVisual() 280 ms shake where the label wobbles WITH the
+ *     body (no flicker / no separation), openCrate() full prying on the final
  *     hit; 4-hit progress lives in state.data.pry;
- *   - golden wrapper keep (spawn/clear/beam), highlight box, ghost fade.
+ *   - golden-wrapped chocolate bar model (goldFoil body + twisted foil ends +
+ *     warm emissive + soft glow sprites, no beam), highlight box, ghost fade.
  *
  * The rig only animates; it never mutates game rules. update(dt,state,events)
- * re-derives every visible object from state.data (save v5).
+ * re-derives every visible object from state.data (save v6).
  *
- * Public API (docs/14 §2/§4/§6; matched to interaction-v073 / Lead):
+ * Public API (docs/16 §9.2):
  *   init(scene), reset(state), update(dt, state, events), isBuilt()
  *   getInteractables(), getRigState(), getSceneQA()
  *   crate pile: crateIndexFromInstance(id), crateIndexFromOpenInstance(id),
  *     isCrateExposed(i), exposedIndices(), getCrateCell(i), openCrate(i),
- *     rattlePanelVisual(crateIndex, progress, needed) /
- *     rattlePanel({crateIndex, progress, needed}), fadeEmptyCrate(i),
- *     tossPanelsForOpen(i), updatePanels(dt), takeBoxVisual(crateIndex, boxIndex),
- *     boxFromOpenInstance(id)
+ *     rattlePanelVisual(crateIndex, progress, needed),
+ *     fadeEmptyCrate(i), tossPanelsForOpen(i), updatePanels(dt),
+ *     takeBoxVisual(crateIndex, boxIndex), boxFromOpenInstance(id)
  *   table boxes / stacks: syncTable(state), syncStacks(state), pourBox(slot),
  *     isSlotPouring(slot), getPourState(slot), placeBoxVisual(slot),
- *     stackFromInstance(id)->{stackId,bit}, setStackBits(stackId,bits,seed),
+ *     takeTableBoxVisual(slot), stackFromInstance(id), setStackBits(...),
  *     getStackState(stackId), stackWorldPosition(stackId,bit),
- *     getStackMeshes()
- *   tray / conveyor: getTrayObject(), getTrayPosition() [core target state],
- *     getTrayWorldPosition(), setTrayPositionVisual(x,z,{docked}),
- *     setTrayPosition(x,z) [alias], isTrayDocked(), setTrayCount(n),
- *     getConveyorObject(), getConveyorZone() [plain rect],
- *     getConveyorDockPosition(), getConveyorPosition(), getDockPosition(),
- *     beginConveyorDeposit({count,onDone}), getConveyorState(),
- *     getHatchState(), setHatchOpen(v), autoConveyorRun() [cosmetic belt beat]
- *   hand / chocolate: getHandState(), getHeldState(), setHandCount(n) [legacy],
- *     pickChocolateVisual({source, stackId, count, wrapped}),
- *     placeChocolatesVisual({target, count}),
- *     unwrapHeldVisual({count, wrapped, trayUnlocked, trayCount, target, docked}),
- *     eatChocolateVisual({source, stackId}), eatFromTrayVisual()
- *   golden: spawnGolden(state), getGoldenState(), getGolden(),
- *     clearGolden(), getGoldenPosition(), goldenBurst()
+ *     getStackMeshes(), getBoxContentsState(slot)
+ *   tray / belt: getTrayObject(), getTrayPosition() [core data position],
+ *     getTrayWorldPosition(), setTrayPositionVisual(x,z) [TABLE ONLY],
+ *     setTrayPosition(x,z) [alias], pourTrayToWindow({count,from,onDone}),
+ *     isTrayPouring(), getTrayPourState(), getConveyorObject(),
+ *     getConveyorZone(), getConveyorBeltPosition(), getConveyorPourPosition(),
+ *     getConveyorPosition()/getConveyorDockPosition() [tolerant aliases],
+ *     beginConveyorDeposit({count,onDone}) [manual bare send],
+ *     getConveyorState(), getHatchState(), setHatchOpen(v), autoConveyorRun()
+ *   hand / chocolate: getHandState() {boxes,chocolates,wrapped,total,capacity,
+ *     visibleMesh:"wrapped"|"bare"|"none"}, getHeldState(), setHandCount(n),
+ *     pickChocolateVisual(...), placeChocolatesVisual(...),
+ *     unwrapHeldVisual(...), eatChocolateVisual(...), eatFromTrayVisual()
+ *   golden: spawnGolden(state), getGoldenState() {visible,state,mode,position,
+ *     revealed}, getGolden(), clearGolden(), getGoldenPosition(),
+ *     goldenBurst() [fires fx.goldenClaim]
  *   QA/polish: setActionSpeed(mult), getActionDuration(name), isBusy(),
- *     setHighlight(object, on, instanceId), clearHighlights(),
- *     setDragState(object, dragging), autoPressStamp() [legacy no-op]
+ *     setHighlight(...), clearHighlights(), setDragState(object, dragging)
  *     plus tolerant QA seeders setPileBits/setStacks/setHandItems/setPryProgress
  *   target types: crate-pile, crate-box, table-box, table-stack, tray,
- *     conveyor, table, golden, occluder (shell | empty-box)
- *   removed v0.7.2 APIs kept as tolerant no-op stubs (pad/press/tongs/peeler/
- *   chocolate camera drag) so a stale caller cannot crash the build.
+ *     conveyor, table, golden, occluder (shell | empty-box). No detector here
+ *     (magic owns the detector target).
+ *   removed v0.7.2/v0.7.3 APIs kept as tolerant no-op stubs (pad/press/tongs/
+ *   peeler/chocolate camera drag/dock) so a stale caller cannot crash the build.
  */
 (() => {
   const GW = window.GW;
@@ -91,8 +92,19 @@
   const TUNING_V073 = !!(
     (T.save && Number(T.save.version) >= 5) ||
     Number(T.version) >= 5 ||
-    (LAYOUT.conveyor && LAYOUT.conveyor.dock)
+    (LAYOUT.conveyor && (LAYOUT.conveyor.dock || (LAYOUT.conveyor.belt && isShortBelt(LAYOUT.conveyor.belt))))
   );
+  /* docs/16 §2 freezes the v6 world; detect it so the rig never mixes the old
+   * 8.4 m / long-belt layout with the frozen 7.4 m / short-belt one. */
+  const TUNING_V074 = !!(
+    (T.save && Number(T.save.version) >= 6) ||
+    Number(T.version) >= 6 ||
+    (LAYOUT.conveyor && (LAYOUT.conveyor.pour || (LAYOUT.conveyor.belt && isShortBelt(LAYOUT.conveyor.belt))))
+  );
+
+  function isShortBelt(belt) {
+    return !!belt && Number(belt.minX) === 6.3;
+  }
 
   function isNum(value) {
     return typeof value === "number" && isFinite(value);
@@ -107,6 +119,10 @@
     if (TUNING_V073 && source && isNum(source.x) && isNum(source.z)) return { x: source.x, z: source.z };
     return { x: fallback.x, z: fallback.z };
   }
+
+  /* Frozen v0.7.4 fallbacks used until tuning.json v6 lands (docs/16 §2). */
+  const FROZEN_TABLE = { length: 7.4, width: 1.6, topY: 0.95, centerX: 0.4, centerZ: 0.6 };
+  const FROZEN_TABLE_RECT = { minX: -3.3, maxX: 4.1, minZ: -0.2, maxZ: 1.4 };
 
   /* frozen sizes (docs/14 §1.1 keeps the v0.7.2 physical sizes) */
   const CRATE = (() => {
@@ -183,13 +199,9 @@
   const TRAY_ROWS = 2;
   const TRAY_LAYERS = 4;
 
-  /* conveyor (docs/14 §1.2) */
+  /* conveyor: v0.7.4 short belt x[6.3,7.5] z .56 top .98 (docs/16 §2/§3/§9.2);
+   * the old dock plate / rollers / long belt are gone. */
   const CONV_CFG = LAYOUT.conveyor || {};
-  const CONVEYOR_SPOT = tunedSpot(CONV_CFG, { x: 4.6, z: 0.6 });
-  const CONV_DOCK = (() => {
-    const dock = CONV_CFG.dock || {};
-    return { w: isNum(dock.w) ? dock.w : 0.9, d: isNum(dock.d) ? dock.d : 0.56 };
-  })();
   const CONV_HATCH = (() => {
     const hatch = CONV_CFG.hatch || {};
     return {
@@ -203,12 +215,17 @@
   const CONV_BELT = (() => {
     const belt = CONV_CFG.belt || {};
     return {
-      minX: isNum(belt.minX) ? belt.minX : 5.1,
+      minX: isNum(belt.minX) ? belt.minX : 6.3,
       maxX: isNum(belt.maxX) ? belt.maxX : 7.5,
       width: isNum(belt.width) ? belt.width : 0.56,
       topY: isNum(belt.topY) ? belt.topY : 0.98,
     };
   })();
+  const CONV_POUR = tunedSpot(CONV_CFG.pour, { x: 6.9, z: CONV_HATCH.z });
+  if (!isNum(CONV_POUR.z)) CONV_POUR.z = CONV_HATCH.z;
+  const BELT_Z = isNum(CONV_POUR.z) ? CONV_POUR.z : 0.6;
+  const BELT_SPAN = Math.max(0.2, CONV_BELT.maxX - CONV_BELT.minX);
+  const BELT_CENTER_X = (CONV_BELT.minX + CONV_BELT.maxX) / 2;
 
   /* stacks + hand (docs/14 §2.4/§3) */
   const STACKS_CFG = LAYOUT.stacks || {};
@@ -237,7 +254,7 @@
   const HAND_BOX_CAP = Math.max(1, Math.min(HAND_CAPACITY_MAX, 6));
   const HAND_CHOCO_CAP = Math.max(1, Math.min(HAND_CAPACITY_MAX, 6));
 
-  /* caps (docs/14 §7) */
+  /* caps (docs/16 §3/§7/§9.2/§10) */
   const OPEN_SHELL_CAP = 50;
   const OPEN_BOX_CAP = 400;
   const OPEN_BOX_PAD = 0.05;
@@ -248,14 +265,37 @@
   const PANEL_FADE_MS = 400;
   const FLY_CAP = 6;
   const FOIL_SCRAP_CAP = 6;
-  const DEPOSIT_FLY_CAP = 12;
+  const WINDOW_FLY_CAP = 12; // manual/tray/auto pieces in flight into the hatch
   const GHOST_MS = 800;
-  const EMPTY_BOX_FADE_MS = 800;
   const POUR_REST_SLIDE = 0.48;
+  const BOX_LID_H = 0.028;
+  const BOX_GRID = (() => {
+    const grid = PILE_CFG.grid;
+    if (Array.isArray(grid) && grid.length === 3) {
+      const cols = Math.max(1, Math.floor(Number(grid[0]) || 3));
+      const rows = Math.max(1, Math.floor(Number(grid[1]) || 2));
+      const layers = Math.max(1, Math.floor(Number(grid[2]) || 10));
+      if (cols * rows * layers === CHOCO_PER_BOX) return [cols, rows, layers];
+    }
+    return [3, 2, 10];
+  })();
+  const BOX_CONTENT_X = ((() => {
+    const step = (BOX.w - 0.04 - WRAP.w) / Math.max(1, BOX_GRID[0] - 1);
+    return Math.min(WRAP.w + 0.004, Math.max(WRAP.w, step));
+  })());
+  const BOX_CONTENT_Z = (() => {
+    const step = (BOX.d - 0.024 - WRAP.d) / Math.max(1, BOX_GRID[1] - 1);
+    return Math.min(WRAP.d + 0.004, Math.max(WRAP.d, step));
+  })();
+  const BOX_CONTENT_Y = (() => {
+    const span = BOX.h - 0.03 - WRAP.h;
+    return Math.max(0, span / Math.max(1, BOX_GRID[2] - 1));
+  })();
+  const BOX_CONTENT_BASE_Y = 0.014;
 
   function timing(key, fallback) {
     const source = T.timings || {};
-    return TUNING_V073 && isNum(source[key]) ? source[key] : fallback;
+    return isNum(source[key]) ? source[key] : fallback;
   }
 
   const TIMINGS = {
@@ -268,19 +308,28 @@
     dropArc: timing("dropArcMs", 180),
     unwrap: timing("unwrapMs", 640),
     unwrapStagger: timing("unwrapStaggerMs", 55),
-    trayDock: timing("trayDockMs", 180),
     conveyorOpen: timing("conveyorOpenMs", 450),
     conveyorRun: timing("conveyorRunMs", 900),
     conveyorClose: timing("conveyorCloseMs", 350),
     eat: timing("eatMs", 500),
     buy: timing("buyMs", 375),
+    emptyBoxFade: clamp(timing("emptyBoxFadeMs", 500), 420, 580),
+    trayPour: Math.max(600, timing("trayPourMs", 1500)),
+    autoUnwrap: timing("autoUnwrapMs", 380),
+    autoExport: timing("autoExportMs", 420),
+    autoFly: timing("autoFlyMs", 300),
+    goldenSlow: timing("goldenSlowMs", 700),
   };
+  const TRAY_POUR_MOVE_MS = Math.round(TIMINGS.trayPour * 0.3);
+  const TRAY_POUR_TIP_MS = Math.round(TIMINGS.trayPour * 0.3);
+  const TRAY_POUR_RETURN_MS = Math.round(TIMINGS.trayPour * 0.3);
+  const WINDOW_FLY_MS = Math.max(180, TIMINGS.autoFly + 120);
 
   const ACTION_KEYS = {
     pry: "pryPanel", pryPanel: "pryPanel", pryShake: "pryShake", prySettle: "prySettle",
     pour: "pour", pourBox: "pour", takeBox: "takeBox", placeBox: "placeBox",
     drop: "dropArc", dropArc: "dropArc", unwrap: "unwrap", unwrapHeld: "unwrap",
-    eat: "eat", buy: "buy", trayDock: "trayDock",
+    eat: "eat", buy: "buy", trayPour: "trayPour", emptyBoxFade: "emptyBoxFade",
     conveyorOpen: "conveyorOpen", conveyorRun: "conveyorRun", conveyorClose: "conveyorClose",
   };
 
@@ -296,6 +345,17 @@
   };
   const materialCache = Object.create(null);
 
+  /* Give every rig material an explicit, stable name so QA (and the docs/16
+   * gate) can identify wood / wrappedChocolate / chocolate by identity as well
+   * as by map. materials.js keeps unnamed shared materials otherwise. */
+  function nameMaterial(material, name) {
+    if (!material || !name) return material;
+    try {
+      if (!material.name) material.name = name;
+    } catch (error) { /* read-only material: identity checks still work via map */ }
+    return material;
+  }
+
   function materialOf(name) {
     if (materialCache[name]) return materialCache[name];
     let material = null;
@@ -303,6 +363,7 @@
       try { material = MAT.get(name); } catch (error) { material = null; }
     }
     if (!material) material = new THREE.MeshBasicMaterial({ color: FALLBACK_COLORS[name] === undefined ? 0x888888 : FALLBACK_COLORS[name] });
+    nameMaterial(material, name);
     materialCache[name] = material;
     return material;
   }
@@ -318,6 +379,7 @@
       if (params.transparent !== undefined) material.transparent = !!params.transparent;
       if (params.depthWrite !== undefined) material.depthWrite = !!params.depthWrite;
     }
+    nameMaterial(material, name);
     return material;
   }
 
@@ -423,9 +485,8 @@
   let tableData = [null, null, null, null, null];
   let tableBoxes = [];
   let placingSlots = Object.create(null);
-  let slotPoured = [false, false, false, false, false];
-  let emptyBoxFadeAge = [0, 0, 0, 0, 0];
-  let emptyBoxFadeDone = [false, false, false, false, false];
+  let takingSlots = Object.create(null);
+  let emptyBoxFade = []; // per slot: {active,age,duration,removed,mode,fallAge,startTilt}
   let stacks = [];
   let prevStackBits = [];
   let stackRemovedBits = [];
@@ -443,18 +504,28 @@
   let trayDragging = false;
   let traySpawnPulse = 0;
   const trayHoles = Object.create(null);
+  let trayPivot = null;
+  let trayPourState = {
+    active: false, phase: "idle", age: 0, count: 0, poured: 0, landed: 0,
+    from: { x: TRAY_HOME.x, z: TRAY_HOME.z }, startPos: null, onDone: null,
+    spawnTimer: 0, tip: 0, restCount: 0,
+  };
 
   /* hand */
   let hand = { boxes: 0, chocolates: 0, wrapped: true, total: 0 };
   let handPrevTotal = 0;
   let handScale = 1;
   let handHoles = 0;
+  let handVisibleMesh = "none";
+  let handPrevVisibleMesh = "none";
 
-  /* conveyor */
+  /* short belt / window transfer */
   let conveyorState = {
     running: false, phase: "idle", age: 0, hatchT: 0, beltOffset: 0,
-    depositCount: 0, depositSpawned: 0, depositDone: 0, onDone: null, items: [],
+    transferCount: 0, transferSpawned: 0, transferDone: 0, onDone: null,
   };
+  const windowFlies = [];
+  const autoPrevContents = [-1, -1, -1, -1, -1];
 
   /* golden / misc */
   let challenge = 1;
@@ -479,7 +550,11 @@
   let openVisualDirty = true;
   let panels = [];
   let panelActiveCount = 0;
-  let stackedMesh = null;
+  let stackWrappedMesh = null;
+  let stackBareMesh = null;
+  let stackedMesh = null; // tolerant alias for the wrapped stack mesh
+  let stackWrappedShown = [];
+  let stackBareShown = [];
   let stackProxies = [];
   let trayGroup = null;
   let trayBase = null;
@@ -489,12 +564,17 @@
   let conveyorSlats = null;
   let conveyorHatch = null;
   let conveyorProxy = null;
-  let conveyorDock = null;
   let conveyorHatchProxy = null;
+  let conveyorBeltBody = null;
+  let conveyorGuardRails = null;
+  let conveyorSupports = null;
+  let windowFlyMesh = null;
+  let windowFlyStates = [];
   let heldBoxMesh = null;
   let heldBoxGroup = null;
-  let heldChocoMesh = null;
   let heldChocoGroup = null;
+  let heldChocoWrappedMesh = null;
+  let heldChocoBareMesh = null;
   let wrappedFlyMesh = null;
   let bareFlyMesh = null;
   let foilScrapMesh = null;
@@ -502,6 +582,7 @@
   let golden = null;
   let goldenGlow = null;
   let goldenHalo = null;
+  let goldenModel = null;
   let goldenBaseY = 0;
   let highlightBox = null;
   let highlightTargetKey = "";
@@ -512,7 +593,6 @@
   const crateFadeByIndex = Object.create(null);
   const tweens = [];
   const scraps = [];
-  const depositQueue = [];
 
   const dummy = new THREE.Object3D();
   const tmpStart = new THREE.Vector3();
@@ -521,6 +601,7 @@
   const qStart = new THREE.Quaternion();
   const axisX = new THREE.Vector3(1, 0, 0);
   const axisY = new THREE.Vector3(0, 1, 0);
+  const axisZ = new THREE.Vector3(0, 0, 1);
 
   /* ------------------------------------------------------------------ *
    * cells (core order; world positions from core.cellCenter)
@@ -708,7 +789,12 @@
     for (let slot = 0; slot < 5; slot += 1) {
       const entry = Array.isArray(data.table) ? data.table[slot] : null;
       tableData[slot] = entry && typeof entry === "object"
-        ? { chocolates: Math.max(0, Math.floor(Number(entry.chocolates) || 0)), open: !!entry.open }
+        ? {
+            chocolates: Math.max(0, Math.floor(Number(entry.chocolates) || 0)),
+            open: !!entry.open,
+            auto: !!entry.auto,
+            golden: !!entry.golden,
+          }
         : null;
     }
 
@@ -760,14 +846,18 @@
     let boxes = 0;
     let chocolates = 0;
     let wrapped = true;
+    let hasWrapped = false;
+    let hasBare = false;
     for (const item of rawHand) {
       if (!item || typeof item !== "object") continue;
       if (item.kind === "box") boxes += 1;
       else if (item.kind === "chocolate") {
         chocolates += 1;
-        if (typeof item.wrapped === "boolean") wrapped = item.wrapped;
+        if (item.wrapped === false) hasBare = true;
+        else hasWrapped = true;
       }
     }
+    wrapped = hasBare ? false : true;
     const total = boxes + chocolates;
     if (total > handPrevTotal) handScale = 0.6;
     hand = { boxes, chocolates, wrapped, total };
@@ -775,7 +865,7 @@
     if (handHoles > chocolates) handHoles = chocolates;
 
     challenge = Number(data.challenge) || 1;
-    huntGolden = data.huntGolden === 1 ? 1 : 0;
+    huntGolden = data.golden && data.golden.state === "revealed" ? 1 : 0;
     nodes = Array.isArray(data.nodes) ? data.nodes : [];
     pryState = data.pry && typeof data.pry === "object" ? data.pry : {};
     return true;
@@ -797,9 +887,8 @@
     stateRef = null;
     tableData = [null, null, null, null, null];
     placingSlots = Object.create(null);
-    slotPoured = [false, false, false, false, false];
-    emptyBoxFadeAge = [0, 0, 0, 0, 0];
-    emptyBoxFadeDone = [false, false, false, false, false];
+    takingSlots = Object.create(null);
+    emptyBoxFade = [];
     stacks = [];
     prevStackBits = [];
     stackRemovedBits = [];
@@ -812,17 +901,28 @@
     trayPrevCount = 0;
     trayDragging = false;
     traySpawnPulse = 0;
+    trayPourState = {
+      active: false, phase: "idle", age: 0, count: 0, poured: 0, landed: 0,
+      from: { x: TRAY_HOME.x, z: TRAY_HOME.z }, startPos: null, onDone: null,
+      spawnTimer: 0, tip: 0, restCount: 0,
+    };
     for (const key of Object.keys(trayHoles)) delete trayHoles[key];
     hand = { boxes: 0, chocolates: 0, wrapped: true, total: 0 };
     handPrevTotal = 0;
     handScale = 1;
     handHoles = 0;
+    handVisibleMesh = "none";
+    handPrevVisibleMesh = "none";
     challenge = 1;
     huntGolden = 0;
     nodes = [];
     pryState = {};
-    conveyorState = { running: false, phase: "idle", age: 0, hatchT: 0, beltOffset: 0, depositCount: 0, depositSpawned: 0, depositDone: 0, onDone: null, items: [] };
-    depositQueue.length = 0;
+    conveyorState = {
+      running: false, phase: "idle", age: 0, hatchT: 0, beltOffset: 0,
+      transferCount: 0, transferSpawned: 0, transferDone: 0, onDone: null,
+    };
+    for (const fly of windowFlies) fly.active = false;
+    for (let slot = 0; slot < 5; slot += 1) autoPrevContents[slot] = -1;
   }
 
   /* ------------------------------------------------------------------ *
@@ -877,15 +977,20 @@
    * build: closed crates + labels + pile shadow + colliders
    * ------------------------------------------------------------------ */
 
-  function instanceMatrixForCrate(index) {
+  function instanceMatrixForCrate(index, wobbleX, wobbleRot) {
     const center = centers[index];
-    dummy.position.set(center.x, center.y, center.z);
-    dummy.rotation.set(0, 0, 0);
+    const dx = isNum(wobbleX) ? wobbleX : 0;
+    const drot = isNum(wobbleRot) ? wobbleRot : 0;
+    dummy.position.set(center.x + dx, center.y, center.z);
+    dummy.rotation.set(0, 0, drot);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     crateMesh.setMatrixAt(index, dummy.matrix);
-    dummy.position.set(center.x + CRATE.d / 2 + 0.003, center.y, center.z);
-    dummy.rotation.set(0, Math.PI / 2, 0);
+    /* The crate label is part of the same physical panel: it must wobble WITH
+     * the body (same translation + binding rotation) or it flickers/separates
+     * during the pry rattle (docs/16 §1 aesthetic 1). */
+    dummy.position.set(center.x + CRATE.d / 2 + 0.003 + dx, center.y, center.z);
+    dummy.rotation.set(0, Math.PI / 2, drot);
     dummy.updateMatrix();
     crateLabelMesh.setMatrixAt(index, dummy.matrix);
   }
@@ -997,9 +1102,13 @@
     const hy = CRATE.h / 2;
     const hz = CRATE.w / 2;
     const t = 0.03;
-    const wood = [1, 1, 1];
-    const dark = [0.16, 0.12, 0.09];
-    const cut = [0.78, 0.65, 0.5];
+    /* The open shell reuses the SAME woodCrate texture as the closed crate, so
+     * the vertex colors only tint it: outer planks stay warm wood (never pure
+     * white or grey), the inward liner faces are dark wood, and the cut rim is
+     * a warm sawn edge (r > g > b). docs/16 §1 bug b / §10 gate. */
+    const wood = [0.96, 0.9, 0.8];
+    const dark = [0.2, 0.145, 0.1];
+    const cut = [1.0, 0.74, 0.46];
     const target = { positions: [], normals: [], uvs: [], colors: [] };
     addQuad(target, [-hx, -hy, -hz], [hx, -hy, -hz], [hx, -hy, hz], [-hx, -hy, hz], [0, -1, 0], wood);
     addQuad(target, [-hx, hy, hz], [hx, hy, hz], [hx, hy, -hz], [-hx, hy, -hz], [0, 1, 0], wood);
@@ -1044,10 +1153,13 @@
   }
 
   function buildOpenVisuals() {
-    const shellMap = repeatedTexture("wood", 1, 1);
+    /* docs/16 §1 bug b: the old shell asked for repeatedTexture("wood"), which
+     * does not exist, so the shell fell back to an untextured white mesh. Use
+     * the real woodCrate texture (same map as the closed crate) + vertex tints. */
+    const shellMap = repeatedTexture("woodCrate", 1, 1) || textureOf("woodCrate");
     const shellMaterial = shellMap
       ? new THREE.MeshLambertMaterial({ map: shellMap, vertexColors: true })
-      : new THREE.MeshLambertMaterial({ vertexColors: true });
+      : new THREE.MeshLambertMaterial({ vertexColors: true, color: 0x8a5a34 });
     openShellMesh = new THREE.InstancedMesh(buildOpenShellGeometry(), shellMaterial, OPEN_SHELL_CAP);
     openShellMesh.name = "openCrateShells";
     openShellMesh.userData.type = "occluder";
@@ -1258,49 +1370,58 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * build: 5 closed table boxes (body+lid) + invisible padded proxies
+   * build: 5 table chocolate boxes — front-bottom body pivot, rear-hinged
+   * lid, inner liner tray and a per-slot InstancedMesh of 60 wrapped
+   * chocolates in the frozen 3x2x10 grid (docs/16 §1 aesthetic 2/4, §3).
    * ------------------------------------------------------------------ */
 
-  const BOX_LID_H = 0.028;
-
-  function closedBodyPose(slot, outPos) {
-    outPos.set(TABLE_SLOTS[slot].x, tableTop() + BOX.h / 2 + 0.001, TABLE_SLOTS[slot].z);
-    return outPos;
+  function tableBoxHingeWorld(slot, out) {
+    /* Front-bottom edge = the edge nearest the player / the fixed stack. The
+     * body rotates about this edge when pouring, so no corner can dip under
+     * the tabletop (body pivot at y = tableTop, body extends behind it). */
+    out.set(TABLE_SLOTS[slot].x, tableTop(), TABLE_SLOTS[slot].z - BOX.d / 2);
+    return out;
   }
 
-  function closedLidPose(slot, outPos) {
-    outPos.set(TABLE_SLOTS[slot].x, tableTop() + BOX.h + BOX_LID_H / 2 + 0.001, TABLE_SLOTS[slot].z);
-    return outPos;
+  function closedBoxProxyPose(slot, out) {
+    out.set(TABLE_SLOTS[slot].x, tableTop() + BOX.h / 2 + 0.02, TABLE_SLOTS[slot].z);
+    return out;
   }
 
-  function pourBodyPose(slot, tilt, slide, outPos, outQuat) {
-    const cos = Math.cos(tilt);
-    const sin = Math.sin(tilt);
-    const ry = (BOX.h / 2) * cos - (BOX.d / 2) * sin;
-    const rz = (BOX.h / 2) * sin + (BOX.d / 2) * cos;
-    outPos.set(TABLE_SLOTS[slot].x, tableTop() + ry, TABLE_SLOTS[slot].z - BOX.d / 2 + rz + slide);
-    outQuat.setFromAxisAngle(axisX, tilt);
+  function buildLinerGeometry() {
+    const w = BOX.w - 0.045;
+    const d = BOX.d - 0.03;
+    const h = 0.055;
+    const target = { positions: [], normals: [], uvs: [], colors: [] };
+    const floor = [0.44, 0.36, 0.26];
+    const wall = [0.32, 0.25, 0.17];
+    addQuad(target, [-w / 2, 0, -d / 2], [w / 2, 0, -d / 2], [w / 2, 0, d / 2], [-w / 2, 0, d / 2], [0, 1, 0], floor);
+    addQuad(target, [-w / 2, 0, d / 2], [w / 2, 0, d / 2], [w / 2, h, d / 2], [-w / 2, h, d / 2], [0, 0, -1], wall);
+    addQuad(target, [w / 2, 0, -d / 2], [-w / 2, 0, -d / 2], [-w / 2, h, -d / 2], [w / 2, h, -d / 2], [0, 0, 1], wall);
+    addQuad(target, [-w / 2, 0, -d / 2], [-w / 2, 0, d / 2], [-w / 2, h, d / 2], [-w / 2, h, -d / 2], [1, 0, 0], wall);
+    addQuad(target, [w / 2, 0, d / 2], [w / 2, 0, -d / 2], [w / 2, h, -d / 2], [w / 2, h, d / 2], [-1, 0, 0], wall);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(target.positions, 3));
+    geometry.setAttribute("normal", new THREE.Float32BufferAttribute(target.normals, 3));
+    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(target.uvs, 2));
+    geometry.setAttribute("color", new THREE.Float32BufferAttribute(target.colors, 3));
+    return geometry;
   }
 
-  function pourLidPose(slot, tilt, lidOpen, slide, outPos, outQuat) {
-    const cos = Math.cos(tilt);
-    const sin = Math.sin(tilt);
-    const hingeY = tableTop() + BOX.h * cos - BOX.d * sin;
-    const hingeZ = TABLE_SLOTS[slot].z - BOX.d / 2 + BOX.h * sin + BOX.d * cos + slide;
-    const total = tilt + lidOpen;
-    const c = Math.cos(total);
-    const s = Math.sin(total);
-    outPos.set(TABLE_SLOTS[slot].x, hingeY + 0.014 * c + (BOX.d / 2) * s, hingeZ + 0.014 * s - (BOX.d / 2) * c);
-    outQuat.setFromAxisAngle(axisX, total);
-  }
-
-  function emptyBodyPose(slot, outPos, outQuat) {
-    outPos.set(
-      TABLE_SLOTS[slot].x,
-      tableTop() + BOX.d / 2,
-      TABLE_SLOTS[slot].z + POUR_REST_SLIDE - (BOX.d + BOX.h) / 2
+  function boxContentLocal(bit, out) {
+    const cols = BOX_GRID[0];
+    const rows = BOX_GRID[1];
+    const perLayer = cols * rows;
+    const layer = Math.floor(bit / perLayer);
+    const within = bit % perLayer;
+    const col = within % cols;
+    const row = Math.floor(within / cols);
+    out.set(
+      (col - (cols - 1) / 2) * BOX_CONTENT_X,
+      BOX_CONTENT_BASE_Y + WRAP.h / 2 + layer * BOX_CONTENT_Y,
+      BOX.d / 2 + (row - (rows - 1) / 2) * BOX_CONTENT_Z
     );
-    outQuat.setFromAxisAngle(axisX, Math.PI / 2);
+    return out;
   }
 
   function setBoxType(slot, type) {
@@ -1317,33 +1438,63 @@
     }
   }
 
+  function hideBoxContents(slot) {
+    const box = tableBoxes[slot];
+    if (!box || !box.chocoMesh) return;
+    for (let i = 0; i < CHOCO_PER_BOX; i += 1) hideInstancedSlot(box.chocoMesh, i);
+    box.chocoMesh.count = 0;
+    box.chocoMesh.visible = false;
+    box.contentCount = 0;
+    box.chocoMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  function setBoxContents(slot, count) {
+    const box = tableBoxes[slot];
+    if (!box || !box.chocoMesh) return;
+    const n = clamp(toInt(count, 0), 0, CHOCO_PER_BOX);
+    box.contentCount = n;
+    if (n <= 0) {
+      hideBoxContents(slot);
+      return;
+    }
+    for (let i = 0; i < CHOCO_PER_BOX; i += 1) {
+      if (i >= n) {
+        hideInstancedSlot(box.chocoMesh, i);
+        continue;
+      }
+      boxContentLocal(i, tmpVec);
+      dummy.position.copy(tmpVec);
+      dummy.rotation.set(0, ((i * 37) % 13) * 0.01 - 0.06, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      box.chocoMesh.setMatrixAt(i, dummy.matrix);
+    }
+    box.chocoMesh.count = n;
+    box.chocoMesh.visible = n > 0 && box.body.visible;
+    box.chocoMesh.instanceMatrix.needsUpdate = true;
+  }
+
   function setClosedBox(slot) {
     const box = tableBoxes[slot];
     if (!box) return;
-    closedBodyPose(slot, box.body.position);
-    box.body.quaternion.set(0, 0, 0, 1);
-    box.body.scale.set(1, 1, 1);
-    closedLidPose(slot, box.lid.position);
-    box.lid.quaternion.set(0, 0, 0, 1);
-    box.lid.scale.set(1, 1, 1);
+    tableBoxHingeWorld(slot, box.root.position);
+    box.bodyPivot.rotation.set(0, 0, 0);
+    box.lidPivot.rotation.set(0, 0, 0);
     box.body.visible = true;
     box.lid.visible = true;
+    box.liner.visible = true;
+    box.body.scale.set(1, 1, 1);
+    box.lid.scale.set(1, 1, 1);
+    box.liner.scale.set(1, 1, 1);
     box.material.opacity = 1;
     box.material.transparent = false;
     box.material.depthWrite = true;
+    box.linerMaterial.opacity = 1;
+    box.linerMaterial.transparent = false;
+    box.linerMaterial.depthWrite = true;
     box.mode = "closed";
+    hideBoxContents(slot);
     setBoxType(slot, "table-box");
-  }
-
-  function setEmptyBox(slot) {
-    const box = tableBoxes[slot];
-    if (!box) return;
-    emptyBodyPose(slot, box.body.position, box.body.quaternion);
-    box.body.scale.set(1, 1, 1);
-    box.body.visible = true;
-    box.lid.visible = false;
-    box.mode = "empty";
-    setBoxType(slot, "occluder");
   }
 
   function hideTableBox(slot) {
@@ -1351,27 +1502,136 @@
     if (!box) return;
     box.body.visible = false;
     box.lid.visible = false;
+    box.liner.visible = false;
+    hideBoxContents(slot);
     box.mode = "hidden";
+  }
+
+  function startEmptyBoxFade(slot, mode) {
+    const box = tableBoxes[slot];
+    if (!box) return false;
+    const existing = emptyBoxFade[slot];
+    if (existing && existing.active) return false;
+    if (existing && existing.removed) return false;
+    tableBoxHingeWorld(slot, box.root.position);
+    box.body.visible = true;
+    box.lid.visible = false;
+    box.liner.visible = true;
+    box.body.scale.set(1, 1, 1);
+    box.liner.scale.set(1, 1, 1);
+    box.material.transparent = true;
+    box.material.depthWrite = false;
+    box.material.opacity = 1;
+    box.linerMaterial.transparent = true;
+    box.linerMaterial.depthWrite = false;
+    box.linerMaterial.opacity = 1;
+    hideBoxContents(slot);
+    box.mode = "empty";
+    setBoxType(slot, "occluder");
+    emptyBoxFade[slot] = {
+      active: true,
+      age: 0,
+      duration: TIMINGS.emptyBoxFade / 1000,
+      removed: false,
+      mode: mode || "empty",
+      fallFrom: box.bodyPivot.rotation.x,
+      fallTo: -Math.PI / 2,
+      side: box.root.position.x - TABLE_SLOTS[slot].x < 0 ? 1 : -1,
+    };
+    if (mode === "auto") {
+      /* the auto-unwrap box was floating: drop it onto its front-bottom edge */
+      box.root.position.y = tableTop() + 0.001;
+    }
+    return true;
+  }
+
+  function updateEmptyBoxFadeSlot(slot, dt) {
+    const fade = emptyBoxFade[slot];
+    if (!fade || !fade.active) return;
+    const box = tableBoxes[slot];
+    if (!box) return;
+    fade.age += dt;
+    const total = Math.max(0.05, fade.duration);
+    const k = clamp(fade.age / total, 0, 1);
+    const fallK = EASE.outCubic(clamp(fade.age / 0.22, 0, 1));
+    box.bodyPivot.rotation.x = lerp(fade.fallFrom, fade.fallTo, fallK);
+    box.bodyPivot.rotation.z = fade.side * 0.08 * fallK;
+    box.material.opacity = 1 - k;
+    box.linerMaterial.opacity = 1 - k;
+    if (k >= 1) {
+      fade.active = false;
+      fade.removed = true;
+      box.mode = "hidden";
+      box.body.visible = false;
+      box.liner.visible = false;
+      box.material.opacity = 1;
+      box.material.transparent = false;
+      box.material.depthWrite = true;
+      box.linerMaterial.opacity = 1;
+      box.linerMaterial.transparent = false;
+      box.linerMaterial.depthWrite = true;
+    }
   }
 
   function buildTableBoxes() {
     tableBoxes = [];
+    const linerGeometry = buildLinerGeometry();
     for (let slot = 0; slot < 5; slot += 1) {
       const material = clonedMaterial("chocolateBox", { transparent: true, opacity: 1, depthWrite: true });
+      const linerMaterial = clonedMaterial("boxLiner", { transparent: true, opacity: 1, depthWrite: true, vertexColors: true });
+
+      const root = new THREE.Group();
+      root.name = "tableBox" + slot;
+      tableBoxHingeWorld(slot, root.position);
+      scene.add(root);
+
+      /* Body pivot at the front-bottom edge. In local space the box occupies
+       * z 0..BOX.d (behind the pivot) and y 0..BOX.h, so negative X rotation
+       * tips it toward the player/stack about that bottom edge. */
+      const bodyPivot = new THREE.Group();
+      bodyPivot.name = "tableBoxBodyPivot" + slot;
+      root.add(bodyPivot);
+
       const body = new THREE.Mesh(geoBox(BOX.w, BOX.h, BOX.d), material);
       body.name = "tableBoxBody" + slot;
       body.userData.type = "table-box";
       body.userData.slot = slot;
       body.raycast = () => {};
+      body.position.set(0, BOX.h / 2, BOX.d / 2);
       body.visible = false;
-      scene.add(body);
+      bodyPivot.add(body);
+
+      const liner = new THREE.Mesh(linerGeometry, linerMaterial);
+      liner.name = "tableBoxLiner" + slot;
+      liner.raycast = () => {};
+      liner.position.set(0, 0.02, BOX.d / 2);
+      liner.visible = false;
+      bodyPivot.add(liner);
+
+      const lidPivot = new THREE.Group();
+      lidPivot.name = "tableBoxLidPivot" + slot;
+      lidPivot.position.set(0, BOX.h, BOX.d);
+      bodyPivot.add(lidPivot);
+
       const lid = new THREE.Mesh(geoBox(BOX.w, BOX_LID_H, BOX.d), material);
       lid.name = "tableBoxLid" + slot;
       lid.userData.type = "table-box";
       lid.userData.slot = slot;
       lid.raycast = () => {};
+      lid.position.set(0, BOX_LID_H / 2, -BOX.d / 2);
       lid.visible = false;
-      scene.add(lid);
+      lidPivot.add(lid);
+
+      const chocoMesh = new THREE.InstancedMesh(geoBox(WRAP.w, WRAP.h, WRAP.d), materialOf("wrappedChocolate"), CHOCO_PER_BOX);
+      chocoMesh.name = "tableBoxChocolates" + slot;
+      chocoMesh.frustumCulled = false;
+      chocoMesh.raycast = () => {};
+      chocoMesh.visible = false;
+      for (let i = 0; i < CHOCO_PER_BOX; i += 1) hideInstancedSlot(chocoMesh, i);
+      chocoMesh.count = 0;
+      chocoMesh.instanceMatrix.needsUpdate = true;
+      bodyPivot.add(chocoMesh);
+
       const proxy = new THREE.Mesh(
         geoBox(BOX.w + TABLE_BOX_PAD, BOX.h + TABLE_BOX_PAD, BOX.d + TABLE_BOX_PAD),
         new THREE.MeshBasicMaterial({ color: 0xffffff })
@@ -1382,66 +1642,87 @@
       proxy.visible = false;
       proxy.position.set(0, -80, 0);
       scene.add(proxy);
-      tableBoxes.push({ slot, body, lid, proxy, material, mode: "hidden" });
+
+      tableBoxes.push({
+        slot, root, bodyPivot, body, liner, lidPivot, lid, chocoMesh, proxy,
+        material, linerMaterial, mode: "hidden", contentCount: 0,
+      });
     }
   }
 
+  /* Which table slot is the automation stage-2 unwrap flying? Read-only peek
+   * into GW.core.automation (auto-rules owns it); tolerant when absent. */
+  function autoUnwrapSlot() {
+    const core = GW.core;
+    if (!core || !core.automation || typeof core.automation.status !== "function" || !stateRef) return -1;
+    try {
+      const status = core.automation.status(stateRef);
+      const job = status && status.job;
+      if (!job) return -1;
+      const stage = Number(job.stage);
+      if (stage !== 2) return -1;
+      const slot = Number(job.slot);
+      return Number.isInteger(slot) && slot >= 0 && slot < 5 ? slot : -1;
+    } catch (error) {
+      return -1;
+    }
+  }
+
+  function updateAutoUnwrapBox(slot, entry) {
+    const box = tableBoxes[slot];
+    if (!box || !entry) return;
+    box.mode = "auto";
+    box.root.position.set(TABLE_SLOTS[slot].x, tableTop() + 0.13 + Math.sin(elapsed * 2.2 + slot) * 0.018, TABLE_SLOTS[slot].z);
+    box.bodyPivot.rotation.set(-0.46, 0, 0.05);
+    box.lidPivot.rotation.set(1.18, 0, 0);
+    box.body.visible = true;
+    box.lid.visible = true;
+    box.liner.visible = true;
+    box.material.opacity = 1;
+    box.material.transparent = false;
+    box.material.depthWrite = true;
+    box.linerMaterial.opacity = 1;
+    box.linerMaterial.transparent = false;
+    box.linerMaterial.depthWrite = true;
+    setBoxType(slot, "table-box");
+    setBoxContents(slot, entry.chocolates);
+    autoPrevContents[slot] = entry.chocolates;
+  }
+
   function syncTableBoxes(dt) {
+    const autoSlot = autoUnwrapSlot();
     for (let slot = 0; slot < 5; slot += 1) {
       const box = tableBoxes[slot];
       if (!box) continue;
-      const closed = !!tableData[slot] && !placingSlots[slot];
-      const fixedStackId = stackIdOfSlot(slot);
-      const hasFixedStack = fixedStackId >= 0;
-      const proxyValid = closed && !pouring[slot];
+      const entry = tableData[slot];
+      const wasFilled = !!box.wasFilled;
+      box.wasFilled = !!entry;
+
+      const proxyValid = !!entry && !placingSlots[slot] && !takingSlots[slot] && !pouring[slot];
       if (proxyValid) {
-        closedBodyPose(slot, box.proxy.position);
-        box.proxy.position.set(TABLE_SLOTS[slot].x, tableTop() + BOX.h / 2 + 0.02, TABLE_SLOTS[slot].z);
+        closedBoxProxyPose(slot, box.proxy.position);
         box.proxy.scale.set(1, 1, 1);
       } else {
         box.proxy.position.set(0, -80, 0);
         box.proxy.scale.set(0.001, 0.001, 0.001);
       }
-      if (pouring[slot] || placingSlots[slot]) continue;
-      if (closed) {
-        if (box.mode !== "closed") setClosedBox(slot);
-        emptyBoxFadeAge[slot] = 0;
-        emptyBoxFadeDone[slot] = false;
-        slotPoured[slot] = false;
-      } else if (hasFixedStack) {
-        if (!slotPoured[slot]) {
-          slotPoured[slot] = true;
-          emptyBoxFadeAge[slot] = 0;
-          emptyBoxFadeDone[slot] = false;
-        }
-        if (box.mode !== "empty" && box.mode !== "fading") setEmptyBox(slot);
-        emptyBoxFadeAge[slot] = 0;
-        emptyBoxFadeDone[slot] = false;
-        if (box.material.opacity !== 1) {
-          box.material.opacity = 1;
-          box.material.transparent = false;
-          box.material.depthWrite = true;
-        }
-        box.body.visible = true;
-      } else if (slotPoured[slot] && !emptyBoxFadeDone[slot]) {
-        if (box.mode !== "fading" && box.mode !== "empty") setEmptyBox(slot);
-        emptyBoxFadeAge[slot] += dt;
-        const k = clamp(emptyBoxFadeAge[slot] / (EMPTY_BOX_FADE_MS / 1000), 0, 1);
-        box.mode = "fading";
-        box.material.transparent = true;
-        box.material.depthWrite = false;
-        box.material.opacity = 1 - k;
-        if (k >= 1) {
-          emptyBoxFadeDone[slot] = true;
-          box.mode = "hidden";
-          box.body.visible = false;
-          box.material.opacity = 1;
-          box.material.transparent = false;
-          box.material.depthWrite = true;
-        }
-      } else {
-        hideTableBox(slot);
+
+      if (takingSlots[slot]) continue;
+      if (pouring[slot]) {
+        updateEmptyBoxFadeSlot(slot, dt);
+        continue;
       }
+      if (entry && !placingSlots[slot]) {
+        if (autoSlot === slot) updateAutoUnwrapBox(slot, entry);
+        else if (box.mode !== "closed") setClosedBox(slot);
+      } else if (placingSlots[slot]) {
+        /* the placement tween owns the pose; keep the proxy off */
+      } else if (wasFilled) {
+        /* Table box removed by pour / auto-unwrap: start the 0.5 s fade now,
+         * never wait for the fixed stack to empty (docs/16 §1 aesthetic 4). */
+        startEmptyBoxFade(slot, "idle");
+      }
+      updateEmptyBoxFadeSlot(slot, dt);
     }
   }
 
@@ -1493,14 +1774,26 @@
   }
 
   function buildStacks() {
-    stackedMesh = new THREE.InstancedMesh(geoBox(WRAP.w, WRAP.h, WRAP.d), materialOf("wrappedChocolate"), STACK_VISUAL_CAP);
-    stackedMesh.name = "tableStacks";
-    stackedMesh.userData.type = "table-stack";
-    stackedMesh.frustumCulled = false;
-    stackedMesh.raycast = () => {}; // one padded proxy per stack is the pick target
-    stackedMesh.count = STACK_VISUAL_CAP;
-    for (let i = 0; i < STACK_VISUAL_CAP; i += 1) hideInstancedSlot(stackedMesh, i);
-    scene.add(stackedMesh);
+    /* Split wrapped/bare stacks so a BARE stack can never render wrapper
+     * geometry/tint (docs/16 §1 bug a); each mesh keeps the 780-instance cap. */
+    stackWrappedMesh = new THREE.InstancedMesh(geoBox(WRAP.w, WRAP.h, WRAP.d), materialOf("wrappedChocolate"), STACK_VISUAL_CAP);
+    stackWrappedMesh.name = "stackWrappedMesh";
+    stackWrappedMesh.userData.type = "table-stack";
+    stackWrappedMesh.frustumCulled = false;
+    stackWrappedMesh.raycast = () => {}; // one padded proxy per stack is the pick target
+    stackWrappedMesh.visible = false;
+    for (let i = 0; i < STACK_VISUAL_CAP; i += 1) hideInstancedSlot(stackWrappedMesh, i);
+    scene.add(stackWrappedMesh);
+
+    stackBareMesh = new THREE.InstancedMesh(geoBox(CHOCO.w, CHOCO.h, CHOCO.d), materialOf("chocolate"), STACK_VISUAL_CAP);
+    stackBareMesh.name = "stackBareMesh";
+    stackBareMesh.userData.type = "table-stack";
+    stackBareMesh.frustumCulled = false;
+    stackBareMesh.raycast = () => {};
+    stackBareMesh.visible = false;
+    for (let i = 0; i < STACK_VISUAL_CAP; i += 1) hideInstancedSlot(stackBareMesh, i);
+    scene.add(stackBareMesh);
+    stackedMesh = stackWrappedMesh;
 
     stackProxies = [];
     for (let i = 0; i < STACK_MAX; i += 1) {
@@ -1514,6 +1807,8 @@
       scene.add(proxy);
       stackProxies.push(proxy);
     }
+    stackWrappedShown = [];
+    stackBareShown = [];
     stackDirty = true;
   }
 
@@ -1521,14 +1816,23 @@
   const BARE_COLOR = new THREE.Color(0.62, 0.38, 0.24);
   const stackColor = new THREE.Color();
 
+  function hideStackList(mesh, list) {
+    if (!mesh) return;
+    for (let i = 0; i < list.length; i += 1) hideInstancedSlot(mesh, list[i]);
+    if (list.length) mesh.instanceMatrix.needsUpdate = true;
+    list.length = 0;
+  }
+
   function syncStackInstances() {
-    if (!stackedMesh) return;
-    for (let i = 0; i < STACK_VISUAL_CAP; i += 1) hideInstancedSlot(stackedMesh, i);
+    if (!stackWrappedMesh || !stackBareMesh) return;
+    hideStackList(stackWrappedMesh, stackWrappedShown);
+    hideStackList(stackBareMesh, stackBareShown);
     let shown = 0;
     for (let stackId = 0; stackId < stacks.length; stackId += 1) {
       const stack = stacks[stackId];
       if (stack.slot >= 0 && pouring[stack.slot]) continue;
-      const color = stack.wrapped ? WRAPPED_COLOR : BARE_COLOR;
+      const mesh = stack.wrapped ? stackWrappedMesh : stackBareMesh;
+      const list = stack.wrapped ? stackWrappedShown : stackBareShown;
       for (let b = 0; b < stack.bits.length; b += 1) {
         const bit = stack.bits[b];
         if (bit < 0 || bit >= HEAP_PER_STACK) continue;
@@ -1541,9 +1845,8 @@
         dummy.rotation.set(0, entry.rot, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
-        stackedMesh.setMatrixAt(instance, dummy.matrix);
-        stackColor.copy(color);
-        stackedMesh.setColorAt(instance, stackColor);
+        mesh.setMatrixAt(instance, dummy.matrix);
+        list.push(instance);
         shown += 1;
       }
       const proxy = stackProxies[stackId];
@@ -1560,9 +1863,10 @@
         proxy.scale.set(0.001, 0.001, 0.001);
       }
     }
-    stackedMesh.instanceMatrix.needsUpdate = true;
-    if (stackedMesh.instanceColor) stackedMesh.instanceColor.needsUpdate = true;
-    stackedMesh.visible = shown > 0;
+    stackWrappedMesh.instanceMatrix.needsUpdate = true;
+    stackBareMesh.instanceMatrix.needsUpdate = true;
+    stackWrappedMesh.visible = stackWrappedShown.length > 0;
+    stackBareMesh.visible = stackBareShown.length > 0;
     stackInstances = shown;
     stackDirty = false;
   }
@@ -1596,7 +1900,12 @@
   }
 
   function getStackMeshes() {
-    return { stackedMesh, stackProxies: stackProxies.slice() };
+    return {
+      stackWrappedMesh,
+      stackBareMesh,
+      stackedMesh: stackWrappedMesh,
+      stackProxies: stackProxies.slice(),
+    };
   }
 
   /* ------------------------------------------------------------------ *
@@ -1624,6 +1933,14 @@
     return out;
   }
 
+  function trayMeshLocalPosition(index, out) {
+    trayLocalPosition(index, out);
+    /* trayMesh lives under the tipping pivot whose local origin is the +x
+       bottom edge of the tray, so the visual centre sits at -TRAY.w/2. */
+    out.x -= TRAY.w / 2;
+    return out;
+  }
+
   function buildTray() {
     trayGroup = new THREE.Group();
     trayGroup.name = "tray";
@@ -1631,15 +1948,23 @@
     trayGroup.userData.type = "tray";
     trayGroup.userData.draggable = true;
 
+    /* Tipping pivot at the +x bottom edge: the tray tips toward the short belt /
+       window. trayGroup itself stays at the tray centre so drag.js can keep
+       moving it directly. */
+    trayPivot = new THREE.Group();
+    trayPivot.name = "trayTipPivot";
+    trayPivot.position.set(TRAY.w / 2, 0, 0);
+    trayGroup.add(trayPivot);
+
     trayBase = new THREE.Mesh(geoBox(TRAY.w, 0.035, TRAY.d), materialOf("steel"));
-    trayBase.position.y = 0.0175;
+    trayBase.position.set(-TRAY.w / 2, 0.0175, 0);
     trayBase.userData.type = "tray";
-    trayGroup.add(trayBase);
+    trayPivot.add(trayBase);
 
     const liner = new THREE.Mesh(geoBox(TRAY.w - 0.06, 0.008, TRAY.d - 0.06), materialOf("interior"));
-    liner.position.y = 0.039;
+    liner.position.set(-TRAY.w / 2, 0.039, 0);
     liner.userData.type = "tray";
-    trayGroup.add(liner);
+    trayPivot.add(liner);
 
     const rim = new THREE.InstancedMesh(geoBox(1, 1, 1), materialOf("steel"), 4);
     const rimSpecs = [
@@ -1650,7 +1975,7 @@
     ];
     for (let i = 0; i < rimSpecs.length; i += 1) {
       const spec = rimSpecs[i];
-      dummy.position.set(spec.x, 0.0575, spec.z);
+      dummy.position.set(spec.x - TRAY.w / 2, 0.0575, spec.z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(spec.sx, 0.035, spec.sz);
       dummy.updateMatrix();
@@ -1659,13 +1984,15 @@
     rim.instanceMatrix.needsUpdate = true;
     rim.raycast = () => {};
     rim.userData.type = "tray";
-    trayGroup.add(rim);
+    trayPivot.add(rim);
 
+    /* The pick proxy never tips with the tray: it stays a stable padded target
+       at the tray centre so a mid-pour tray is still raycastable. */
     trayProxy = new THREE.Mesh(geoBox(TRAY.w + 0.02, 0.12, TRAY.d + 0.02), new THREE.MeshBasicMaterial({ color: 0xffffff }));
     trayProxy.name = "trayPickProxy";
     trayProxy.userData.type = "tray";
     trayProxy.visible = false;
-    trayProxy.position.set(0, -80, 0);
+    trayProxy.position.set(0, 0.06 + 0.06, 0);
     trayGroup.add(trayProxy);
 
     trayMesh = new THREE.InstancedMesh(geoBox(CHOCO.w, CHOCO.h, CHOCO.d), materialOf("chocolate"), TRAY_CAP);
@@ -1674,7 +2001,7 @@
     trayMesh.raycast = () => {};
     for (let i = 0; i < TRAY_CAP; i += 1) hideInstancedSlot(trayMesh, i);
     trayMesh.instanceMatrix.needsUpdate = true;
-    trayGroup.add(trayMesh);
+    trayPivot.add(trayMesh);
 
     trayGroup.visible = false;
     scene.add(trayGroup);
@@ -1685,24 +2012,31 @@
     trayGroup.visible = !!trayData.unlocked;
     if (!trayData.unlocked) {
       trayProxy.position.set(0, -80, 0);
+      trayMesh.visible = false;
+      trayInstances = 0;
       return;
     }
-    if (!trayDragging) {
+    const pouring = trayPourState.active;
+    if (!trayDragging && !pouring) {
       trayGroup.position.x = trayData.x;
       trayGroup.position.z = trayData.z;
+      trayGroup.position.y += (tableTop() - trayGroup.position.y) * 0.35;
     }
-    const baseY = tableTop() + (trayDragging ? 0.022 : 0);
-    trayGroup.position.y += (baseY - trayGroup.position.y) * 0.35;
+    if (!pouring && trayPivot) {
+      const k = Math.min(1, 0.25);
+      trayPivot.rotation.z += (0 - trayPivot.rotation.z) * k;
+    }
     const pulse = 1 + traySpawnPulse * 0.12;
     trayGroup.scale.set(pulse, pulse, pulse);
-    const target = clamp(trayData.count, 0, TRAY_CAP);
+    let target = clamp(trayData.count, 0, TRAY_CAP);
+    if (pouring) target = Math.max(0, trayPourState.count - trayPourState.spawned);
     let shown = 0;
     for (let i = 0; i < TRAY_CAP; i += 1) {
       if (i >= target || trayHoles[i]) {
         hideInstancedSlot(trayMesh, i);
         continue;
       }
-      trayLocalPosition(i, tmpVec);
+      trayMeshLocalPosition(i, tmpVec);
       dummy.position.copy(tmpVec);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
@@ -1712,31 +2046,41 @@
     }
     trayMesh.instanceMatrix.needsUpdate = true;
     trayMesh.visible = shown > 0;
-    trayProxy.position.set(0, 0.06 + 0.06, 0);
+    trayProxy.position.set(0, 0.12, 0);
     trayProxy.scale.set(1, 1, 1);
     trayInstances = shown;
   }
 
   let trayInstances = 0;
-  let dockedState = false;
 
   function getConveyorZone() {
     return {
-      minX: CONVEYOR_SPOT.x - CONV_DOCK.w / 2,
-      maxX: CONVEYOR_SPOT.x + CONV_DOCK.w / 2,
-      minZ: CONVEYOR_SPOT.z - CONV_DOCK.d / 2,
-      maxZ: CONVEYOR_SPOT.z + CONV_DOCK.d / 2,
+      minX: CONV_BELT.minX,
+      maxX: CONV_BELT.maxX,
+      minZ: BELT_Z - CONV_BELT.width / 2,
+      maxZ: BELT_Z + CONV_BELT.width / 2,
+      width: CONV_BELT.width,
+      z: BELT_Z,
+      topY: CONV_BELT.topY,
     };
   }
 
+  function getConveyorBeltPosition() {
+    return { x: BELT_CENTER_X, y: CONV_BELT.topY, z: BELT_Z };
+  }
+
+  function getConveyorPourPosition() {
+    return { x: CONV_POUR.x, y: CONV_BELT.topY, z: CONV_POUR.z };
+  }
+
+  /* tolerant aliases: interaction may still ask for the old dock point while
+   * the v0.7.4 flow lands; there is no dock any more. */
   function getConveyorDockPosition() {
-    return { x: CONVEYOR_SPOT.x, y: tableTop(), z: CONVEYOR_SPOT.z };
+    return getConveyorPourPosition();
   }
 
   function isTrayDocked() {
-    if (!trayData.unlocked) return false;
-    const zone = getConveyorZone();
-    return trayData.x >= zone.minX && trayData.x <= zone.maxX && trayData.z >= zone.minZ && trayData.z <= zone.maxZ;
+    return false; // v0.7.4 has no permanent dock; the belt is a pour spot only
   }
 
   function getTrayPosition() {
@@ -1752,21 +2096,216 @@
     return trayGroup;
   }
 
-  function setTrayPositionVisual(x, z, options) {
+  function tableRect() {
+    const world = GW.world || {};
+    if (world.tableRect) return world.tableRect;
+    if (world.zones && world.zones.table) return world.zones.table;
+    const table = LAYOUT.table || {};
+    if (TUNING_V074 && table.center && isNum(table.center.x) && isNum(table.length) && isNum(table.width)) {
+      return {
+        minX: table.center.x - table.length / 2,
+        maxX: table.center.x + table.length / 2,
+        minZ: table.center.z - table.width / 2,
+        maxZ: table.center.z + table.width / 2,
+      };
+    }
+    return FROZEN_TABLE_RECT;
+  }
+
+  function setTrayPositionVisual(x, z) {
     if (!built) return false;
     refreshFromState();
     if (!trayData.unlocked) return false;
     if (!isNum(x) || !isNum(z)) return false;
+    /* docs/16 §9.2: setTrayPositionVisual is TABLE-ONLY. Belt positions are
+     * rejected; the belt is handled by pourTrayToWindow + core.exportTray. */
+    const rect = tableRect();
+    const inset = 0.01;
+    if (x < rect.minX + inset || x > rect.maxX - inset || z < rect.minZ + inset || z > rect.maxZ - inset) return false;
+    if (trayPourState.active) return false;
     trayData.x = x;
     trayData.z = z;
-    if (options && options.docked) trayDragging = false;
-    if (trayGroup && !trayDragging) {
+    trayDragging = false;
+    if (trayGroup) {
       trayGroup.position.x = x;
       trayGroup.position.z = z;
+      trayGroup.position.y = tableTop();
     }
-    if (options && options.release === true) trayDragging = false;
     syncTray();
     return true;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * tray pour — east window: move, tip, fly pieces into the hatch, return
+   * to the pre-drag table position. Data tray position never follows.
+   * ------------------------------------------------------------------ */
+
+  function getTrayPourState() {
+    const state = trayPourState;
+    return {
+      active: !!state.active,
+      phase: state.phase,
+      elapsedMs: Math.round(state.age * 1000),
+      count: state.count,
+      spawned: state.spawned,
+      poured: state.spawned,
+      landed: state.landed,
+      from: { x: state.from.x, z: state.from.z },
+      position: trayGroup
+        ? { x: trayGroup.position.x, y: trayGroup.position.y, z: trayGroup.position.z }
+        : { x: trayData.x, y: tableTop(), z: trayData.z },
+      tip: trayPivot ? trayPivot.rotation.z : 0,
+      dataPosition: { x: trayData.x, z: trayData.z },
+      tray: { x: trayData.x, z: trayData.z, count: trayData.count },
+    };
+  }
+
+  function isTrayPouring() {
+    return !!trayPourState.active;
+  }
+
+  function clearTrayPourHoles() {
+    for (const key of Object.keys(trayHoles)) delete trayHoles[key];
+  }
+
+  function finishTrayPour() {
+    const state = trayPourState;
+    state.active = false;
+    state.phase = "idle";
+    clearTrayPourHoles();
+    if (trayPivot) trayPivot.rotation.z = 0;
+    if (trayGroup) {
+      trayGroup.position.x = trayData.x;
+      trayGroup.position.z = trayData.z;
+      trayGroup.position.y = tableTop();
+    }
+    const onDone = state.onDone;
+    state.onDone = null;
+    syncTray();
+    if (typeof onDone === "function") {
+      try { onDone(); } catch (error) { /* one bad callback must not stop the loop */ }
+    }
+  }
+
+  function pourTrayToWindow(options) {
+    if (!built) return false;
+    refreshFromState();
+    if (!trayData.unlocked || !trayGroup || !trayPivot) return false;
+    if (trayPourState.active) return false;
+    const opts = options && typeof options === "object" ? options : {};
+    /* The tray data may already read 0 because core.exportTray ran first; the
+     * caller passes the exported count. Never pour an empty tray. */
+    const dataCount = clamp(trayData.count, 0, TRAY_CAP);
+    const count = clamp(toInt(opts.count, dataCount), 0, TRAY_CAP);
+    if (count <= 0) {
+      /* empty no-op: restore the visual to the data (table) position */
+      trayGroup.position.x = trayData.x;
+      trayGroup.position.z = trayData.z;
+      trayGroup.position.y = tableTop();
+      if (trayPivot) trayPivot.rotation.z = 0;
+      clearTrayPourHoles();
+      syncTray();
+      return false;
+    }
+    const from = opts.from && isNum(opts.from.x) && isNum(opts.from.z)
+      ? { x: opts.from.x, z: opts.from.z }
+      : { x: trayData.x, z: trayData.z };
+    trayPourState = {
+      active: true,
+      phase: "move",
+      age: 0,
+      count,
+      spawned: 0,
+      poured: 0,
+      landed: 0,
+      from,
+      startPos: { x: trayGroup.position.x, y: trayGroup.position.y, z: trayGroup.position.z },
+      onDone: typeof opts.onDone === "function" ? opts.onDone : null,
+      spawnTimer: 0,
+      tip: 0,
+    };
+    trayDragging = false;
+    clearTrayPourHoles();
+    startWindowTransfer(count, "tray");
+    syncTray();
+    return true;
+  }
+
+  function updateTrayPour(dt) {
+    const state = trayPourState;
+    if (!state.active) return;
+    state.age += dt;
+    if (!trayGroup || !trayPivot) {
+      finishTrayPour();
+      return;
+    }
+    const moveS = TRAY_POUR_MOVE_MS / 1000;
+    const tipS = TRAY_POUR_TIP_MS / 1000;
+    const returnS = TRAY_POUR_RETURN_MS / 1000;
+    const belt = getConveyorPourPosition();
+    if (state.phase === "move") {
+      const k = clamp(state.age / moveS, 0, 1);
+      const eased = EASE.inOutQuad(k);
+      trayGroup.position.x = lerp(state.startPos.x, belt.x, eased);
+      trayGroup.position.z = lerp(state.startPos.z, belt.z, eased);
+      trayGroup.position.y = lerp(state.startPos.y, belt.y, eased) + Math.sin(Math.PI * k) * 0.12;
+      if (k >= 1) {
+        state.phase = "tip";
+        state.age = 0;
+      }
+    } else if (state.phase === "tip") {
+      const k = clamp(state.age / tipS, 0, 1);
+      const eased = EASE.inOutQuad(k);
+      state.tip = -1.05 * eased;
+      trayPivot.rotation.z = state.tip;
+      trayGroup.position.x = belt.x;
+      trayGroup.position.z = belt.z;
+      trayGroup.position.y = belt.y;
+      /* hide a tray piece every time a fly is accepted; the fly itself is
+         spawned by the shared window-transfer pool. */
+      const desired = Math.min(state.count, Math.floor(k * state.count + 0.001));
+      while (state.spawned < desired) {
+        if (!spawnWindowFlyFromTray(state.spawned, state.count)) break;
+        trayHoles[state.spawned] = true;
+        state.spawned += 1;
+      }
+      if (k >= 1) {
+        while (state.spawned < state.count) {
+          if (!spawnWindowFlyFromTray(state.spawned, state.count)) break;
+          trayHoles[state.spawned] = true;
+          state.spawned += 1;
+        }
+        state.phase = "wait";
+        state.age = 0;
+      }
+    } else if (state.phase === "wait") {
+      trayPivot.rotation.z = state.tip;
+      trayGroup.position.x = belt.x;
+      trayGroup.position.z = belt.z;
+      trayGroup.position.y = belt.y;
+      while (state.spawned < state.count) {
+        if (!spawnWindowFlyFromTray(state.spawned, state.count)) break;
+        trayHoles[state.spawned] = true;
+        state.spawned += 1;
+      }
+      const drained = state.landed >= state.count;
+      const timeout = state.age > Math.max(1.2, state.count * 0.06 + 0.8);
+      if (drained || (state.spawned >= state.count && timeout)) {
+        state.phase = "return";
+        state.age = 0;
+      }
+    } else if (state.phase === "return") {
+      const k = clamp(state.age / returnS, 0, 1);
+      const eased = EASE.inOutQuad(k);
+      trayPivot.rotation.z = state.tip * (1 - eased);
+      trayGroup.position.x = lerp(belt.x, state.from.x, eased);
+      trayGroup.position.z = lerp(belt.z, state.from.z, eased);
+      trayGroup.position.y = lerp(belt.y, tableTop(), eased) + Math.sin(Math.PI * k) * 0.08;
+      if (k >= 1) {
+        finishTrayPour();
+      }
+    }
+    syncTray();
   }
 
   /* ------------------------------------------------------------------ *
@@ -1785,17 +2324,53 @@
     heldBoxGroup.add(heldBoxMesh);
     scene.add(heldBoxGroup);
 
+    /* docs/16 §1 bug a: wrapped and bare chocolates need SEPARATE meshes with
+     * their own geometry + material. The old single WRAP mesh tinted brown for
+     * bare pieces is gone. */
     heldChocoGroup = new THREE.Group();
     heldChocoGroup.name = "heldChocolate";
     heldChocoGroup.visible = false;
-    heldChocoMesh = new THREE.InstancedMesh(geoBox(WRAP.w, WRAP.h, WRAP.d), materialOf("wrappedChocolate"), HAND_CHOCO_CAP);
-    heldChocoMesh.name = "heldChocolateMesh";
-    heldChocoMesh.frustumCulled = false;
-    heldChocoMesh.raycast = () => {};
-    for (let i = 0; i < HAND_CHOCO_CAP; i += 1) hideInstancedSlot(heldChocoMesh, i);
-    heldChocoMesh.instanceMatrix.needsUpdate = true;
-    heldChocoGroup.add(heldChocoMesh);
+
+    heldChocoWrappedMesh = new THREE.InstancedMesh(geoBox(WRAP.w, WRAP.h, WRAP.d), materialOf("wrappedChocolate"), HAND_CHOCO_CAP);
+    heldChocoWrappedMesh.name = "heldChocolateWrappedMesh";
+    heldChocoWrappedMesh.frustumCulled = false;
+    heldChocoWrappedMesh.raycast = () => {};
+    heldChocoWrappedMesh.visible = false;
+    for (let i = 0; i < HAND_CHOCO_CAP; i += 1) hideInstancedSlot(heldChocoWrappedMesh, i);
+    heldChocoWrappedMesh.instanceMatrix.needsUpdate = true;
+    heldChocoGroup.add(heldChocoWrappedMesh);
+
+    heldChocoBareMesh = new THREE.InstancedMesh(geoBox(CHOCO.w, CHOCO.h, CHOCO.d), materialOf("chocolate"), HAND_CHOCO_CAP);
+    heldChocoBareMesh.name = "heldChocolateBareMesh";
+    heldChocoBareMesh.frustumCulled = false;
+    heldChocoBareMesh.raycast = () => {};
+    heldChocoBareMesh.visible = false;
+    for (let i = 0; i < HAND_CHOCO_CAP; i += 1) hideInstancedSlot(heldChocoBareMesh, i);
+    heldChocoBareMesh.instanceMatrix.needsUpdate = true;
+    heldChocoGroup.add(heldChocoBareMesh);
+
     scene.add(heldChocoGroup);
+  }
+
+  function writeHandChocolates(mesh, count, bare) {
+    if (!mesh) return;
+    const dims = bare ? CHOCO : WRAP;
+    for (let i = 0; i < HAND_CHOCO_CAP; i += 1) {
+      if (i >= count) {
+        hideInstancedSlot(mesh, i);
+        continue;
+      }
+      const col = i % 2;
+      const layer = Math.floor(i / 2);
+      dummy.position.set((col - 0.5) * (dims.w + 0.012), layer * (dims.h + 0.002) - 0.02, layer * 0.004);
+      dummy.rotation.set(0, col === 0 ? 0.04 : -0.05, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.count = count;
+    mesh.visible = count > 0;
+    mesh.instanceMatrix.needsUpdate = true;
   }
 
   function updateHand(dt) {
@@ -1805,6 +2380,7 @@
     if (!camera) {
       heldBoxGroup.visible = false;
       heldChocoGroup.visible = false;
+      handVisibleMesh = "none";
       return;
     }
     camera.updateMatrixWorld();
@@ -1830,28 +2406,23 @@
     }
 
     const chocoCount = clamp(hand.chocolates - handHoles, 0, HAND_CHOCO_CAP);
-    heldChocoMesh.count = chocoCount;
-    heldChocoGroup.visible = chocoCount > 0;
-    if (chocoCount > 0) {
+    const visibleMesh = chocoCount <= 0 ? "none" : hand.wrapped ? "wrapped" : "bare";
+    heldChocoMesh = visibleMesh === "bare" ? heldChocoBareMesh : heldChocoWrappedMesh;
+    const activeMesh = visibleMesh === "bare" ? heldChocoBareMesh : visibleMesh === "wrapped" ? heldChocoWrappedMesh : null;
+    if (activeMesh) {
       tmpVec.set(0.17, -0.27 + bob, -0.5);
       heldChocoGroup.position.copy(camera.position).add(tmpVec.applyQuaternion(camera.quaternion));
       heldChocoGroup.quaternion.copy(camera.quaternion);
       heldChocoGroup.scale.setScalar(handScale);
-      const color = hand.wrapped ? WRAPPED_COLOR : BARE_COLOR;
-      for (let i = 0; i < chocoCount; i += 1) {
-        const col = i % 2;
-        const layer = Math.floor(i / 2);
-        dummy.position.set((col - 0.5) * (WRAP.w + 0.012), layer * (WRAP.h + 0.002) - 0.02, layer * 0.004);
-        dummy.rotation.set(0, col === 0 ? 0.04 : -0.05, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        heldChocoMesh.setMatrixAt(i, dummy.matrix);
-        stackColor.copy(color);
-        heldChocoMesh.setColorAt(i, stackColor);
-      }
-      heldChocoMesh.instanceMatrix.needsUpdate = true;
-      if (heldChocoMesh.instanceColor) heldChocoMesh.instanceColor.needsUpdate = true;
+      writeHandChocolates(heldChocoWrappedMesh, visibleMesh === "wrapped" ? chocoCount : 0, false);
+      writeHandChocolates(heldChocoBareMesh, visibleMesh === "bare" ? chocoCount : 0, true);
+    } else {
+      writeHandChocolates(heldChocoWrappedMesh, 0, false);
+      writeHandChocolates(heldChocoBareMesh, 0, true);
     }
+    heldChocoGroup.visible = chocoCount > 0;
+    handPrevVisibleMesh = handVisibleMesh;
+    handVisibleMesh = visibleMesh;
   }
 
   let heldBobPhase = 0;
@@ -1880,6 +2451,7 @@
       total: hand.total,
       capacity,
       visible: !!(hand.boxes + hand.chocolates > 0),
+      visibleMesh: handVisibleMesh,
     };
   }
 
@@ -1974,21 +2546,21 @@
       });
     }
 
-    /* conveyor deposit flying chocolates (<=12 per docs/14 §7) */
-    depositMesh = new THREE.InstancedMesh(geoBox(CHOCO.w, CHOCO.h, CHOCO.d), materialOf("chocolate"), DEPOSIT_FLY_CAP);
-    depositMesh.name = "conveyorDepositChocolates";
-    depositMesh.frustumCulled = false;
-    depositMesh.raycast = () => {};
-    depositMesh.visible = false;
-    for (let i = 0; i < DEPOSIT_FLY_CAP; i += 1) hideInstancedSlot(depositMesh, i);
-    depositMesh.instanceMatrix.needsUpdate = true;
-    scene.add(depositMesh);
-    depositState.items = [];
-    for (let i = 0; i < DEPOSIT_FLY_CAP; i += 1) depositState.items.push({ active: false, age: 0, delay: 0, index: 0 });
+    /* shared window-transfer pool (manual bare send / tray pour / automation,
+     * <=12 pieces in flight; the rest are staggered by the scheduler) */
+    windowFlyMesh = new THREE.InstancedMesh(geoBox(CHOCO.w, CHOCO.h, CHOCO.d), materialOf("chocolate"), WINDOW_FLY_CAP);
+    windowFlyMesh.name = "windowFlyingChocolates";
+    windowFlyMesh.frustumCulled = false;
+    windowFlyMesh.raycast = () => {};
+    windowFlyMesh.visible = false;
+    for (let i = 0; i < WINDOW_FLY_CAP; i += 1) hideInstancedSlot(windowFlyMesh, i);
+    windowFlyMesh.instanceMatrix.needsUpdate = true;
+    scene.add(windowFlyMesh);
+    windowFlyStates.length = 0;
+    for (let i = 0; i < WINDOW_FLY_CAP; i += 1) {
+      windowFlyStates.push({ active: false, age: 0, life: 0.4, source: "tray", index: 0 });
+    }
   }
-
-  let depositMesh = null;
-  const depositState = { items: [] };
 
   function spawnFoilScraps(position, seed) {
     if (!foilScrapMesh) return 0;
@@ -2058,44 +2630,36 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * build: conveyor dock + belt slats + hatch door leaf (rig-owned
-   * animation; scene owns only the wall opening/frame/alley)
+   * build: SHORT belt x[6.3,7.5] / z width .56 / top .98 — belt body +
+   * guardrails + support legs + animated slats + hatch door leaf + invisible
+   * belt pick proxy. No dock plate / rollers / long belt (docs/16 §2/§3/§9.2);
+   * scene owns the wall opening + black gradient mask.
    * ------------------------------------------------------------------ */
 
   function buildConveyor() {
     conveyorGroup = new THREE.Group();
     conveyorGroup.name = "conveyor";
     conveyorGroup.userData.type = "conveyor";
-    const top = tableTop();
+    const top = CONV_BELT.topY;
+    const cz = BELT_Z;
+    const span = BELT_SPAN;
+    const halfW = CONV_BELT.width / 2;
 
-    conveyorDock = new THREE.Mesh(geoBox(CONV_DOCK.w, 0.05, CONV_DOCK.d), materialOf("steelDark"));
-    conveyorDock.position.set(CONVEYOR_SPOT.x, top + 0.025, CONVEYOR_SPOT.z);
-    conveyorDock.userData.type = "conveyor";
-    conveyorGroup.add(conveyorDock);
+    conveyorBeltBody = new THREE.Mesh(geoBox(span, 0.07, CONV_BELT.width), materialOf("belt"));
+    conveyorBeltBody.name = "shortBeltBody";
+    conveyorBeltBody.position.set(BELT_CENTER_X, top - 0.035, cz);
+    conveyorBeltBody.userData.type = "conveyor";
+    conveyorGroup.add(conveyorBeltBody);
 
-    const rollers = new THREE.InstancedMesh(geoCylinder(0.032, 0.032, CONV_DOCK.d - 0.06, 8), materialOf("steel"), 3);
-    for (let i = 0; i < 3; i += 1) {
-      dummy.position.set((i - 1) * 0.28, 0.05, 0);
-      dummy.rotation.set(Math.PI / 2, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      rollers.setMatrixAt(i, dummy.matrix);
-    }
-    rollers.instanceMatrix.needsUpdate = true;
-    rollers.raycast = () => {};
-    conveyorDock.add(rollers);
-
-    /* animated roller slats from the table edge into the hatch (scene owns the
-     * static wall opening/frame/housing; the rig only animates these) */
-    const span = CONV_BELT.maxX - CONV_BELT.minX;
-    const slatCount = 16;
-    conveyorSlats = new THREE.InstancedMesh(geoBox(0.03, 0.012, CONV_BELT.width - 0.02), materialOf("steel"), slatCount);
+    /* animated belt slats running toward the hatch (+x) */
+    const slatCount = 18;
+    conveyorSlats = new THREE.InstancedMesh(geoBox(0.028, 0.012, CONV_BELT.width - 0.02), materialOf("steel"), slatCount);
     conveyorSlats.name = "conveyorSlats";
     conveyorSlats.frustumCulled = false;
     conveyorSlats.raycast = () => {};
     conveyorSlats.userData.type = "conveyor";
     for (let i = 0; i < slatCount; i += 1) {
-      dummy.position.set(CONV_BELT.minX + (i + 0.5) * (span / slatCount), CONV_BELT.topY + 0.006, CONV_BELT.z);
+      dummy.position.set(CONV_BELT.minX + (i + 0.5) * (span / slatCount), top + 0.006, cz);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
@@ -2104,6 +2668,50 @@
     conveyorSlats.instanceMatrix.needsUpdate = true;
     conveyorGroup.add(conveyorSlats);
 
+    /* steel guardrails on both sides so the short belt reads as a machine */
+    conveyorGuardRails = new THREE.InstancedMesh(geoBox(1, 1, 1), materialOf("steelDark"), 2);
+    conveyorGuardRails.name = "conveyorGuardRails";
+    conveyorGuardRails.frustumCulled = false;
+    conveyorGuardRails.raycast = () => {};
+    for (let i = 0; i < 2; i += 1) {
+      const z = cz + (i === 0 ? -1 : 1) * (halfW + 0.012);
+      dummy.position.set(BELT_CENTER_X, top + 0.05, z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(span + 0.03, 0.045, 0.022);
+      dummy.updateMatrix();
+      conveyorGuardRails.setMatrixAt(i, dummy.matrix);
+    }
+    conveyorGuardRails.instanceMatrix.needsUpdate = true;
+    conveyorGroup.add(conveyorGuardRails);
+
+    /* independent support legs + two low cross braces (floor — belt underside) */
+    const legTop = top - 0.07;
+    conveyorSupports = new THREE.InstancedMesh(geoBox(1, 1, 1), materialOf("steel"), 6);
+    conveyorSupports.name = "conveyorSupports";
+    conveyorSupports.frustumCulled = false;
+    conveyorSupports.raycast = () => {};
+    let supportIndex = 0;
+    for (const x of [CONV_BELT.minX + 0.16, CONV_BELT.maxX - 0.16]) {
+      for (const z of [cz - (halfW - 0.06), cz + (halfW - 0.06)]) {
+        dummy.position.set(x, legTop / 2, z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(0.05, legTop, 0.05);
+        dummy.updateMatrix();
+        conveyorSupports.setMatrixAt(supportIndex, dummy.matrix);
+        supportIndex += 1;
+      }
+    }
+    for (const y of [0.24, 0.68]) {
+      dummy.position.set(BELT_CENTER_X, y, cz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(span - 0.3, 0.04, 0.04);
+      dummy.updateMatrix();
+      conveyorSupports.setMatrixAt(supportIndex, dummy.matrix);
+      supportIndex += 1;
+    }
+    conveyorSupports.instanceMatrix.needsUpdate = true;
+    conveyorGroup.add(conveyorSupports);
+
     /* animated hatch door leaf, sliding up inside the scene's wall opening */
     conveyorHatch = new THREE.Mesh(geoBox(0.06, CONV_HATCH.height, CONV_HATCH.width), materialOf("steelDark"));
     conveyorHatch.name = "conveyorHatchDoor";
@@ -2111,13 +2719,14 @@
     conveyorHatch.userData.type = "conveyor";
     conveyorGroup.add(conveyorHatch);
 
-    /* invisible pick proxies: dock + hatch */
-    conveyorProxy = new THREE.Mesh(geoBox(CONV_DOCK.w, 0.26, CONV_DOCK.d), new THREE.MeshBasicMaterial({ color: 0xffffff }));
-    conveyorProxy.name = "conveyorDockProxy";
+    /* invisible padded pick proxies: whole short belt + window/hatch */
+    conveyorProxy = new THREE.Mesh(geoBox(span, 0.34, CONV_BELT.width), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    conveyorProxy.name = "shortBeltProxy";
     conveyorProxy.userData.type = "conveyor";
     conveyorProxy.visible = false;
-    conveyorProxy.position.set(CONVEYOR_SPOT.x, top + 0.13, CONVEYOR_SPOT.z);
+    conveyorProxy.position.set(BELT_CENTER_X, top + 0.16, cz);
     conveyorGroup.add(conveyorProxy);
+
     conveyorHatchProxy = new THREE.Mesh(geoBox(0.24, CONV_HATCH.height, CONV_HATCH.width), new THREE.MeshBasicMaterial({ color: 0xffffff }));
     conveyorHatchProxy.name = "conveyorHatchProxy";
     conveyorHatchProxy.userData.type = "conveyor";
@@ -2126,7 +2735,6 @@
     conveyorGroup.add(conveyorHatchProxy);
 
     scene.add(conveyorGroup);
-    conveyorState.items = depositState.items;
   }
 
   function conveyorHatchClosedY() {
@@ -2135,11 +2743,11 @@
 
   function positionConveyorSlats() {
     if (!conveyorSlats) return;
-    const span = CONV_BELT.maxX - CONV_BELT.minX;
+    const span = BELT_SPAN;
     const slatCount = conveyorSlats.count;
     for (let i = 0; i < slatCount; i += 1) {
       const x = CONV_BELT.minX + ((((i + 0.5) * (span / slatCount) + conveyorState.beltOffset * 1.4) % span) + span) % span;
-      dummy.position.set(x, CONV_BELT.topY + 0.006, CONV_BELT.z);
+      dummy.position.set(x, CONV_BELT.topY + 0.006, BELT_Z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
@@ -2148,11 +2756,169 @@
     conveyorSlats.instanceMatrix.needsUpdate = true;
   }
 
+  /* ------------------------------------------------------------------ *
+   * shared window-transfer flights (manual bare send, tray pour, auto export
+   * visual); <=12 pieces in flight, staggered by the scheduler.
+   * ------------------------------------------------------------------ */
+
+  function windowFlyTarget(out) {
+    out.set(CONV_HATCH.x - 0.22, CONV_HATCH.y, CONV_HATCH.z);
+    return out;
+  }
+
+  function trayPieceWorldPosition(index, out) {
+    trayLocalPosition(index % TRAY_CAP, out);
+    /* during the pour the tray sits on the belt: use the belt pour spot */
+    out.x += CONV_POUR.x;
+    out.y += CONV_BELT.topY + 0.03;
+    out.z += CONV_POUR.z;
+    return out;
+  }
+
+  function acquireWindowFly(source, index) {
+    for (let i = 0; i < windowFlyStates.length; i += 1) {
+      const item = windowFlyStates[i];
+      if (item.active) continue;
+      item.active = true;
+      item.age = 0;
+      item.life = WINDOW_FLY_MS / 1000;
+      item.source = source || "tray";
+      item.index = index || 0;
+      if (windowFlyMesh) windowFlyMesh.visible = true;
+      return i;
+    }
+    return -1;
+  }
+
+  function spawnWindowFlyFromTray(index, count) {
+    const flyIndex = acquireWindowFly("tray", index);
+    if (flyIndex < 0) return false;
+    return true;
+  }
+
+  function startWindowTransfer(count, source) {
+    const n = clamp(toInt(count, 0), 0, 999);
+    if (n <= 0) return false;
+    conveyorState.running = true;
+    conveyorState.phase = "open";
+    conveyorState.age = 0;
+    conveyorState.hatchT = 0;
+    conveyorState.transferCount = n;
+    conveyorState.transferSpawned = 0;
+    conveyorState.transferDone = 0;
+    conveyorState.transferSource = source || "tray";
+    /* manual send: spawn from hand/tray in updateWindowTransfer */
+    fxBurst("sparkle", new THREE.Vector3(CONV_HATCH.x - 0.4, CONV_HATCH.y - 0.3, CONV_HATCH.z), 4, CONV_BELT.topY);
+    return true;
+  }
+
+  function updateWindowTransfer(dt) {
+    const state = conveyorState;
+    if (!state.running) {
+      updateWindowFlies(dt);
+      return;
+    }
+    state.age += dt;
+    const ageMs = state.age * 1000;
+    if (state.phase === "open") {
+      const k = clamp(ageMs / Math.max(1, TIMINGS.conveyorOpen), 0, 1);
+      state.hatchT = EASE.outCubic(k);
+      if (k >= 1) {
+        state.phase = "run";
+        state.age = 0;
+      }
+    } else if (state.phase === "run") {
+      state.hatchT = 1;
+      state.beltOffset += dt * 1.4;
+      if (state.transferSource !== "trayPour") {
+        const interval = 0.06;
+        while (state.transferSpawned < state.transferCount && state.transferSpawned * interval <= state.age) {
+          const index = state.transferSpawned;
+          const sourcePos = new THREE.Vector3();
+          if (state.transferSource === "hand") handChocoWorldPosition(index, sourcePos);
+          else if (state.transferSource === "stack") {
+            const stackId = state.transferStackId;
+            stackWorldPosition(stackId, 0, sourcePos);
+          } else trayPieceWorldPosition(index, sourcePos);
+          const flyIndex = acquireWindowFly("manual", index);
+          if (flyIndex < 0) break;
+          const item = windowFlyStates[flyIndex];
+          item.start = { x: sourcePos.x, y: sourcePos.y, z: sourcePos.z };
+          state.transferSpawned += 1;
+        }
+      }
+      if (ageMs >= TIMINGS.conveyorRun && state.transferDone >= state.transferCount) {
+        state.phase = "close";
+        state.age = 0;
+      }
+    } else if (state.phase === "close") {
+      const k = clamp(ageMs / Math.max(1, TIMINGS.conveyorClose), 0, 1);
+      state.hatchT = 1 - EASE.inOutQuad(k);
+      state.beltOffset += dt * 0.4;
+      if (k >= 1) {
+        state.running = false;
+        state.phase = "idle";
+        state.hatchT = 0;
+        state.age = 0;
+        const onDone = state.onDone;
+        state.onDone = null;
+        if (typeof onDone === "function") {
+          try { onDone(); } catch (error) { /* ignore */ }
+        }
+      }
+    }
+    if (conveyorHatch) conveyorHatch.position.y = conveyorHatchClosedY() + state.hatchT * (CONV_HATCH.height + 0.02);
+    positionConveyorSlats();
+    updateWindowFlies(dt);
+  }
+
+  function updateWindowFlies(dt) {
+    if (!windowFlyMesh) return;
+    let any = false;
+    windowFlyTarget(tmpEnd);
+    for (let i = 0; i < windowFlyStates.length; i += 1) {
+      const item = windowFlyStates[i];
+      if (!item.active) {
+        hideInstancedSlot(windowFlyMesh, i);
+        continue;
+      }
+      any = true;
+      item.age += dt;
+      const t = clamp(item.age / item.life, 0, 1);
+      if (!item.start) {
+        trayPieceWorldPosition(item.index, tmpStart);
+        item.start = { x: tmpStart.x, y: tmpStart.y, z: tmpStart.z };
+      }
+      const start = item.start;
+      if (t >= 1) {
+        item.active = false;
+        hideInstancedSlot(windowFlyMesh, i);
+        conveyorState.transferDone = Math.min(conveyorState.transferCount, conveyorState.transferDone + 1);
+        if (trayPourState.active) trayPourState.landed += 1;
+        continue;
+      }
+      const k = EASE.inOutQuad(t);
+      tmpVec.set(
+        lerp(start.x, tmpEnd.x, k),
+        lerp(start.y, tmpEnd.y, k) + Math.sin(Math.PI * t) * 0.28,
+        lerp(start.z, tmpEnd.z, k)
+      );
+      dummy.position.copy(tmpVec);
+      dummy.rotation.set(t * 5, t * 7, 0);
+      const scale = t > 0.92 ? 0.001 : 1;
+      dummy.scale.set(scale, scale, scale);
+      dummy.updateMatrix();
+      windowFlyMesh.setMatrixAt(i, dummy.matrix);
+    }
+    windowFlyMesh.instanceMatrix.needsUpdate = true;
+    windowFlyMesh.visible = any;
+  }
+
   function autoConveyorRun() {
-    /* cosmetic automation beat: the belt turns without a hatch cycle */
+    /* cosmetic automation beat: the short belt turns without a hatch cycle */
     if (!built) return false;
     if (conveyorState.running) return false;
-    autoBeltTime = Math.max(autoBeltTime, 0.6);
+    autoBeltTime = Math.max(autoBeltTime, 0.8);
     return true;
   }
 
@@ -2160,147 +2926,34 @@
     if (!conveyorGroup || !conveyorSlats || !conveyorHatch) return;
     const state = conveyorState;
     if (state.running) {
-      state.age += dt;
-      const ageMs = state.age * 1000;
-      if (state.phase === "open") {
-        const k = clamp(ageMs / Math.max(1, TIMINGS.conveyorOpen), 0, 1);
-        state.hatchT = EASE.outCubic(k);
-        if (k >= 1) {
-          state.phase = "run";
-          state.age = 0;
-          state.depositSpawned = 0;
-          state.depositDone = 0;
-        }
-      } else if (state.phase === "run") {
-        state.hatchT = 1;
+      updateWindowTransfer(dt);
+    } else {
+      if (autoBeltTime > 0) {
+        autoBeltTime = Math.max(0, autoBeltTime - dt);
         state.beltOffset += dt * 1.4;
-        if (state.depositSpawned < state.depositCount) {
-          const interval = 0.02;
-          while (state.depositSpawned < state.depositCount && state.depositSpawned * interval <= state.age) {
-            if (!spawnDepositItem(state.depositSpawned)) break; // pool busy: retry next frame
-            state.depositSpawned += 1;
-          }
-        }
-        if (ageMs >= TIMINGS.conveyorRun && state.depositDone >= state.depositCount) {
-          state.phase = "close";
-          state.age = 0;
-        }
-      } else if (state.phase === "close") {
-        const k = clamp(ageMs / Math.max(1, TIMINGS.conveyorClose), 0, 1);
-        state.hatchT = 1 - EASE.inOutQuad(k);
-        state.beltOffset += dt * 0.4;
-        if (k >= 1) {
-          state.running = false;
-          state.phase = "idle";
-          state.hatchT = 0;
-          state.age = 0;
-          if (typeof state.onDone === "function") {
-            try { state.onDone(); } catch (error) { /* ignore */ }
-          }
-          state.onDone = null;
-        }
+        positionConveyorSlats();
       }
-      conveyorHatch.position.y = conveyorHatchClosedY() + state.hatchT * (CONV_HATCH.height + 0.02);
-      positionConveyorSlats();
-    } else if (autoBeltTime > 0) {
-      autoBeltTime = Math.max(0, autoBeltTime - dt);
-      state.beltOffset += dt * 1.4;
-      positionConveyorSlats();
-    }
-    if (!state.running && hatchLock && conveyorHatch) {
-      conveyorHatch.position.y = conveyorHatchClosedY() + state.hatchT * (CONV_HATCH.height + 0.02);
-    } else if (!state.running && !hatchLock && state.hatchT !== 0) {
-      state.hatchT = 0;
-      conveyorHatch.position.y = conveyorHatchClosedY();
-    }
-    updateDepositItems(dt);
-  }
-
-  function depositStartPosition(index, count, out) {
-    const visualIndex = clamp(count - 1 - index, 0, TRAY_CAP - 1);
-    trayLocalPosition(visualIndex, out);
-    out.x += trayGroup ? trayGroup.position.x : trayData.x;
-    out.y += tableTop() + 0.06;
-    out.z += trayGroup ? trayGroup.position.z : trayData.z;
-    return out;
-  }
-
-  function depositEndPosition(out) {
-    out.set(CONV_HATCH.x - 0.35, CONV_BELT.topY + 0.05, CONV_HATCH.z);
-    return out;
-  }
-
-  function spawnDepositItem(index) {
-    for (const item of depositState.items) {
-      if (item.active) continue;
-      item.active = true;
-      item.age = 0;
-      item.index = index;
-      depositState.itemCount = (depositState.itemCount || 0) + 1;
-      return true;
-    }
-    return false;
-  }
-
-  function updateDepositItems(dt) {
-    if (!depositMesh) return;
-    let any = false;
-    const pathMs = 0.18 + 0.62;
-    for (let i = 0; i < depositState.items.length; i += 1) {
-      const item = depositState.items[i];
-      if (!item.active) continue;
-      any = true;
-      item.age += dt;
-      const t = item.age / pathMs;
-      if (t >= 1) {
-        item.active = false;
-        hideInstancedSlot(depositMesh, i);
-        conveyorState.depositDone += 1;
-        continue;
+      if (hatchLock) {
+        state.hatchT = 1;
+        conveyorHatch.position.y = conveyorHatchClosedY() + state.hatchT * (CONV_HATCH.height + 0.02);
+      } else if (state.hatchT !== 0) {
+        state.hatchT = 0;
+        conveyorHatch.position.y = conveyorHatchClosedY();
       }
-      depositStartPosition(item.index, conveyorState.depositCount, tmpStart);
-      depositEndPosition(tmpEnd);
-      if (t < 0.22) {
-        const k = EASE.inOutQuad(t / 0.22);
-        tmpVec.lerpVectors(tmpStart, tmpEnd, k * 0.35);
-        tmpVec.y += Math.sin(Math.PI * k) * 0.05;
-      } else {
-        const k = EASE.inOutQuad((t - 0.22) / 0.78);
-        tmpVec.lerpVectors(tmpStart, tmpEnd, 0.35 + 0.65 * k);
-        tmpVec.y = lerp(tmpStart.y, tmpEnd.y, k) + Math.sin(Math.PI * (1 - k)) * 0.01;
-      }
-      const scale = t > 0.9 ? 0.001 : 1;
-      dummy.position.copy(tmpVec);
-      dummy.rotation.set(0, t * 6, 0);
-      dummy.scale.set(scale, scale, scale);
-      dummy.updateMatrix();
-      depositMesh.setMatrixAt(i, dummy.matrix);
+      updateWindowFlies(dt);
     }
-    depositMesh.instanceMatrix.needsUpdate = true;
-    depositMesh.visible = any;
   }
 
   function beginConveyorDeposit(options) {
     if (!built) return false;
     refreshFromState();
+    const opts = options && typeof options === "object" ? options : {};
     if (conveyorState.running) return false;
-    const opts = options || {};
-    const count = clamp(toInt(opts.count, trayData.count), 0, TRAY_CAP);
-    conveyorState.running = true;
-    conveyorState.phase = "open";
-    conveyorState.age = 0;
-    conveyorState.hatchT = 0;
-    conveyorState.depositCount = count;
-    conveyorState.depositSpawned = 0;
-    conveyorState.depositDone = 0;
+    const count = clamp(toInt(opts.count, hand.chocolates || trayData.count), 0, TRAY_CAP);
+    if (count <= 0) return false;
+    const source = opts.source === "tray" ? "tray" : "hand";
+    if (!startWindowTransfer(count, source)) return false;
     conveyorState.onDone = typeof opts.onDone === "function" ? opts.onDone : null;
-    for (const item of depositState.items) {
-      if (item.active) { item.active = false; }
-    }
-    for (let i = 0; i < DEPOSIT_FLY_CAP; i += 1) hideInstancedSlot(depositMesh, i);
-    depositMesh.instanceMatrix.needsUpdate = true;
-    depositMesh.visible = false;
-    fxBurst("sparkle", new THREE.Vector3(CONVEYOR_SPOT.x, tableTop() + 0.2, CONVEYOR_SPOT.z), 4, tableTop());
     return true;
   }
 
@@ -2350,15 +3003,18 @@
       hatchOpen: conveyorState.hatchT > 0.5,
       hatchT: conveyorState.hatchT,
       hatch: getHatchState(),
-      docked: isTrayDocked(),
-      dock: getConveyorDockPosition(),
+      belt: { minX: CONV_BELT.minX, maxX: CONV_BELT.maxX, width: CONV_BELT.width, topY: CONV_BELT.topY, z: BELT_Z },
+      beltPosition: getConveyorBeltPosition(),
+      pourPosition: getConveyorPourPosition(),
       zone: getConveyorZone(),
-      depositCount: conveyorState.depositCount,
-      depositSpawned: conveyorState.depositSpawned,
-      depositDone: conveyorState.depositDone,
-      depositActive: depositState.items.reduce((sum, item) => sum + (item.active ? 1 : 0), 0),
-      hasDepositMesh: !!depositMesh,
-      itemCount: depositState.items.length,
+      maskVisible: conveyorState.hatchT > 0.01,
+      transferCount: conveyorState.transferCount,
+      transferSpawned: conveyorState.transferSpawned,
+      transferDone: conveyorState.transferDone,
+      flying: windowFlyStates.reduce((sum, item) => sum + (item.active ? 1 : 0), 0),
+      hasWindowFlyMesh: !!windowFlyMesh,
+      itemCount: windowFlyStates.length,
+      trayPour: getTrayPourState(),
     };
   }
 
@@ -2367,29 +3023,93 @@
    * ------------------------------------------------------------------ */
 
   function goldenSafePosition() {
-    const x = trayData.unlocked ? trayData.x : TRAY_HOME.x;
-    const z = trayData.unlocked ? trayData.z : TRAY_HOME.z;
+    /* docs/16 §2/§7 frozen golden safe spot (2.0,0.2, top+0.05) unless the
+     * source container supplies its own position. */
+    let spot = null;
+    const core = GW.core;
+    if (core && typeof core.goldenSpot === "function") {
+      try {
+        const value = core.goldenSpot();
+        if (value && isNum(value.x) && isNum(value.z)) spot = value;
+      } catch (error) { spot = null; }
+    }
+    if (!spot && LAYOUT.goldenSpot && isNum(LAYOUT.goldenSpot.x) && isNum(LAYOUT.goldenSpot.z)) {
+      spot = LAYOUT.goldenSpot;
+    }
+    if (!spot) spot = { x: 2.0, z: 0.2 };
+    const table = tableRect();
+    const x = clamp(spot.x, table.minX + 0.1, table.maxX - 0.1);
+    const z = clamp(spot.z, table.minZ + 0.1, table.maxZ - 0.1);
     return { x, y: tableTop() + 0.085, z };
   }
 
   function buildGolden() {
-    golden = new THREE.Mesh(geoBox(WRAP.w * 1.12, WRAP.h * 1.7, WRAP.d * 1.12), materialOf("goldWrapper"));
+    /* docs/16 §7 model: a golden-WRAPPED CHOCOLATE BAR (body + twisted foil
+     * ends + warm emissive + soft glow), not the stretched gold nugget, and
+     * strictly no light beam. The bar spins inside the root; the root itself
+     * only bobs, so the QA world box stays bar sized. */
+    golden = new THREE.Group();
     golden.name = "goldenWrapper";
     golden.visible = false;
     golden.userData.type = "golden";
     golden.userData.id = "golden";
     golden.userData.index = 0;
+
+    const barMaterial = clonedMaterial("goldWrapper", { emissive: 0x6b4a10, emissiveIntensity: 0.75 });
+    const spin = new THREE.Group();
+    spin.name = "goldenBarSpin";
+    golden.add(spin);
+
+    goldenModel = {
+      spin,
+      body: null,
+      ends: [],
+      glows: [],
+      barMaterial,
+    };
+
+    /* chocolate-bar body, the frozen chocolate size + a thin wrapper skin */
+    const body = new THREE.Mesh(geoBox(0.176, 0.03, 0.092), barMaterial);
+    body.name = "goldenBarBody";
+    body.userData.type = "golden";
+    body.userData.id = "golden";
+    spin.add(body);
+    goldenModel.body = body;
+
+    /* two twisted/pleated foil ends pinched at the bar tips */
+    const endGeometry = geoCylinder(0.007, 0.018, 0.04, 8);
+    const endMaterial = clonedMaterial("goldWrapper", { emissive: 0x5b3d0a, emissiveIntensity: 0.8 });
+    for (let i = 0; i < 2; i += 1) {
+      const sign = i === 0 ? -1 : 1;
+      const end = new THREE.Mesh(endGeometry, endMaterial);
+      end.name = i === 0 ? "goldenFoilEndA" : "goldenFoilEndB";
+      end.userData.type = "golden";
+      end.userData.id = "golden";
+      end.position.set(sign * 0.088, 0, 0);
+      end.rotation.set(0, 0, (sign * Math.PI) / 2);
+      spin.add(end);
+      goldenModel.ends.push(end);
+    }
+
+    /* soft warm glow: two small additive sprites (kept small so the golden
+       bounding box stays bar sized for the QA probe) */
     const glowTexture = textureOf("glow");
     goldenGlow = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: glowTexture, color: 0xffd76a, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.8 })
     );
-    goldenGlow.scale.set(0.42, 0.42, 1);
+    goldenGlow.name = "goldenGlow";
+    goldenGlow.scale.set(0.24, 0.06, 1);
+    goldenGlow.position.set(0, 0.012, 0);
     golden.add(goldenGlow);
+    goldenModel.glows.push(goldenGlow);
     goldenHalo = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: glowTexture, color: 0xffb84a, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.1 })
+      new THREE.SpriteMaterial({ map: glowTexture, color: 0xffb84a, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.14 })
     );
-    goldenHalo.scale.set(0.9, 0.9, 1);
+    goldenHalo.name = "goldenHalo";
+    goldenHalo.scale.set(0.3, 0.08, 1);
+    goldenHalo.position.set(0, 0.02, 0);
     golden.add(goldenHalo);
+    goldenModel.glows.push(goldenHalo);
     scene.add(golden);
   }
 
@@ -2453,6 +3173,9 @@
       14,
       0.02
     );
+    /* docs/16 §1 bug b: hide the closed crate body AND label in the same call
+     * (the old code waited for the next update frame and flashed white). */
+    flushCrateInstances();
     syncOpenVisuals();
     return true;
   }
@@ -2474,12 +3197,11 @@
       duration,
       (eased, k) => {
         const wobble = Math.sin(k * Math.PI * 7) * 0.014 * (1 - k);
-        dummy.position.set(center.x + wobble, center.y, center.z);
-        dummy.rotation.set(0, 0, wobble * 0.6);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        crateMesh.setMatrixAt(crateIndex, dummy.matrix);
+        /* label wobbles WITH the body: same translation/binding, no flicker and
+         * no drifting gap during the shake (docs/16 §1 aesthetic 1). */
+        instanceMatrixForCrate(crateIndex, wobble, wobble * 0.6);
         crateMesh.instanceMatrix.needsUpdate = true;
+        crateLabelMesh.instanceMatrix.needsUpdate = true;
       },
       () => {
         delete rattleByIndex[crateIndex];
@@ -2581,12 +3303,14 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * actions: pour a closed table box onto its fixed stack
+   * actions: pour a closed table box onto its fixed stack — body rotates
+   * about its front-bottom edge, lid about the rear hinge, the 60-chocolate
+   * content grid empties piece by piece, then the empty box side-falls and
+   * fades in 0.5 s (docs/16 §1 aesthetic 2/4, §3).
    * ------------------------------------------------------------------ */
 
   const POUR_TILT_F = 350 / 1400;
   const POUR_LID_F = 450 / 1400;
-  const POUR_REST_F = 1100 / 1400;
   const POUR_WAVE_START_F = 200 / 1400;
   const POUR_WAVE_GAP_F = 160 / 1400;
   const POUR_FLIGHT_F = 380 / 1400;
@@ -2595,9 +3319,9 @@
 
   function pourStartPosition(slot, bit, seed, out) {
     out.set(
-      TABLE_SLOTS[slot].x + (seededUnit(seed, bit, 11) - 0.5) * 0.46,
-      tableTop() + 0.14 + seededUnit(seed, bit, 12) * 0.18,
-      TABLE_SLOTS[slot].z - 0.3 - seededUnit(seed, bit, 13) * 0.06
+      TABLE_SLOTS[slot].x + (seededUnit(seed, bit, 11) - 0.5) * 0.4,
+      tableTop() + 0.3 + seededUnit(seed, bit, 12) * 0.14,
+      TABLE_SLOTS[slot].z - 0.42 - seededUnit(seed, bit, 13) * 0.1
     );
     return out;
   }
@@ -2608,13 +3332,19 @@
 
   function getPourState(slot) {
     if (!Number.isInteger(slot) || slot < 0 || slot >= 5) return null;
-    for (const key of Object.keys(pourStates)) {
-      const entry = pourStates[key];
-      if (!entry || entry.slot !== slot) continue;
-      const progress = clamp((entry.age * 1000) / Math.max(1, entry.duration), 0, 1);
-      return { slot, pouring: true, progress, duration: entry.duration, stackId: entry.stackId, seed: entry.seed };
-    }
-    return { slot, pouring: false, progress: 0, duration: 0 };
+    const entry = pourStates[slot];
+    if (!entry) return { slot, pouring: false, progress: 0, duration: 0 };
+    const progress = clamp((entry.age * 1000) / Math.max(1, entry.duration), 0, 1);
+    return {
+      slot,
+      pouring: true,
+      progress,
+      duration: entry.duration,
+      stackId: entry.stackId,
+      seed: entry.seed,
+      contents: entry.bits.length - entry.launched,
+      launched: entry.launched,
+    };
   }
 
   function pourBox(slot, seed) {
@@ -2630,62 +3360,81 @@
     const useSeed = isNum(seed) ? Math.floor(seed) : stack.seed;
     if (!stackLayouts[stackId] || stackLayouts[stackId].seed !== useSeed) stackLayouts[stackId] = buildHeapLayout(useSeed);
     pouring[slot] = true;
-    pourStates[stackId] = {
-      slot, stackId, seed: useSeed, bits: stack.bits.slice(), age: 0,
-      duration: scaled(TIMINGS.pour), waveBurst: [false, false, false, false, false, false],
+    pourStates[slot] = {
+      slot,
+      stackId,
+      seed: useSeed,
+      bits: stack.bits.slice(),
+      age: 0,
+      duration: scaled(TIMINGS.pour),
+      launched: 0,
+      waveBurst: [false, false, false, false, false, false, false],
     };
-    box.mode = "pouring";
+    tableBoxHingeWorld(slot, box.root.position);
+    box.root.scale.set(1, 1, 1);
+    box.bodyPivot.rotation.set(0, 0, 0);
+    box.lidPivot.rotation.set(0, 0, 0);
     box.body.visible = true;
     box.lid.visible = true;
+    box.liner.visible = true;
     box.body.scale.set(1, 1, 1);
     box.lid.scale.set(1, 1, 1);
     box.material.opacity = 1;
     box.material.transparent = false;
     box.material.depthWrite = true;
+    box.linerMaterial.opacity = 1;
+    box.linerMaterial.transparent = false;
+    box.mode = "pouring";
+    setBoxContents(slot, stack.bits.length);
     box.proxy.position.set(0, -80, 0);
-    slotPoured[slot] = true;
+    box.proxy.scale.set(0.001, 0.001, 0.001);
+    /* keep the whole fixed stack hidden while the pour choreographs it */
+    syncStackInstances();
     fxBurst("woodchips", new THREE.Vector3(TABLE_SLOTS[slot].x, tableTop() + 0.08, TABLE_SLOTS[slot].z), 6, tableTop());
     return true;
   }
 
   function updatePourBoxes(dt) {
     for (const key of Object.keys(pourStates)) {
-      const state = pourStates[key];
+      const state = pourStates[Number(key)];
+      if (!state) continue;
       const slot = state.slot;
       const box = tableBoxes[slot];
-      if (!box || !state) {
-        delete pourStates[key];
-        if (slot >= 0) pouring[slot] = false;
+      if (!box) {
+        delete pourStates[slot];
+        pouring[slot] = false;
         continue;
       }
       state.age += dt;
       const f = clamp((state.age * 1000) / Math.max(1, state.duration), 0, 1);
-      const restK = EASE.smooth(clamp((f - POUR_REST_F) / (1 - POUR_REST_F), 0, 1));
-      const tiltBase = POUR_TILT * EASE.outCubic(clamp(f / POUR_TILT_F, 0, 1));
-      const tilt = lerp(tiltBase, -Math.PI / 2, restK);
-      const slide = POUR_REST_SLIDE * restK;
+      const tilt = POUR_TILT * EASE.outCubic(clamp(f / POUR_TILT_F, 0, 1));
       const lidOpen = POUR_LID_OPEN * EASE.outCubic(clamp(f / POUR_LID_F, 0, 1));
+      box.bodyPivot.rotation.set(tilt, 0, 0);
+      box.lidPivot.rotation.set(lidOpen, 0, 0);
 
-      pourBodyPose(slot, tilt, slide, tmpStart, qStart);
-      box.body.position.copy(tmpStart);
-      box.body.quaternion.copy(qStart);
-      if (restK >= 1) {
-        box.lid.visible = false;
-      } else {
-        pourLidPose(slot, tilt, lidOpen, slide, tmpStart, qStart);
-        box.lid.position.copy(tmpStart);
-        box.lid.quaternion.copy(qStart);
+      /* hide each chocolate from the box as it launches (3x2x10 order) */
+      let launched = 0;
+      for (let i = 0; i < state.bits.length; i += 1) {
+        const bit = state.bits[i];
+        const wave = Math.floor(bit / 10);
+        const within = bit % 10;
+        const launchF = POUR_WAVE_START_F + wave * POUR_WAVE_GAP_F + within * (14 / 1400);
+        if (f >= launchF) launched += 1;
       }
+      state.launched = launched;
+      setBoxContents(slot, state.bits.length - launched);
 
+      const stack = stacks[state.stackId];
+      const mesh = stack && stack.wrapped === false ? stackBareMesh : stackWrappedMesh;
       for (let i = 0; i < state.bits.length; i += 1) {
         const bit = state.bits[i];
         const wave = Math.floor(bit / 10);
         const within = bit % 10;
         const launchF = POUR_WAVE_START_F + wave * POUR_WAVE_GAP_F + within * (14 / 1400);
         const instance = state.stackId * HEAP_PER_STACK + bit;
-        if (instance >= STACK_VISUAL_CAP) continue;
+        if (instance >= STACK_VISUAL_CAP || !mesh) continue;
         if (f < launchF) {
-          hideInstancedSlot(stackedMesh, instance);
+          hideInstancedSlot(mesh, instance);
           continue;
         }
         const progress = clamp((f - launchF) / POUR_FLIGHT_F, 0, 1);
@@ -2707,15 +3456,14 @@
         }
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
-        stackedMesh.setMatrixAt(instance, dummy.matrix);
-        stackColor.copy(stacks[state.stackId] && stacks[state.stackId].wrapped ? WRAPPED_COLOR : BARE_COLOR);
-        stackedMesh.setColorAt(instance, stackColor);
+        mesh.setMatrixAt(instance, dummy.matrix);
       }
-      stackedMesh.instanceMatrix.needsUpdate = true;
-      if (stackedMesh.instanceColor) stackedMesh.instanceColor.needsUpdate = true;
-      stackedMesh.visible = true;
+      if (mesh) {
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.visible = true;
+      }
 
-      for (let wave = 0; wave < 6; wave += 1) {
+      for (let wave = 0; wave < state.waveBurst.length; wave += 1) {
         const startF = POUR_WAVE_START_F + wave * POUR_WAVE_GAP_F;
         if (!state.waveBurst[wave] && f >= startF) {
           state.waveBurst[wave] = true;
@@ -2733,26 +3481,24 @@
       }
 
       if (f >= 1) {
-        delete pourStates[key];
+        delete pourStates[slot];
         pouring[slot] = false;
-        emptyBodyPose(slot, box.body.position, box.body.quaternion);
-        box.body.scale.set(1, 1, 1);
-        box.lid.visible = false;
-        box.material.opacity = 1;
-        box.material.transparent = false;
-        box.material.depthWrite = true;
-        box.mode = "empty";
-        setBoxType(slot, "occluder");
-        emptyBoxFadeAge[slot] = 0;
-        emptyBoxFadeDone[slot] = false;
+        /* hide every flying/poured bit; the fresh stack sync will re-place the
+           complete heap on the correct wrapped/bare mesh */
+        if (mesh) for (let i = 0; i < state.bits.length; i += 1) hideInstancedSlot(mesh, state.stackId * HEAP_PER_STACK + state.bits[i]);
+        /* empty box: side-fall + 0.5 s fade starts at the END of the pour */
+        startEmptyBoxFade(slot, "pour");
         stackDirty = true;
         syncStackInstances();
+        const center = centers[openCrateIndex >= 0 ? openCrateIndex : 0];
+        if (center) fxBurst("sparkle", new THREE.Vector3(TABLE_SLOTS[slot].x, tableTop() + 0.1, TABLE_SLOTS[slot].z), 5, tableTop());
       }
     }
   }
 
   /* ------------------------------------------------------------------ *
-   * actions: place a box on a table slot (hand → slot arc)
+   * actions: place a box on a table slot (hand — slot arc) + take a table
+   * box back into the hand (docs/16 §3/§9.2)
    * ------------------------------------------------------------------ */
 
   function placeBoxVisual(slot) {
@@ -2761,44 +3507,97 @@
     const box = tableBoxes[slot];
     if (!box) return false;
     if (!tableData[slot]) return false;
-    if (box.mode === "closed") return true;
+    if (box.mode === "closed" && !placingSlots[slot]) return true;
     placingSlots[slot] = true;
+    box.bodyPivot.rotation.set(0, 0, 0);
+    box.lidPivot.rotation.set(0, 0, 0);
     const camera = GW.world.camera;
-    const start = new THREE.Vector3(TABLE_SLOTS[slot].x, tableTop() + BOX.h / 2, TABLE_SLOTS[slot].z);
+    const hinge = tableBoxHingeWorld(slot, new THREE.Vector3());
+    const start = hinge.clone();
     if (camera) {
       camera.updateMatrixWorld();
       tmpVec.set(-0.34, -0.28, -0.62).applyQuaternion(camera.quaternion);
       start.copy(camera.position).add(tmpVec);
     }
-    const bodyEnd = closedBodyPose(slot, new THREE.Vector3());
-    const lidEnd = closedLidPose(slot, new THREE.Vector3());
-    const bodyStart = start.clone();
-    const lidStart = start.clone();
-    lidStart.y += BOX.h * 0.6;
+    box.root.position.copy(start);
     box.body.visible = true;
     box.lid.visible = true;
+    box.liner.visible = true;
     box.material.opacity = 1;
     box.material.transparent = false;
-    box.body.quaternion.set(0, 0, 0, 1);
-    box.lid.quaternion.set(0, 0, 0, 1);
+    box.material.depthWrite = true;
+    box.mass = 1;
     box.mode = "placing";
+    hideBoxContents(slot);
     setBoxType(slot, "table-box");
     tween(
       scaled(TIMINGS.placeBox),
       (eased, k) => {
-        box.body.position.lerpVectors(bodyStart, bodyEnd, EASE.outCubic(k));
-        box.body.position.y += Math.sin(Math.PI * k) * 0.08;
-        box.lid.position.lerpVectors(lidStart, lidEnd, EASE.outCubic(k));
-        const scale = 0.6 + 0.4 * k;
-        box.body.scale.set(scale, scale, scale);
-        box.lid.scale.set(scale, scale, scale);
+        const t = EASE.outCubic(k);
+        box.root.position.lerpVectors(start, hinge, t);
+        box.root.position.y += Math.sin(Math.PI * k) * 0.09;
+        const scale = 0.62 + 0.38 * k;
+        box.root.scale.set(scale, scale, scale);
       },
       () => {
         delete placingSlots[slot];
+        box.root.scale.set(1, 1, 1);
         setClosedBox(slot);
         fxBurst("sparkle", new THREE.Vector3(TABLE_SLOTS[slot].x, tableTop() + 0.1, TABLE_SLOTS[slot].z), 4, tableTop());
       },
       "outCubic"
+    );
+    return true;
+  }
+
+  /* Pick the closed table box back into the hand (right click, docs/16 §3).
+   * The data move is core.takeTableBox; this is the visual catch up to the
+   * camera hand position (the hand visual itself re-derives from data.hand). */
+  function takeTableBoxVisual(slot) {
+    if (!built || !Number.isInteger(slot) || slot < 0 || slot >= 5) return false;
+    refreshFromState();
+    const box = tableBoxes[slot];
+    if (!box) return false;
+    if (box.mode === "hidden") return false;
+    if (takingSlots[slot]) return false;
+    takingSlots[slot] = true;
+    box.proxy.position.set(0, -80, 0);
+    box.proxy.scale.set(0.001, 0.001, 0.001);
+    hideBoxContents(slot);
+    box.material.opacity = 1;
+    box.material.transparent = false;
+    box.material.depthWrite = true;
+    box.body.visible = true;
+    box.lid.visible = true;
+    box.liner.visible = true;
+    box.bodyPivot.rotation.set(0, 0, 0);
+    box.lidPivot.rotation.set(0, 0, 0);
+    setBoxType(slot, "table-box");
+    box.mode = "taking";
+    const start = box.root.position.clone();
+    const camera = GW.world.camera;
+    const end = start.clone();
+    if (camera) {
+      camera.updateMatrixWorld();
+      tmpVec.set(-0.34, -0.28, -0.62).applyQuaternion(camera.quaternion);
+      end.copy(camera.position).add(tmpVec);
+    }
+    tween(
+      scaled(TIMINGS.takeBox * 0.7),
+      (eased, k) => {
+        const t = EASE.inOutQuad(k);
+        box.root.position.lerpVectors(start, end, t);
+        box.root.position.y += Math.sin(Math.PI * k) * 0.08;
+        const scale = 1 - 0.4 * k;
+        box.root.scale.set(scale, scale, scale);
+      },
+      () => {
+        delete takingSlots[slot];
+        box.root.scale.set(1, 1, 1);
+        hideTableBox(slot);
+        box.mode = "hidden";
+      },
+      "inOutQuad"
     );
     return true;
   }
@@ -3096,25 +3895,34 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * golden wrapper
+   * golden wrapper (gold-wrapped chocolate BAR model; docs/16 §7)
    * ------------------------------------------------------------------ */
+
+  function goldenData() {
+    if (!data || !data.golden || typeof data.golden !== "object") return null;
+    return data.golden;
+  }
 
   function spawnGolden(state) {
     if (!built || !golden) return false;
     if (state) readState(state);
     if (golden.visible) return false;
-    const position = goldenSafePosition();
+    const record = goldenData();
+    if (!record || record.state !== "revealed") return false;
+    const position = isNum(record.x) && isNum(record.y) && isNum(record.z)
+      ? { x: record.x, y: record.y, z: record.z }
+      : goldenSafePosition();
     golden.position.set(position.x, position.y, position.z);
     goldenBaseY = position.y;
     golden.rotation.set(0, 0, 0);
     golden.scale.setScalar(1);
     golden.visible = true;
-    if (GW.world.fx) {
-      if (typeof GW.world.fx.goldenBeam === "function") {
-        try { GW.world.fx.goldenBeam(golden.position); } catch (error) { /* fx not ready */ }
-      }
-      fxBurst("goldRise", golden.position, 8, tableTop());
+    if (goldenModel && goldenModel.barMaterial && goldenModel.barMaterial.emissiveIntensity !== undefined) {
+      goldenModel.barMaterial.emissiveIntensity = 0.75;
     }
+    /* the reveal flash/motes are fired by boot via fx.goldenReveal on the
+       goldenReveal event; keep only a tiny local mote puff as a fallback */
+    if (!GW.world.fx) fxBurst("goldRise", golden.position, 8, tableTop());
     return true;
   }
 
@@ -3123,11 +3931,27 @@
   }
 
   function getGoldenState() {
+    const record = goldenData();
+    const stateName = record && typeof record.state === "string" ? record.state : "none";
+    const visible = !!(golden && golden.visible && stateName === "revealed");
     return {
-      visible: !!(golden && golden.visible),
-      active: !!(golden && golden.visible && huntGolden === 1),
-      inspecting: challenge === 3,
-      position: getGoldenPosition(),
+      visible,
+      state: stateName,
+      mode: record && typeof record.mode === "string" ? record.mode : "",
+      source: record && typeof record.source === "string" ? record.source : "",
+      position: visible ? getGoldenPosition() : null,
+      revealed: stateName === "revealed",
+      model: goldenModel
+        ? {
+            name: "gold-wrapped-bar",
+            body: goldenModel.body ? goldenModel.body.name : "",
+            ends: goldenModel.ends.map((end) => end.name),
+            glow: goldenModel.glows.length > 0,
+            glows: goldenModel.glows.map((glow) => glow.name),
+            emissive: true,
+            beam: false,
+          }
+        : null,
     };
   }
 
@@ -3151,35 +3975,46 @@
     if (!built || !golden) return false;
     const safe = goldenSafePosition();
     const position = golden.visible ? golden.position.clone() : new THREE.Vector3(safe.x, safe.y, safe.z);
-    if (GW.world.fx && typeof GW.world.fx.goldenBurst === "function") {
-      try { GW.world.fx.goldenBurst(position); } catch (error) { /* fx not ready */ }
+    const fx = GW.world.fx;
+    if (fx && typeof fx.goldenClaim === "function") {
+      try { fx.goldenClaim(position); } catch (error) { /* fx not ready */ }
+    } else if (fx && typeof fx.goldenBurst === "function") {
+      try { fx.goldenBurst(position); } catch (error) { /* tolerant legacy */ }
     }
-    clearGolden();
+    /* Hide the wrapper only: do NOT call fx.clearGolden() here or the claim
+     * flash/glow (started just above) would be cancelled in the same frame. */
+    golden.visible = false;
+    golden.position.set(0, -5, 0);
+    goldenBaseY = 0;
     return true;
   }
 
   function updateGolden(dt) {
     if (!golden || !golden.visible) return;
     const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.6);
-    golden.rotation.y += dt * 1.1;
+    /* the BAR spins inside the root; the root only bobs so its world box stays
+       bar sized (the glow sprites are kept small for the same reason) */
+    if (goldenModel && goldenModel.spin) goldenModel.spin.rotation.y += dt * 0.9;
     golden.position.y = goldenBaseY + Math.sin(elapsed * 2.2) * 0.02;
-    golden.scale.setScalar(1 + pulse * 0.06);
+    if (goldenModel && goldenModel.barMaterial && goldenModel.barMaterial.emissiveIntensity !== undefined) {
+      goldenModel.barMaterial.emissiveIntensity = 0.6 + pulse * 0.45;
+    }
     if (goldenGlow) {
       goldenGlow.material.opacity = 0.32 + pulse * 0.24;
-      const glowScale = 0.36 + pulse * 0.16;
-      goldenGlow.scale.set(glowScale, glowScale, 1);
+      goldenGlow.scale.set(0.24 + pulse * 0.02, 0.06, 1);
     }
     if (goldenHalo) {
-      goldenHalo.material.opacity = 0.06 + pulse * 0.1;
-      const haloScale = 0.8 + pulse * 0.3;
-      goldenHalo.scale.set(haloScale, haloScale, 1);
+      goldenHalo.material.opacity = 0.08 + pulse * 0.1;
+      goldenHalo.scale.set(0.3 + pulse * 0.03, 0.08, 1);
     }
   }
 
   function syncGoldenFromState() {
     if (!golden) return;
-    if (huntGolden === 1 && !golden.visible) spawnGolden(null);
-    else if (huntGolden !== 1 && golden.visible) clearGolden();
+    const record = goldenData();
+    const revealed = !!record && record.state === "revealed";
+    if (revealed && !golden.visible) spawnGolden(null);
+    else if (!revealed && golden.visible) clearGolden();
   }
 
   /* ------------------------------------------------------------------ *
@@ -3280,7 +4115,8 @@
       if (object === conveyorHatchProxy) {
         setHighlightBox({ x: CONV_HATCH.x - 0.12, y: CONV_HATCH.y, z: CONV_HATCH.z }, { x: 0.4, y: CONV_HATCH.height + 0.1, z: CONV_HATCH.width + 0.1 });
       } else {
-        setHighlightBox({ x: CONVEYOR_SPOT.x, y: tableTop() + 0.12, z: CONVEYOR_SPOT.z }, { x: CONV_DOCK.w + 0.08, y: 0.28, z: CONV_DOCK.d + 0.08 });
+        const belt = getConveyorPourPosition();
+        setHighlightBox({ x: belt.x, y: belt.y + 0.14, z: belt.z }, { x: BELT_SPAN + 0.08, y: 0.3, z: CONV_BELT.width + 0.08 });
       }
     } else if (type === "golden") {
       if (!golden || !golden.visible) return false;
@@ -3329,7 +4165,8 @@
   function setConveyorHighlight(on) {
     if (!on) return clearHighlights();
     highlightTargetKey = "conveyor";
-    setHighlightBox({ x: CONVEYOR_SPOT.x, y: tableTop() + 0.12, z: CONVEYOR_SPOT.z }, { x: CONV_DOCK.w + 0.08, y: 0.28, z: CONV_DOCK.d + 0.08 });
+    const belt = getConveyorPourPosition();
+    setHighlightBox({ x: belt.x, y: belt.y + 0.14, z: belt.z }, { x: BELT_SPAN + 0.08, y: 0.3, z: CONV_BELT.width + 0.08 });
     return true;
   }
 
@@ -3376,7 +4213,7 @@
     if (openShellMesh && openShellInstances > 0) list.push(openShellMesh);
     if (openBoxProxyMesh && openBoxProxySlots > 0) list.push(openBoxProxyMesh);
     for (let slot = 0; slot < 5; slot += 1) {
-      if (tableData[slot] && !pouring[slot] && !placingSlots[slot] && tableBoxes[slot]) list.push(tableBoxes[slot].proxy);
+      if (tableData[slot] && !pouring[slot] && !placingSlots[slot] && !takingSlots[slot] && tableBoxes[slot]) list.push(tableBoxes[slot].proxy);
     }
     for (let i = 0; i < stacks.length; i += 1) if (stackProxies[i]) list.push(stackProxies[i]);
     if (trayData.unlocked && trayGroup && trayGroup.visible) {
@@ -3386,9 +4223,10 @@
     }
     if (conveyorProxy) list.push(conveyorProxy);
     if (conveyorHatchProxy) list.push(conveyorHatchProxy);
+    /* fading empty boxes stay occluders until the 0.5 s fade removes them */
     for (let slot = 0; slot < 5; slot += 1) {
       const box = tableBoxes[slot];
-      if (box && box.body.visible && (box.mode === "empty" || box.mode === "fading")) list.push(box.body);
+      if (box && box.body.visible && box.mode === "empty") list.push(box.body);
     }
     const table = GW.world.refs ? GW.world.refs.table : null;
     if (table) list.push(table);
@@ -3397,10 +4235,62 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * QA state (docs/14 §2/§6/§7)
+   * QA state (docs/16 §9.2/§10)
    * ------------------------------------------------------------------ */
 
   const TARGET_TYPES = ["crate-pile", "crate-box", "table-box", "table-stack", "tray", "conveyor", "table", "golden", "occluder"];
+
+  function boxEmptyFadeState(slot) {
+    const fade = emptyBoxFade[slot];
+    const box = tableBoxes[slot];
+    if (!fade || (!fade.active && !fade.removed)) {
+      return { active: false, ageMs: 0, durationMs: TIMINGS.emptyBoxFade, opacity: 1, removed: false, mode: "" };
+    }
+    const total = Math.max(0.05, fade.duration);
+    const k = fade.active ? clamp(fade.age / total, 0, 1) : 1;
+    return {
+      active: !!fade.active,
+      ageMs: Math.round(fade.age * 1000),
+      durationMs: TIMINGS.emptyBoxFade,
+      opacity: +Math.max(0, 1 - k).toFixed(3),
+      removed: !!fade.removed,
+      mode: fade.mode || "",
+      visible: !!(box && box.body.visible && box.mode === "empty"),
+    };
+  }
+
+  function getTableBoxState(slot) {
+    const box = tableBoxes[slot];
+    if (!box) return null;
+    const entry = tableData[slot];
+    const lidOpen = box.lidPivot ? box.lidPivot.rotation.x : 0;
+    return {
+      slot,
+      mode: box.mode,
+      filled: !!entry,
+      chocolates: entry ? entry.chocolates : 0,
+      auto: !!(entry && entry.auto),
+      golden: !!(entry && entry.golden),
+      contents: box.contentCount,
+      contentsVisible: !!(box.chocoMesh && box.chocoMesh.visible),
+      contentsCap: CHOCO_PER_BOX,
+      contentGrid: BOX_GRID.slice(),
+      bodyVisible: !!box.body.visible,
+      lidVisible: !!box.lid.visible,
+      linerVisible: !!box.liner.visible,
+      lidOpen,
+      lidOpenDeg: +((lidOpen * 180) / Math.PI).toFixed(1),
+      bodyPivot: { x: box.bodyPivot.rotation.x, y: box.bodyPivot.rotation.y, z: box.bodyPivot.rotation.z },
+      root: { x: box.root.position.x, y: box.root.position.y, z: box.root.position.z },
+      hinge: {
+        x: TABLE_SLOTS[slot].x,
+        y: tableTop(),
+        z: TABLE_SLOTS[slot].z - BOX.d / 2,
+      },
+      opacity: box.material ? box.material.opacity : 1,
+      emptyFade: boxEmptyFadeState(slot),
+    };
+  }
 
   function getRigState() {
     const exposed = exposedIndices();
@@ -3412,24 +4302,28 @@
       stackList.push({ stackId: i, slot: stack.slot, x: stack.x, z: stack.z, seed: stack.seed, wrapped: stack.wrapped, count: stack.count });
     }
     const table = [];
+    const tableBoxList = [];
     for (let slot = 0; slot < 5; slot += 1) {
       const entry = tableData[slot];
       const stackId = stackIdOfSlot(slot);
-      if (entry) table.push({ slot, chocolates: entry.chocolates, open: false });
+      if (entry) table.push({ slot, chocolates: entry.chocolates, open: false, auto: !!entry.auto, golden: !!entry.golden });
       else if (stackId >= 0) table.push({ slot, chocolates: 0, open: false, poured: true, stackCount: stacks[stackId].count });
       else table.push({ slot, chocolates: 0, open: false, empty: true });
+      tableBoxList.push(getTableBoxState(slot));
     }
     let emptyBoxVisible = 0;
     let tableBoxesVisible = 0;
     for (let slot = 0; slot < 5; slot += 1) {
       const box = tableBoxes[slot];
       if (tableData[slot]) tableBoxesVisible += 1;
-      if (box && box.body.visible && (box.mode === "empty" || box.mode === "fading" || box.mode === "pouring")) emptyBoxVisible += 1;
+      if (box && box.body.visible && box.mode === "empty") emptyBoxVisible += 1;
     }
     const handState = getHandState();
     const conveyor = getConveyorState();
     const foilActive = scraps.reduce((sum, item) => sum + (item.active ? 1 : 0), 0);
-    const depositActive = depositState.items.reduce((sum, item) => sum + (item.active ? 1 : 0), 0);
+    const flyingActive = windowFlyStates.reduce((sum, item) => sum + (item.active ? 1 : 0), 0);
+    const boxContents = tableBoxList.reduce((sum, item) => sum + (item ? item.contents : 0), 0);
+    const autoSlot = autoUnwrapSlot();
     return {
       visibleCrates,
       instancedCrateMeshes: 1,
@@ -3444,10 +4338,13 @@
       openShellCap: OPEN_SHELL_CAP,
       openBoxCap: OPEN_BOX_CAP,
       table,
+      tableBoxes: tableBoxList,
+      emptyBoxFade: [0, 1, 2, 3, 4].map((slot) => Object.assign({ slot }, boxEmptyFadeState(slot))),
       stacks: stackList,
       stackCount: stackList.length,
       stackTotal: stackList.reduce((sum, entry) => sum + entry.count, 0),
       pouring: pouringList,
+      pourStates: [0, 1, 2, 3, 4].map((slot) => getPourState(slot)),
       pry: Object.assign({}, pryState),
       hand: handState,
       handCount: handState.total,
@@ -3455,18 +4352,56 @@
       handBoxes: hand.boxes,
       handChocolates: hand.chocolates,
       held: handState,
+      handMeshes: {
+        wrapped: {
+          name: heldChocoWrappedMesh ? heldChocoWrappedMesh.name : "",
+          count: heldChocoWrappedMesh ? heldChocoWrappedMesh.count : 0,
+          visible: !!(heldChocoWrappedMesh && heldChocoWrappedMesh.visible),
+          material: heldChocoWrappedMesh && heldChocoWrappedMesh.material ? heldChocoWrappedMesh.material.name : "",
+          geometry: { w: WRAP.w, h: WRAP.h, d: WRAP.d },
+        },
+        bare: {
+          name: heldChocoBareMesh ? heldChocoBareMesh.name : "",
+          count: heldChocoBareMesh ? heldChocoBareMesh.count : 0,
+          visible: !!(heldChocoBareMesh && heldChocoBareMesh.visible),
+          material: heldChocoBareMesh && heldChocoBareMesh.material ? heldChocoBareMesh.material.name : "",
+          geometry: { w: CHOCO.w, h: CHOCO.h, d: CHOCO.d },
+        },
+      },
+      stackMeshes: {
+        wrapped: {
+          name: stackWrappedMesh ? stackWrappedMesh.name : "",
+          count: stackWrappedShown.length,
+          capacity: STACK_VISUAL_CAP,
+          material: stackWrappedMesh && stackWrappedMesh.material ? stackWrappedMesh.material.name : "",
+          visible: !!(stackWrappedMesh && stackWrappedMesh.visible),
+          geometry: { w: WRAP.w, h: WRAP.h, d: WRAP.d },
+        },
+        bare: {
+          name: stackBareMesh ? stackBareMesh.name : "",
+          count: stackBareShown.length,
+          capacity: STACK_VISUAL_CAP,
+          material: stackBareMesh && stackBareMesh.material ? stackBareMesh.material.name : "",
+          visible: !!(stackBareMesh && stackBareMesh.visible),
+          geometry: { w: CHOCO.w, h: CHOCO.h, d: CHOCO.d },
+        },
+      },
       tray: {
         unlocked: trayData.unlocked,
         x: trayData.x,
         z: trayData.z,
         count: trayData.count,
         visible: !!(trayGroup && trayGroup.visible),
-        docked: isTrayDocked(),
         holes: Object.keys(trayHoles).length,
+        world: getTrayWorldPosition(),
+        pivotZ: trayPivot ? trayPivot.rotation.z : 0,
+        dragging: trayDragging,
       },
       trayCount: trayData.count,
       trayUnlocked: trayData.unlocked,
       trayCapacity: TRAY_CAP,
+      trayPour: getTrayPourState(),
+      trayPouring: isTrayPouring(),
       stackCapacity: STACK_CAP,
       conveyor,
       hatch: getHatchState(),
@@ -3476,18 +4411,23 @@
         stacks: stackList.length,
         tray: trayData.unlocked ? 1 : 0,
         conveyor: 2,
+        belt: conveyorProxy ? 1 : 0,
       },
       occluders: { shell: openShellInstances, emptyBox: emptyBoxVisible },
       instances: {
         closedCrates: visibleCrates,
         openShells: openShellInstances,
         openBoxes: openBoxInstances,
+        stacksWrapped: stackWrappedShown.length,
+        stacksBare: stackBareShown.length,
         stacks: stackInstances,
         tray: trayInstances,
         handBoxes: hand.boxes,
         handChocolates: Math.max(0, hand.chocolates - handHoles),
+        boxContents,
         foilScraps: foilActive,
-        depositFlying: depositActive,
+        windowFlying: flyingActive,
+        depositFlying: flyingActive,
       },
       caps: {
         closedCrates: cells.length,
@@ -3497,9 +4437,11 @@
         stackCount: STACK_MAX,
         tray: TRAY_CAP,
         hand: HAND_CAPACITY_MAX,
+        boxContents: CHOCO_PER_BOX,
+        windowFlying: WINDOW_FLY_CAP,
         visibleChocolates: VISIBLE_CHOCO_CAP,
         foilScraps: FOIL_SCRAP_CAP,
-        depositFlying: DEPOSIT_FLY_CAP,
+        depositFlying: WINDOW_FLY_CAP,
       },
       targetTypes: TARGET_TYPES.slice(),
       busy: isBusy(),
@@ -3510,6 +4452,7 @@
       challenge,
       huntGolden,
       nodes: nodes.slice(),
+      automation: { autoSlot, boxContents },
       freeSlots: (() => {
         let free = 0;
         for (let slot = 0; slot < 5; slot += 1) if (!tableData[slot] && stackIdOfSlot(slot) < 0) free += 1;
@@ -3527,16 +4470,22 @@
       stackCount: state.stackCount,
       stackBitsCap: HEAP_PER_STACK,
       heapLayers: HEAP_LAYER_LIST.slice(),
+      stackMeshes: state.stackMeshes,
+      tableBoxes: state.tableBoxes,
+      emptyBoxFade: state.emptyBoxFade,
       tray: state.tray,
+      trayPour: state.trayPour,
       conveyor: state.conveyor,
       hatch: state.hatch,
       hand: state.hand,
+      handMeshes: state.handMeshes,
       pouring: state.pouring,
       pry: state.pry,
       proxies: state.proxies,
       occluders: state.occluders,
       instances: state.instances,
       instanceCaps: state.caps,
+      golden: state.golden,
     };
   }
 
@@ -3617,7 +4566,10 @@
     updateTweens(delta);
     updateCrateFades(delta);
     updatePanels(delta);
+    /* stacks first, then the pour may draw its flying bits over them */
+    syncStackInstances();
     updatePourBoxes(delta);
+    updateTrayPour(delta);
     updateScraps(delta);
     updateGolden(delta);
     updateHighlight();
@@ -3625,7 +4577,6 @@
     updateConveyor(delta);
     if (openVisualDirty) syncOpenVisuals();
     syncTableBoxes(delta);
-    syncStackInstances();
     syncTray();
     syncGoldenFromState();
     traySpawnPulse = Math.max(0, traySpawnPulse - delta * 4);
@@ -3634,6 +4585,15 @@
   /* ------------------------------------------------------------------ *
    * reset / init
    * ------------------------------------------------------------------ */
+
+  function hideWindowFlies() {
+    for (let i = 0; i < windowFlyStates.length; i += 1) windowFlyStates[i].active = false;
+    if (windowFlyMesh) {
+      for (let i = 0; i < WINDOW_FLY_CAP; i += 1) hideInstancedSlot(windowFlyMesh, i);
+      windowFlyMesh.instanceMatrix.needsUpdate = true;
+      windowFlyMesh.visible = false;
+    }
+  }
 
   function releaseAllFlyPools() {
     for (const name of Object.keys(flyPools)) {
@@ -3647,6 +4607,7 @@
       pool.mesh.visible = false;
       pool.active = 0;
     }
+    hideWindowFlies();
   }
 
   function resetConveyor() {
@@ -3655,18 +4616,24 @@
     conveyorState.age = 0;
     conveyorState.hatchT = 0;
     conveyorState.beltOffset = 0;
-    conveyorState.depositCount = 0;
-    hatchLock = false;
-    conveyorState.depositSpawned = 0;
-    conveyorState.depositDone = 0;
+    conveyorState.transferCount = 0;
+    conveyorState.transferSpawned = 0;
+    conveyorState.transferDone = 0;
+    conveyorState.transferSource = "";
     conveyorState.onDone = null;
-    for (const item of depositState.items) item.active = false;
-    if (depositMesh) {
-      for (let i = 0; i < DEPOSIT_FLY_CAP; i += 1) hideInstancedSlot(depositMesh, i);
-      depositMesh.instanceMatrix.needsUpdate = true;
-      depositMesh.visible = false;
-    }
+    hatchLock = false;
+    autoBeltTime = 0;
+    hideWindowFlies();
     if (conveyorHatch) conveyorHatch.position.y = conveyorHatchClosedY();
+  }
+
+  function resetTrayPourState() {
+    trayPourState = {
+      active: false, phase: "idle", age: 0, count: 0, poured: 0, landed: 0,
+      from: { x: trayData.x, z: trayData.z }, startPos: null, onDone: null,
+      spawnTimer: 0, tip: 0,
+    };
+    if (trayPivot) trayPivot.rotation.z = 0;
   }
 
   function resetVisuals() {
@@ -3699,36 +4666,57 @@
       foilScrapMesh.visible = false;
     }
     resetConveyor();
+    resetTrayPourState();
     for (const key of Object.keys(trayHoles)) delete trayHoles[key];
     for (const key of Object.keys(pendingStackBits)) delete pendingStackBits[key];
     pouring = Object.create(null);
     pourStates = Object.create(null);
     placingSlots = Object.create(null);
-    slotPoured = [false, false, false, false, false];
-    emptyBoxFadeAge = [0, 0, 0, 0, 0];
-    emptyBoxFadeDone = [false, false, false, false, false];
+    takingSlots = Object.create(null);
+    emptyBoxFade = [];
     handHoles = 0;
+    handVisibleMesh = "none";
+    handPrevVisibleMesh = "none";
     trayDragging = false;
     traySpawnPulse = 0;
     for (let slot = 0; slot < 5; slot += 1) {
       const box = tableBoxes[slot];
       if (!box) continue;
+      tableBoxHingeWorld(slot, box.root.position);
+      box.root.scale.set(1, 1, 1);
+      box.bodyPivot.rotation.set(0, 0, 0);
+      box.lidPivot.rotation.set(0, 0, 0);
+      box.body.scale.set(1, 1, 1);
+      box.lid.scale.set(1, 1, 1);
+      box.liner.scale.set(1, 1, 1);
       box.body.visible = false;
       box.lid.visible = false;
+      box.liner.visible = false;
+      hideBoxContents(slot);
       box.proxy.position.set(0, -80, 0);
       box.proxy.scale.set(0.001, 0.001, 0.001);
       box.material.opacity = 1;
       box.material.transparent = false;
       box.material.depthWrite = true;
+      box.linerMaterial.opacity = 1;
+      box.linerMaterial.transparent = false;
+      box.linerMaterial.depthWrite = true;
       box.mode = "hidden";
     }
     for (const proxy of stackProxies) {
       proxy.position.set(0, -80, 0);
       proxy.scale.set(0.001, 0.001, 0.001);
     }
+    stackWrappedShown.length = 0;
+    stackBareShown.length = 0;
     if (trayGroup) {
       trayGroup.visible = false;
       trayGroup.position.set(TRAY_HOME.x, tableTop(), TRAY_HOME.z);
+    }
+    if (trayMesh) {
+      for (let i = 0; i < TRAY_CAP; i += 1) hideInstancedSlot(trayMesh, i);
+      trayMesh.instanceMatrix.needsUpdate = true;
+      trayMesh.visible = false;
     }
     clearHighlights();
     clearGolden();
@@ -3742,6 +4730,15 @@
     buildCrateColliders();
   }
 
+  function primeTableTracking() {
+    for (let slot = 0; slot < 5; slot += 1) {
+      const box = tableBoxes[slot];
+      if (!box) continue;
+      box.wasFilled = !!tableData[slot];
+    }
+    for (let slot = 0; slot < 5; slot += 1) autoPrevContents[slot] = -1;
+  }
+
   function reset(state) {
     if (!built) init(GW.world.scene || scene);
     if (!built) return false;
@@ -3750,6 +4747,7 @@
     prevPile = pile.slice();
     trayPrevCount = trayData.count;
     resetVisuals();
+    primeTableTracking();
     for (const index of openCrates) panelTossed[index] = true;
     rebuildColliders();
     crateDirty = true;
@@ -3820,9 +4818,35 @@
   }
 
   function getPileMeshes() {
+    const boxChocoMeshes = tableBoxes.map((box) => box.chocoMesh);
     return {
-      crateMesh, crateLabelMesh, openShellMesh, openBoxesMesh, openBoxProxyMesh,
-      stackedMesh, trayMesh, heldBoxMesh, heldChocoMesh,
+      crateMesh,
+      crateLabelMesh,
+      openShellMesh,
+      openBoxesMesh,
+      openBoxProxyMesh,
+      stackWrappedMesh,
+      stackBareMesh,
+      stackedMesh: stackWrappedMesh,
+      trayMesh,
+      trayTipPivot: trayPivot,
+      heldBoxMesh,
+      heldChocoWrappedMesh,
+      heldChocoBareMesh,
+      heldChocoMesh: heldChocoMesh || heldChocoWrappedMesh,
+      boxChocoMeshes,
+      tableBoxMeshes: tableBoxes.map((box) => ({
+        slot: box.slot, root: box.root, bodyPivot: box.bodyPivot, body: box.body,
+        lidPivot: box.lidPivot, lid: box.lid, liner: box.liner, chocoMesh: box.chocoMesh, proxy: box.proxy,
+      })),
+      windowFlyMesh,
+      conveyorGroup,
+      conveyorSlats,
+      conveyorHatch,
+      conveyorBeltBody,
+      conveyorGuardRails,
+      conveyorSupports,
+      golden,
     };
   }
 
@@ -3873,6 +4897,8 @@
     isSlotPouring,
     getPourState,
     placeBoxVisual,
+    takeTableBoxVisual,
+    getTableBoxState,
     pileFromInstance(instanceId) { return stackFromInstance(instanceId); },
     stackFromInstance,
     stackIdFromInstance(instanceId) {
@@ -3884,27 +4910,31 @@
     setTablePile(stackId, bits, seed) { return setStackBits(stackId, bits, seed); },
     stackWorldPosition,
     getStackMeshes,
-    /* tray / conveyor */
+    /* tray / short belt */
     getTrayObject,
     getTrayPosition,
     getTrayWorldPosition,
     setTrayPositionVisual,
-    setTrayPosition(x, z) { return setTrayPositionVisual(x, z, { release: true }); },
+    setTrayPosition(x, z) { return setTrayPositionVisual(x, z); },
+    pourTrayToWindow,
+    isTrayPouring,
+    getTrayPourState,
     isTrayDocked,
     setTrayCount() { return true; },
     getConveyorObject,
-    getConveyorPosition() { return getConveyorDockPosition(); },
-    getDockPosition() { return getConveyorDockPosition(); },
+    getConveyorPosition() { return getConveyorBeltPosition(); },
+    getDockPosition() { return getConveyorPourPosition(); },
     getConveyorZone,
+    getConveyorBeltPosition,
+    getConveyorPourPosition,
     getConveyorDockPosition,
+    getBeltPosition() { return getConveyorBeltPosition(); },
     beginConveyorDeposit,
     conveyorDepositVisual: beginConveyorDeposit,
-    beginConveyorDockVisual(options) {
-      const opts = options || {};
-      if (!trayData.unlocked) return false;
-      return setTrayPositionVisual(isNum(opts.x) ? opts.x : CONVEYOR_SPOT.x, isNum(opts.z) ? opts.z : CONVEYOR_SPOT.z, { docked: true, release: true });
-    },
-    dockTrayVisual(options) { return this.beginConveyorDockVisual(options); },
+    /* tolerant v0.7.3 dock stubs: the dock is REMOVED, never move the tray to
+     * the belt through these (the v0.7.4 flow is pourTrayToWindow) */
+    beginConveyorDockVisual: () => false,
+    dockTrayVisual: () => false,
     getConveyorState,
     getHatchState,
     setHatchOpen,
@@ -3988,8 +5018,14 @@
   Object.defineProperty(GW.world.rig, "openShellMesh", { get() { return openShellMesh; }, configurable: true });
   Object.defineProperty(GW.world.rig, "openBoxesMesh", { get() { return openBoxesMesh; }, configurable: true });
   Object.defineProperty(GW.world.rig, "openBoxProxyMesh", { get() { return openBoxProxyMesh; }, configurable: true });
-  Object.defineProperty(GW.world.rig, "stackMesh", { get() { return stackedMesh; }, configurable: true });
+  Object.defineProperty(GW.world.rig, "stackMesh", { get() { return stackWrappedMesh; }, configurable: true });
+  Object.defineProperty(GW.world.rig, "stackWrappedMesh", { get() { return stackWrappedMesh; }, configurable: true });
+  Object.defineProperty(GW.world.rig, "stackBareMesh", { get() { return stackBareMesh; }, configurable: true });
+  Object.defineProperty(GW.world.rig, "heldChocoWrappedMesh", { get() { return heldChocoWrappedMesh; }, configurable: true });
+  Object.defineProperty(GW.world.rig, "heldChocoBareMesh", { get() { return heldChocoBareMesh; }, configurable: true });
   Object.defineProperty(GW.world.rig, "trayMesh", { get() { return trayMesh; }, configurable: true });
+  Object.defineProperty(GW.world.rig, "trayGroup", { get() { return trayGroup; }, configurable: true });
   Object.defineProperty(GW.world.rig, "conveyorObject", { get() { return conveyorGroup; }, configurable: true });
   Object.defineProperty(GW.world.rig, "stackProxies", { get() { return stackProxies.slice(); }, configurable: true });
+  Object.defineProperty(GW.world.rig, "boxChocoMeshes", { get() { return tableBoxes.map((box) => box.chocoMesh); }, configurable: true });
 })();

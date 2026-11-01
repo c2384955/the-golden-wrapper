@@ -108,7 +108,7 @@
     ctx.font = "500 14px system-ui, sans-serif";
     ctx.fillText(COPY.board.hint, PAD, 80);
 
-    const headers = [COPY.board.tools, COPY.board.machines, COPY.board.detectors];
+    const headers = [COPY.board.tools, COPY.board.automation, COPY.board.detector];
     for (let c = 0; c < COLUMNS.length; c += 1) {
       const x = PAD + c * (COL_W + GAP);
       ctx.fillStyle = "#c79a55";

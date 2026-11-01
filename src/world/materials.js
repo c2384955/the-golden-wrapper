@@ -4,7 +4,7 @@
  * cylinder, cone, torus, sphere) plus textures painted at runtime with Canvas
  * 2D. There are no image files, fonts, or network requests in this layer.
  *
- * Public API (used by scene.js / objects.js / fx.js):
+ * Public API (used by scene.js / magic.js / pile.js / fx.js / board.js):
  *   materials.get(name)                 -> cached THREE material (Lambert/Basic)
  *   materials.clone(name, overrides)    -> material clone (shares the texture)
  *   materials.texture(name)             -> cached THREE.CanvasTexture
@@ -19,16 +19,21 @@
  *   materials.unitBoxEdges()            -> shared unit-box EdgesGeometry
  *   materials.disposeAll()              -> QA/teardown helper (unused in game)
  *
+ * v0.7.4 (docs/16 §2/§3/§7): the exterior beyond the east cargo portal is gone;
+ * the portal is closed by a static black gradient canopy (`hatchMask`, Canvas
+ * Basic, fully opaque) so the north window stays the ONE real view. New shell
+ * wood material names (`woodCrate` / `woodShell`) all map the procedural
+ * "woodCrate" canvas with one unified UV so open crates never show white faces;
+ * the fixed foil detector uses `detectorDial` (Canvas face) + `brass`/glass.
+ *
  * v0.7.2 window depth (archived in docs/13): the old windowNear/windowMid
  * canvas painters are gone; only the windowFar backdrop canvas + windowHaze
  * sheet are still painted here. The near/mid/far city geometry is real low-poly
  * 3D in scene.js and colours its instances through the outsideNear/outsideFar/
  * outsideGlow Basic materials.
  *
- * v0.7.3 east conveyor hatch (docs/14 §1.2): the exterior service alley reuses
- * those same unlit Basic materials (outsideNear per-instance colours, glow
- * sprite sheet, snowPoint) plus the new alleyBrick Basic material (procedural
- * brick canvas, cold tint). The rig owns the animated dock/belt/hatch leaf.
+ * Dead v0.7.2/v0.7.3 press / tear-pad / exterior-brick materials were removed in
+ * v0.7.4 after a full-source usage grep; no external assets are ever loaded.
  */
 (() => {
   const GW = window.GW;
@@ -901,68 +906,111 @@
       ctx.fillRect(0, 0, w, h);
     },
 
-    /* Stencilled work-zone decal: PRY. */
-    zonePry(ctx, w, h) {
-      ctx.clearRect(0, 0, w, h);
-      ctx.strokeStyle = "rgba(226,178,92,0.6)";
-      ctx.lineWidth = 4;
-      ctx.setLineDash([14, 10]);
-      ctx.strokeRect(8, 8, w - 16, h - 16);
-      ctx.setLineDash([]);
-      ctx.fillStyle = "rgba(226,178,92,0.55)";
-      ctx.font = "700 26px 'Segoe UI', system-ui, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("PRY ZONE", w / 2, h / 2 + 9);
-      ctx.strokeStyle = "rgba(226,178,92,0.5)";
-      ctx.lineWidth = 3;
-      for (const [cx, cy] of [[8, 8], [w - 8, 8], [8, h - 8], [w - 8, h - 8]]) {
-        ctx.beginPath();
-        ctx.moveTo(cx, cy + (cy < h / 2 ? 18 : -18));
-        ctx.lineTo(cx, cy);
-        ctx.lineTo(cx + (cx < w / 2 ? 18 : -18), cy);
-        ctx.stroke();
-      }
-    },
-
-    /* Stencilled work-zone decal: PRESS. */
-    zonePress(ctx, w, h) {
-      ctx.clearRect(0, 0, w, h);
-      ctx.strokeStyle = "rgba(216,161,58,0.6)";
-      ctx.lineWidth = 4;
-      ctx.setLineDash([14, 10]);
-      ctx.strokeRect(8, 8, w - 16, h - 16);
-      ctx.setLineDash([]);
-      ctx.fillStyle = "rgba(216,161,58,0.55)";
-      ctx.font = "700 26px 'Segoe UI', system-ui, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("PRESS", w / 2, h / 2 + 9);
-      ctx.strokeStyle = "rgba(216,161,58,0.5)";
-      ctx.lineWidth = 3;
-      for (const [cx, cy] of [[8, 8], [w - 8, 8], [8, h - 8], [w - 8, h - 8]]) {
-        ctx.beginPath();
-        ctx.moveTo(cx, cy + (cy < h / 2 ? 18 : -18));
-        ctx.lineTo(cx, cy);
-        ctx.lineTo(cx + (cx < w / 2 ? 18 : -18), cy);
-        ctx.stroke();
-      }
-    },
-
-    /* Dark leather felt mat for the tear pad: stitching, sheen, wear. */
-    felt(ctx, w, h, rng) {
-      ctx.fillStyle = "#453a2f";
+    /* v0.7.4 east-portal canopy (docs/16 §2/§3): a fully opaque near-black
+     * Canvas gradient that fills the 1.2 x 0.95 opening so the player can never
+     * see outside through the cargo hatch. No exterior geometry, no snow, no
+     * glow: the short belt and this canopy are all that exist behind the wall.
+     * The bottom edge is very slightly lighter so the belt opening still reads
+     * as a shallow recess instead of a flat black sticker. */
+    hatchMask(ctx, w, h, rng) {
+      ctx.fillStyle = "#000000";
       ctx.fillRect(0, 0, w, h);
-      splotches(ctx, w, h, rng, 26, [96, 80, 62], 6, 30, 0.18);
-      splotches(ctx, w, h, rng, 18, [24, 19, 14], 6, 30, 0.2);
-      /* saddle stitching around the edge */
-      ctx.strokeStyle = "rgba(196,170,124,0.4)";
-      ctx.lineWidth = 2;
-      ctx.setLineDash([7, 7]);
-      ctx.strokeRect(20, 20, w - 40, h - 40);
-      ctx.setLineDash([]);
-      ctx.strokeStyle = "rgba(18,14,10,0.5)";
-      ctx.lineWidth = 3;
-      ctx.strokeRect(10, 10, w - 20, h - 20);
-      grain(ctx, w, h, rng, 2600, 0.09);
+      const depth = ctx.createLinearGradient(0, 0, 0, h);
+      depth.addColorStop(0, "rgba(0,0,0,1)");
+      depth.addColorStop(0.52, "rgba(5,7,11,1)");
+      depth.addColorStop(0.84, "rgba(9,13,19,1)");
+      depth.addColorStop(1, "rgba(16,22,30,1)");
+      ctx.fillStyle = depth;
+      ctx.fillRect(0, 0, w, h);
+      /* faint cool spill along the very bottom lip where the belt enters */
+      const lip = ctx.createLinearGradient(0, h * 0.82, 0, h);
+      lip.addColorStop(0, "rgba(24,32,42,0)");
+      lip.addColorStop(1, "rgba(38,50,64,0.5)");
+      ctx.fillStyle = lip;
+      ctx.fillRect(0, h * 0.82, w, h * 0.18);
+      /* crushed-velvet grain so the plane never reads as a pure flat fill */
+      for (let i = 0; i < 90; i += 1) {
+        const x = rng() * w;
+        const y = rng() * h;
+        ctx.fillStyle = rng() > 0.5 ? "rgba(0,0,0,0.25)" : "rgba(30,38,50,0.06)";
+        ctx.fillRect(x, y, 1 + rng() * 3, 1 + rng() * 2);
+      }
+      /* soft side vignette so the opening edges stay dark */
+      const vignette = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.2, w / 2, h / 2, Math.max(w, h) * 0.72);
+      vignette.addColorStop(0, "rgba(0,0,0,0)");
+      vignette.addColorStop(1, "rgba(0,0,0,0.85)");
+      ctx.fillStyle = vignette;
+      ctx.fillRect(0, 0, w, h);
+    },
+
+    /* v0.7.4 foil detector dial face (docs/16 §7): cream face, brass ring,
+     * engraved ticks, "FOIL" legend and a search quadrant. The 3D needle,
+     * brass housing and glass dome are mesh-built in magic.js. */
+    detectorDial(ctx, w, h) {
+      const cx = w / 2;
+      const cy = h / 2;
+      const r = Math.min(w, h) * 0.46;
+      ctx.clearRect(0, 0, w, h);
+      /* brass bezel */
+      const bezel = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.35, r * 0.1, cx, cy, r);
+      bezel.addColorStop(0, "#e0b45c");
+      bezel.addColorStop(0.55, "#b9853a");
+      bezel.addColorStop(1, "#6d4a1c");
+      ctx.fillStyle = bezel;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+      /* cream face */
+      ctx.fillStyle = "#efe2c2";
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.82, 0, Math.PI * 2);
+      ctx.fill();
+      const face = ctx.createRadialGradient(cx, cy, r * 0.12, cx, cy, r * 0.82);
+      face.addColorStop(0, "rgba(255,248,226,0.95)");
+      face.addColorStop(0.75, "rgba(228,210,170,0.35)");
+      face.addColorStop(1, "rgba(168,138,92,0.45)");
+      ctx.fillStyle = face;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.82, 0, Math.PI * 2);
+      ctx.fill();
+      /* engraved tick ring */
+      ctx.strokeStyle = "rgba(58,40,18,0.9)";
+      for (let i = 0; i < 36; i += 1) {
+        const a = (i / 36) * Math.PI * 2;
+        const outer = r * 0.74;
+        const inner = i % 3 === 0 ? r * 0.58 : r * 0.66;
+        ctx.lineWidth = i % 3 === 0 ? 2.4 : 1.1;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+        ctx.lineTo(cx + Math.cos(a) * outer, cy + Math.sin(a) * outer);
+        ctx.stroke();
+      }
+      /* cardinal letters: N front, E right, S back, W left */
+      ctx.fillStyle = "rgba(58,40,18,0.95)";
+      ctx.textAlign = "center";
+      ctx.font = "700 " + Math.round(r * 0.2) + "px 'Segoe UI', system-ui, sans-serif";
+      const labels = [["N", 0], ["E", 1], ["S", 2], ["W", 3]];
+      for (const [label, quadrant] of labels) {
+        const a = -Math.PI / 2 + (quadrant * Math.PI) / 2;
+        ctx.fillText(label, cx + Math.cos(a) * r * 0.44, cy + Math.sin(a) * r * 0.44 + r * 0.07);
+      }
+      /* legend + thin inner rule */
+      ctx.fillStyle = "rgba(122,42,32,0.92)";
+      ctx.font = "700 " + Math.round(r * 0.2) + "px Georgia, 'Times New Roman', serif";
+      ctx.fillText("FOIL", cx, cy + r * 0.1);
+      ctx.fillStyle = "rgba(58,40,18,0.72)";
+      ctx.font = "600 " + Math.round(r * 0.12) + "px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText("DETECTOR", cx, cy + r * 0.3);
+      ctx.strokeStyle = "rgba(58,40,18,0.5)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.36, 0, Math.PI * 2);
+      ctx.stroke();
+      /* centre pin */
+      ctx.fillStyle = "#5a3d16";
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.05, 0, Math.PI * 2);
+      ctx.fill();
     },
 
     /* Dark rubber conveyor belt with chevron treads (u scrolls with motion). */
@@ -1098,8 +1146,8 @@
     chocolate: [256, 128],
     foil: [256, 128],
     crateLabel: [256, 128],
-    zonePry: [256, 128],
-    zonePress: [256, 128],
+    hatchMask: [128, 128],
+    detectorDial: [256, 256],
     exitSign: [128, 64],
     belt: [128, 128],
     sugarVignette: [256, 256],
@@ -1108,20 +1156,31 @@
     dust: [32, 32],
   };
 
+  /* v0.7.4: several historic caller aliases must resolve to the ONE baked
+   * "woodCrate" canvas. The rig previously asked for texture("wood") which used
+   * to be NULL (docs/16 §1 bug b: open shell showed white faces); aliasing here
+   * keeps every old/new wood caller working with a single 256x256 texture. */
+  const TEXTURE_ALIASES = {
+    wood: "woodCrate",
+    woodShell: "woodCrate",
+  };
+
   function texture(name) {
-    if (TEXTURES[name]) return TEXTURES[name];
-    const painter = painters[name];
+    const resolved = TEXTURE_ALIASES[name] || name;
+    if (TEXTURES[resolved]) return TEXTURES[resolved];
+    const painter = painters[resolved];
     if (!painter) return null;
-    const size = TEXTURE_SIZES[name] || [256, 256];
-    TEXTURES[name] = makeCanvasTexture(size[0], size[1], painter, { seed: 1000 + Object.keys(TEXTURES).length * 37 });
-    return TEXTURES[name];
+    const size = TEXTURE_SIZES[resolved] || [256, 256];
+    TEXTURES[resolved] = makeCanvasTexture(size[0], size[1], painter, { seed: 1000 + Object.keys(TEXTURES).length * 37 });
+    return TEXTURES[resolved];
   }
 
   /* One texture, many repeat values: clone shares the canvas image. */
   function repeated(name, u, v) {
-    const base = texture(name);
+    const resolved = TEXTURE_ALIASES[name] || name;
+    const base = texture(resolved);
     if (!base) return null;
-    const key = name + "@" + u + "x" + v;
+    const key = resolved + "@" + u + "x" + v;
     if (TEXTURES[key]) return TEXTURES[key];
     const clone = base.clone();
     clone.colorSpace = THREE.SRGBColorSpace;
@@ -1149,7 +1208,12 @@
     wallSide: () => lambert({ map: repeated("brick", 3, 1), color: 0xffffff }),
     floor: () => lambert({ map: repeated("concrete", 3, 2), color: 0xffffff }),
     ceiling: () => lambert({ color: 0x241d17 }),
+    /* v0.7.4 valid wood family (docs/16 §1 bug b / §2): every name resolves to
+     * the ONE procedural "woodCrate" canvas via one unified 1x1 UV, so crate
+     * bodies, open shells, lids and liners can never fall back to a NULL map. */
     wood: () => lambert({ map: repeated("woodCrate", 1, 1), color: 0xffffff }),
+    woodCrate: () => lambert({ map: repeated("woodCrate", 1, 1), color: 0xffffff }),
+    woodShell: () => lambert({ map: repeated("woodCrate", 1, 1), color: 0xffffff }),
     woodDark: () => lambert({ map: repeated("woodDark", 1, 1), color: 0xffffff }),
     woodTable: () => lambert({ map: repeated("woodTable", 2, 1), color: 0xffffff }),
     steel: () => lambert({ map: repeated("steel", 2, 1), color: 0xffffff }),
@@ -1173,7 +1237,6 @@
       }),
     boxLiner: () => lambert({ map: repeated("paper", 1, 1), color: 0x8d7a5e, emissive: 0x0a0806 }),
     padding: () => lambert({ color: 0x3a2c20 }),
-    felt: () => lambert({ map: repeated("felt", 1, 1), color: 0xffffff }),
     lampShade: () => lambert({ color: 0x2c3a3c, emissive: 0x1a1206, side: THREE.DoubleSide }),
     bulb: () => basic({ color: 0xffe3ac }),
     snow: () => basic({ color: 0xdfeaf8 }),
@@ -1196,16 +1259,13 @@
      * far/mid geometry uses scene fog; near stays crisp. */
     outsideNear: () => basic({ color: 0xffffff, fog: false }),
     outsideFar: () => basic({ color: 0xffffff, fog: true }),
-    /* v0.7.3 east-hatch exterior (docs/14 §1.2): unlit dark brick back wall of
-     * the service alley. Reuses the procedural brick canvas, cold tint, no fog
-     * so it reads crisp through the hatch like the north-window near layer. */
-    alleyBrick: () =>
-      basic({
-        map: repeated("brick", 2, 2),
-        color: 0x5c6675,
-        fog: false,
-        toneMapped: false,
-      }),
+    /* v0.7.4 east portal canopy (docs/16 §2/§3): a near-black Canvas gradient
+     * behind the short belt. It is fully opaque (opacity 1, painted alpha 1) so
+     * the exterior is never visible, but `transparent` stays true because the
+     * Canvas painter is a gradient overlay and QA reads it as a mask material.
+     * There is deliberately NO exterior geometry behind the portal any more. */
+    hatchMask: () =>
+      basic({ map: texture("hatchMask"), transparent: true, opacity: 1, depthWrite: true, toneMapped: false, fog: false }),
     outsideGlow: () =>
       basic({
         map: texture("glow"),
@@ -1238,6 +1298,24 @@
     exitSign: () => basic({ map: texture("exitSign") }),
     gold: () => basic({ color: 0xffd76a }),
     goldSoft: () => lambert({ color: 0xffc75c, emissive: 0x6b4a10, emissiveIntensity: 1 }),
+    /* v0.7.4 fixed foil detector (docs/16 §7): unlit Canvas dial face so the
+     * engraved ring stays readable under the warm work lamps, plus a faint
+     * cool glass dome that never turns opaque. The brass housing reuses the
+     * shared `brass` material from the scene palette. */
+    detectorDial: () =>
+      basic({
+        map: texture("detectorDial"),
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      }),
+    detectorGlass: () =>
+      basic({
+        color: 0xcfe4ff,
+        transparent: true,
+        opacity: 0.16,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
     poolWarm: () =>
       basic({
         map: texture("poolWarm"),
@@ -1262,22 +1340,6 @@
         transparent: true,
         depthWrite: false,
         opacity: 0.62,
-        side: THREE.DoubleSide,
-      }),
-    zonePry: () =>
-      basic({
-        map: texture("zonePry"),
-        transparent: true,
-        depthWrite: false,
-        opacity: 0.35,
-        side: THREE.DoubleSide,
-      }),
-    zonePress: () =>
-      basic({
-        map: texture("zonePress"),
-        transparent: true,
-        depthWrite: false,
-        opacity: 0.3,
         side: THREE.DoubleSide,
       }),
     glow: () => basic({ map: texture("glow"), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),

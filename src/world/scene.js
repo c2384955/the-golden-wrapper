@@ -1,63 +1,67 @@
-/* OWNER: world-scene-dev 鈥?v0.7.3 warehouse room, long work table, ONE main
- * north view window with REAL low-poly 3D outside depth, east-wall industrial
- * conveyor hatch + exterior service alley, hanging work lamps, fake light
+/* OWNER: world-scene — v0.7.4 warehouse room, 7.4 m work table, ONE main
+ * north view window with REAL low-poly outside depth, a SHORT east cargo belt
+ * through a black-canopy portal (no exterior), hanging work lamps, fake light
  * pools, camera + player spawn.
  *
- * Public API consumed by boot.js / interaction.js / objects.js / rig / fx.js /
+ * Public API consumed by boot.js / interaction.js / magic.js / rig / fx.js /
  * board.js:
  *   GW.world.scene, .camera, .renderer
- *   GW.world.colliders, .bounds                 -> walk collision (interaction-dev)
- *   GW.world.tableRect = {minX,maxX,minZ,maxZ}  -> tabletop footprint (absolute world coords)
+ *   GW.world.colliders, .bounds                 -> walk collision (interaction)
+ *   GW.world.tableRect = {minX,maxX,minZ,maxZ}  -> tabletop footprint (world coords)
  *   GW.world.tableTopY = 0.95
+ *   GW.world.tableSlots = [{x,z}, ...]          -> 5 box stations (right->left order)
  *   GW.world.spawn = {x, z, yaw, pitch}         -> player start (looking +Z)
  *   GW.world.stations = {table,tray,conveyor,pile} world-space station points
- *   GW.world.zones = {table, conveyor}          -> 2D rects (dock release tests)
- *   GW.world.conveyorZone                       -> alias of zones.conveyor (dock rect)
- *   GW.world.hatch                              -> east-wall conveyor hatch metadata
- *   GW.world.getConveyorDockPosition()          -> {x,y,z} of the table-end dock
- *   GW.world.getHatchState() / setHatchOpen(v)  -> delegate to GW.world.rig (v0.7.3)
+ *   GW.world.zones = {table, conveyor}          -> 2D rects (release tests)
+ *   GW.world.getConveyorBeltPosition()          -> {x,y,z} of the short belt centre
+ *   GW.world.getConveyorPourPosition()          -> {x,y,z} of the short belt pour point
+ *   GW.world.getConveyorZone()                  -> {minX,maxX,minZ,maxZ} short belt rect
+ *   GW.world.workTriangle / .detectorSpot / .goldenSpot -> frozen {x,z} plan points
+ *   GW.world.hatch                              -> east cargo portal metadata (+ mask)
+ *   GW.world.getHatchState() / setHatchOpen(v)  -> delegate to GW.world.rig door leaf
  *   GW.world.anchors = {techBoard, noticeBoard} -> wall planes owned by board.js
- *   GW.world.refs                              -> scene objects used by rig/objects/fx
+ *   GW.world.refs                              -> scene objects used by rig/magic/fx
  *   GW.world.isInZone(x, z, zone, margin=0)
  *   GW.world.init(renderer, state) / resize(w,h) / reset(state)
- *   GW.world.update(dt, state, events)          -> advances rig+objects+fx, renders
+ *   GW.world.update(dt, state, events)          -> advances rig+magic+fx, renders
  *   GW.world.setView(yaw, pitch) / getView()
  *   GW.world.getColliders()
+ *   GW.world.setAnimationScale(s[, ms]) / getAnimationScale()
  *   GW.world.getMeshStats()                     -> {meshes, visible, sprites, points, lines, lights, drawCalls, triangles}
  *   GW.world.getSceneQA()                       -> frozen scene facts for QA
  *
- * v0.7.3 frozen layout (docs/14 §1; v0.7.2 detail archived in docs/13):
+ * v0.7.4 frozen layout (docs/16 §2):
  *   room 15 x 10 x 5, x in [-7.5,7.5], z in [-5,5], floor y=0, ceiling y=5.
  *   +z is the "north" wall: the ONE main view window, 4.4x2.8 at (-4.2, 3.0),
  *   plus the tech board at (1.6, 2.6). -z is the "south" wall: door at x=+4.8
  *   with no glass and no transom, plus the facts/notice board at x=+6.4.
- *   Facing +z the screen-right direction is world -x, so the crate pile and the
- *   main view window are on the player's RIGHT; the east-wall conveyor hatch is
- *   on the player's LEFT. (The old v0.7.2 prose "pile/window on the left" and
- *   the old "press/tear-pad at the west end" description were wrong and are
- *   removed in v0.7.3 — the table process runs right->left, world -x -> +x.)
- *   The table runs along x: 8.4 x 1.6, centre (0.9, 0.6), top y=0.95; its rect is
- *   x in [-3.3,5.1], z in [-0.2,1.4]. Five box stations at z=0.95 with
+ *   The table runs along x: 7.4 x 1.6, centre (0.4, 0.6), top y=0.95; its rect
+ *   is x in [-3.3,4.1], z in [-0.2,1.4]. Five box stations at z=0.95 with
  *   x = -2.65, -1.60, -0.55, 0.50, 1.55 (array order = process order, rightmost
  *   station next to the pile); poured heaps sit at z=0.45 (pileOffset.z=-0.5).
- *   Tray home (3.35, 0.45); conveyor dock (4.60, 0.60); east hatch opening
- *   1.2x0.95 centred y=1.45, z=0.60 on the east wall; belt top y=0.98 from the
- *   table end (x=5.1) through the hatch to x=7.5 (rig-owned belt/dock/door).
+ *   Tray home (3.35, 0.45). The SHORT cargo belt spans x in [6.3,7.5] at
+ *   z width 0.56 (centre z=0.60), top y=0.98; its pour point is (6.9, 0.60) and
+ *   the east-wall portal opening is 1.2 (z) x 0.95 (y) centred (7.49,1.45,0.60).
+ *   The work triangle is (1.8,-0.5); the fixed foil detector stands on the
+ *   table at (2.65,0.15); the golden safe spot is (2.0,0.2). Rig (pile.js) owns
+ *   all belt slats, the animated portal door leaf and the tray; scene owns the
+ *   wall hole, the static steel frame/reveal/header, the opaque black canopy
+ *   mask and a low belt collider so the player walks around the short belt.
  *   The 50-crate pile stands on the floor against the west wall, origin
- *   (-5.505, -3.0) per docs/14 §1.1; r=0 is the front/east row, the open faces
+ *   (-5.505, -3.0) per docs/16 §2; r=0 is the front/east row, the open faces
  *   point +x, the whole pile spans x[-7.25,-5.26], z[-3.60,3.60].
  *   Spawn (0.9, 1.6, -1.9) yaw PI pitch -0.06: table in front, window and tech
  *   board on the far wall and to the right, the pile behind-right.
  *
- * East-wall industrial conveyor hatch (docs/14 §1.2): the ONE main view window
- * stays on the north wall; this east hatch is a cargo portal, NOT a second view
- * window. Scene owns the real wall opening, the static steel frame/reveal/header
- * and the exterior service alley behind it (dark brick, bins, pipes, snow, cold
- * glow — 4 draw calls, <500 triangles, no assets). The animated dock plate,
- * belt slats, hatch door leaf and their timings are rig-owned (v0.7.3 split).
+ * East cargo portal (docs/16 §2/§3): there is NO exterior behind the east wall
+ * in v0.7.4 — the old exterior kit, its brick back wall, bins, pipes, snow and
+ * glow are all removed. Behind the 1.2 x 0.95 opening there is only the short
+ * belt and a static opaque black Canvas gradient canopy (`hatchMask`) so the
+ * player can never see outside; the door leaf opens only while pouring and the
+ * north window stays the ONE real view window.
  *
  * North-window outside depth (v0.7.2 detail archived in docs/13; unchanged in
- * v0.7.3): the old near/mid per-frame Canvas parallax planes are gone. Real
+ * v0.7.4): the old near/mid per-frame Canvas parallax planes are gone. Real
  * low-poly geometry, all MeshBasic with per-instance colours:
  *   near z +6..+9   snowy roofs, chimneys, fire escape, water tank (crisp)
  *   mid  z +10..+18 26 building blocks + 48 warm window quads + smoke plumes
@@ -74,10 +78,10 @@
   const MAT = GW.world.materials;
 
   /* ------------------------------------------------------------------ *
-   * layout: frozen v0.7.3 contract values (docs/14 §1), overridden by
-   * GW.TUNING.layout once the v5 tuning file carries the same numbers (it
-   * does today). Stale v4/v3 tuning is deliberately ignored so a mid-migration
-   * build still gets the frozen 15x10 room / 8.4x1.6 table / east hatch.
+   * layout: frozen v0.7.4 contract values (docs/16 §2), overridden by
+   * GW.TUNING.layout once the v6 tuning file carries the same numbers. Stale
+   * v5 tuning is deliberately ignored so a mid-migration build still gets the
+   * frozen 15x10 room / 7.4x1.6 table / short belt / portal mask.
    * ------------------------------------------------------------------ */
 
   const TUNING = GW.TUNING || {};
@@ -86,11 +90,11 @@
   const FROZEN_LAYOUT = {
     room: { width: 15.0, depth: 10.0, height: 5.0 },
     table: {
-      length: 8.4,
+      length: 7.4,
       width: 1.6,
       topY: 0.95,
       legHeight: 0.9,
-      center: { x: 0.9, z: 0.6 },
+      center: { x: 0.4, z: 0.6 },
       boxSlots: [
         { x: -2.65, z: 0.95 },
         { x: -1.6, z: 0.95 },
@@ -99,15 +103,16 @@
         { x: 1.55, z: 0.95 },
       ],
       pileOffset: { z: -0.5 },
-      tray: { x: 3.35, z: 0.45 },
+      tray: { x: 3.35, z: 0.45, capacity: 24 },
     },
     conveyor: {
-      x: 4.6,
-      z: 0.6,
-      dock: { w: 0.9, d: 0.56 },
+      belt: { minX: 6.3, maxX: 7.5, width: 0.56, topY: 0.98 },
+      pour: { x: 6.9, z: 0.6 },
       hatch: { wall: "east", x: 7.49, y: 1.45, z: 0.6, width: 1.2, height: 0.95 },
-      belt: { minX: 5.1, maxX: 7.5, width: 0.56, topY: 0.98 },
     },
+    workTriangle: { x: 1.8, z: -0.5 },
+    detector: { x: 2.65, z: 0.15 },
+    goldenSpot: { x: 2.0, z: 0.2 },
     player: { eyeY: 1.6, speed: 3.0, radius: 0.3, boundsInset: 0.35 },
     interact: { range: 2.6, raycastEveryNFrames: 2, dragInset: 0.06 },
     hand: { baseCapacity: 1, stackBonuses: [1, 3, 5], capacityMax: 6 },
@@ -128,16 +133,20 @@
     return Number.isFinite(numeric) ? numeric : fallback;
   }
 
-  /* Only trust GW.TUNING.layout once it carries the frozen v0.7.3 room/table
-   * and the conveyor block; otherwise the frozen docs/14 values are used. */
-  const TUNING_HAS_V073 =
-    Number(TUNING.version) >= 5 &&
+  /* Only trust GW.TUNING.layout once it carries the frozen v0.7.4 room/table
+   * and the short-belt conveyor block; otherwise the frozen docs/16 values are
+   * used (stale v5 tuning still has the old long table/long belt and is ignored:
+   * the v6 conveyor block has `belt` and `pour` and drops the old x spot). */
+  const TUNING_HAS_V074 =
+    Number(TUNING.version) >= 6 &&
     !!TUNING_LAYOUT.room &&
     numberOr(TUNING_LAYOUT.room.width, 0) >= 14.9 &&
     !!TUNING_LAYOUT.table &&
-    numberOr(TUNING_LAYOUT.table.length, 0) >= 8.3 &&
-    !!TUNING_LAYOUT.conveyor;
-  const LAYOUT = TUNING_HAS_V073 ? TUNING_LAYOUT : {};
+    numberOr(TUNING_LAYOUT.table.length, 0) >= 7.3 &&
+    !!TUNING_LAYOUT.conveyor &&
+    !!TUNING_LAYOUT.conveyor.belt &&
+    Number.isFinite(Number(TUNING_LAYOUT.conveyor.x)) === false;
+  const LAYOUT = TUNING_HAS_V074 ? TUNING_LAYOUT : {};
   const FROZEN = FROZEN_LAYOUT;
 
   const LAYOUT_ROOM = LAYOUT.room || {};
@@ -179,18 +188,15 @@
     x: numberOr(LAYOUT_TRAY.x, FROZEN.table.tray.x),
     z: numberOr(LAYOUT_TRAY.z, FROZEN.table.tray.z),
   };
-  /* v0.7.3 conveyor block (docs/14 §1.2): dock on the table end, belt through
-   * the east wall hatch. The belt/dock/door meshes + animation are rig-owned;
-   * scene only needs the anchors, the wall opening and the exterior. */
+  /* v0.7.4 short cargo belt (docs/16 §2/§3): a self-supported stub belt east of
+   * the table, running x 6.3..7.5 through the east portal. The belt slats,
+   * supports, guardrails, portal door leaf and tray drop all live in the rig;
+   * scene only needs the frozen anchors, the wall opening and the opaque mask. */
   const LAYOUT_CONVEYOR = LAYOUT.conveyor || {};
-  const CONVEYOR_SPOT = {
-    x: numberOr(LAYOUT_CONVEYOR.x, FROZEN.conveyor.x),
-    z: numberOr(LAYOUT_CONVEYOR.z, FROZEN.conveyor.z),
-  };
-  const LAYOUT_DOCK = LAYOUT_CONVEYOR.dock || {};
-  const DOCK = {
-    w: numberOr(LAYOUT_DOCK.w, FROZEN.conveyor.dock.w),
-    d: numberOr(LAYOUT_DOCK.d, FROZEN.conveyor.dock.d),
+  const LAYOUT_POUR = LAYOUT_CONVEYOR.pour || {};
+  const POUR = {
+    x: numberOr(LAYOUT_POUR.x, FROZEN.conveyor.pour.x),
+    z: numberOr(LAYOUT_POUR.z, FROZEN.conveyor.pour.z),
   };
   const LAYOUT_HATCH = LAYOUT_CONVEYOR.hatch || {};
   const HATCH = {
@@ -207,6 +213,24 @@
     maxX: numberOr(LAYOUT_BELT.maxX, FROZEN.conveyor.belt.maxX),
     width: numberOr(LAYOUT_BELT.width, FROZEN.conveyor.belt.width),
     topY: numberOr(LAYOUT_BELT.topY, FROZEN.conveyor.belt.topY),
+  };
+  /* plan decision (docs/16 §2): work triangle, fixed detector and golden safe
+   * spot. Tuning v6 carries them; the frozen defaults keep the scene valid
+   * while the tuning owner lands its file. */
+  const LAYOUT_WORK = LAYOUT.workTriangle || {};
+  const WORK_TRIANGLE = {
+    x: numberOr(LAYOUT_WORK.x, FROZEN.workTriangle.x),
+    z: numberOr(LAYOUT_WORK.z, FROZEN.workTriangle.z),
+  };
+  const LAYOUT_DETECTOR = LAYOUT.detector || {};
+  const DETECTOR_SPOT = {
+    x: numberOr(LAYOUT_DETECTOR.x, FROZEN.detector.x),
+    z: numberOr(LAYOUT_DETECTOR.z, FROZEN.detector.z),
+  };
+  const LAYOUT_GOLDEN = LAYOUT.goldenSpot || {};
+  const GOLDEN_SPOT = {
+    x: numberOr(LAYOUT_GOLDEN.x, FROZEN.goldenSpot.x),
+    z: numberOr(LAYOUT_GOLDEN.z, FROZEN.goldenSpot.z),
   };
 
   const LAYOUT_PLAYER = LAYOUT.player || {};
@@ -281,21 +305,23 @@
     maxZ: TABLE_CENTER.z + TABLE.width / 2,
   };
 
-  /* v0.7.3 conveyor dock zone (docs/14 §1.2): the tray docks on the table-end
-   * rect around (4.60, 0.60), clamped to the tabletop. GW.world.rig's
-   * getConveyorZone() is canonical for interaction; this rect is the scene-side
-   * default + QA fact. */
+  /* v0.7.4 short-belt zone (docs/16 §2/§3): the tray drag clamp union and the
+   * chocolate-deposit target. GW.world.rig.getConveyorZone() is canonical for
+   * interaction; this rect is the scene-side frozen default + QA fact. */
+  const BELT_CENTER_Z = POUR.z;
   const CONVEYOR_ZONE = {
-    minX: Math.max(TABLE_RECT.minX, CONVEYOR_SPOT.x - DOCK.w / 2),
-    maxX: Math.min(TABLE_RECT.maxX, CONVEYOR_SPOT.x + DOCK.w / 2),
-    minZ: Math.max(TABLE_RECT.minZ, CONVEYOR_SPOT.z - DOCK.d / 2),
-    maxZ: Math.min(TABLE_RECT.maxZ, CONVEYOR_SPOT.z + DOCK.d / 2),
+    minX: BELT.minX,
+    maxX: BELT.maxX,
+    minZ: BELT_CENTER_Z - BELT.width / 2,
+    maxZ: BELT_CENTER_Z + BELT.width / 2,
   };
+  const BELT_POSITION = { x: POUR.x, y: BELT.topY, z: BELT_CENTER_Z };
+  const POUR_POSITION = { x: POUR.x, y: BELT.topY, z: POUR.z };
 
-  /* East-wall industrial hatch opening in world coords: the wall plane is
-   * x=+7.5; the opening is 1.2 wide along z and 0.95 tall (docs/14 §1.2).
-   * Scene owns the real hole + static frame; the animated door leaf, belt and
-   * dock plate are rig-owned. */
+  /* East-wall cargo portal opening in world coords: the wall plane is x=+7.5;
+   * the opening is 1.2 wide along z and 0.95 tall (docs/16 §2). Scene owns the
+   * real hole, the static steel frame/reveal/header and the opaque black canopy
+   * mask; the animated door leaf, belt slats and supports are rig-owned. */
   const HATCH_OPENING = {
     wallX: ROOM.width / 2,
     minX: ROOM.width / 2 - 0.08,
@@ -305,15 +331,16 @@
     minZ: HATCH.z - HATCH.width / 2,
     maxZ: HATCH.z + HATCH.width / 2,
   };
-
-  /* Small snowy service alley behind the east hatch (docs/14 §1.2): 4 draw
-   * calls / <500 triangles, Basic materials only, no assets. It is always in
-   * the scene; the rig-owned door leaf hides it while the hatch is closed. */
-  const ALLEY = {
-    backX: ROOM.width / 2 + 2.05,
-    sideInset: 1.55,
-    snowCount: 40,
-    depth: 3.4,
+  /* The black canopy mask sits just behind the wall reveal so the portal reads
+   * as a shallow recess, never as a second window. */
+  const HATCH_MASK = {
+    x: HATCH_OPENING.wallX - 0.012,
+    y: HATCH.y,
+    z: HATCH.z,
+    width: HATCH.width,
+    height: HATCH.height,
+    material: "hatchMask",
+    opaque: true,
   };
 
   const scene = new THREE.Scene();
@@ -336,7 +363,8 @@
   const stations = {
     table: { x: TABLE_CENTER.x, z: TABLE_CENTER.z },
     tray: { x: TRAY_POS.x, z: TRAY_POS.z, capacity: TRAY_CAPACITY },
-    conveyor: { x: CONVEYOR_SPOT.x, z: CONVEYOR_SPOT.z },
+    conveyor: { x: BELT_POSITION.x, z: BELT_POSITION.z, topY: BELT_POSITION.y },
+    pour: { x: POUR_POSITION.x, z: POUR_POSITION.z, topY: POUR_POSITION.y },
     pile: { x: PILE_ORIGIN.x, z: PILE_ORIGIN.z },
   };
 
@@ -345,9 +373,10 @@
     conveyor: CONVEYOR_ZONE,
   };
 
-  /* Static metadata for the east-wall conveyor hatch. The live open/closed
-   * state + the animated door leaf live in GW.world.rig (v0.7.3 split); this
-   * object is the shared anchor/QA record for scene, rig, interaction and fx. */
+  /* Static metadata for the east cargo portal. The live open/closed state and
+   * the animated door leaf live in GW.world.rig; this object is the shared
+   * anchor/QA record for scene, rig, interaction and fx. There is deliberately
+   * no exterior metadata: the portal is backed by the opaque hatch mask only. */
   const HATCH_META = {
     wall: HATCH.wall,
     wallX: HATCH_OPENING.wallX,
@@ -365,20 +394,24 @@
       minZ: HATCH_OPENING.minZ,
       maxZ: HATCH_OPENING.maxZ,
     },
-    dock: {
-      x: CONVEYOR_SPOT.x,
-      y: TABLE_TOP_Y,
-      z: CONVEYOR_SPOT.z,
-      width: DOCK.w,
-      depth: DOCK.d,
+    belt: {
+      minX: BELT.minX,
+      maxX: BELT.maxX,
+      width: BELT.width,
+      topY: BELT.topY,
+      z: BELT_CENTER_Z,
+      position: BELT_POSITION,
+      pour: POUR_POSITION,
     },
-    belt: { minX: BELT.minX, maxX: BELT.maxX, width: BELT.width, topY: BELT.topY },
+    mask: HATCH_MASK,
     zone: CONVEYOR_ZONE,
     animatedBy: "rig",
     isViewWindow: false,
+    exterior: null,
     group: null,
     frame: null,
-    alley: null,
+    housing: null,
+    maskMesh: null,
   };
 
   const refs = {
@@ -401,30 +434,22 @@
     lampGlowMaterial: null,
     lampPositions: [],
     doorPosition: { x: DOOR.x, z: -ROOM.depth / 2 + 0.06 },
-    conveyorDock: null,
     hatch: HATCH_META,
     hatchGroup: null,
     hatchFrame: null,
     hatchHousing: null,
-    outsideAlley: null,
-    alleySnow: null,
-    alleySnowBase: null,
-    alleySnowSpeed: null,
-    alleyGlow: null,
-    alleyQA: null,
+    hatchMask: null,
     ambient: null,
     key: null,
+    /* inspection presentation: v0.7.4 keeps the room at natural light while a
+     * golden wrapper is out; the golden glow is fx/magic-owned, so dim stays 1
+     * and goldenMix stays 0 (kept as QA facts for older probes). */
     inspection: { inspecting: false, goldenActive: false, dim: 1, goldenMix: 0 },
   };
 
-  /* M3 inspection presentation: warm work lights dim while a golden wrapper is
-   * on the line; the gold beam (fx) supplies the new light. Purely per-frame
-   * lerps (never a world tween) so rig.isBusy()/objects.isBusy() stay clean. */
+  /* v0.7.4: no global dimming for the golden moment (docs/16 §7/§9.5). The work
+   * lights stay exactly as they are; only fx/magic add a warm local glow. */
   const LIGHT_BASE = { ambient: 0.52, key: 1.12, fog: 0.034 };
-  const BG_NORMAL = new THREE.Color(0x0a1424);
-  const BG_GOLD = new THREE.Color(0x120c05);
-  let inspectDim = 1;
-  let goldenMix = 0;
 
   const REDUCED_MOTION =
     typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -434,6 +459,12 @@
   let elapsed = 0;
   let lastDrawCalls = 0;
   let lastTriangles = 0;
+  /* Animation clock scale: boot sets 0.35 for the 0.7 s golden slow-motion and
+   * 1 afterwards. Only the world/rig/magic/fx animation dt is scaled; input,
+   * core simulation, save and HUD keep their real-time dt. */
+  let animationScale = 1;
+  let animationScaleRestoreAt = 0;
+  let realElapsed = 0;
 
   const dummy = new THREE.Object3D();
   const colorScratch = new THREE.Color();
@@ -576,10 +607,11 @@
     back.position.set(0, ROOM.height / 2, -wallZ);
     scene.add(back);
 
-    /* East wall (+x): real industrial conveyor-hatch opening (docs/14 §1.2),
-     * 1.2 wide along z x 0.95 tall, centred (y=1.45, z=0.60). Split into four
-     * segments so the brick pattern lines up across the hole (same wallMaterial
-     * UV trick as the north main window). West wall stays a plain plane. */
+    /* East wall (+x): real cargo-portal opening (docs/16 §2), 1.2 wide along z
+     * x 0.95 tall, centred (y=1.45, z=0.60). Split into four segments so the
+     * brick pattern lines up across the hole (same wallMaterial UV trick as the
+     * north main window). Behind it: the short belt (rig) + the opaque mask
+     * (buildHatch) only. West wall stays a plain plane. */
     const hatchMinZ = HATCH_OPENING.minZ;
     const hatchMaxZ = HATCH_OPENING.maxZ;
     const hatchMinY = HATCH_OPENING.minY;
@@ -659,7 +691,7 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * long work table 8.4 x 1.6 at (0.9, 0.6), top y = 0.95
+   * short work table 7.4 x 1.6 at (0.4, 0.6), top y = 0.95 (docs/16 §2)
    * ------------------------------------------------------------------ */
 
   function buildTable() {
@@ -680,6 +712,7 @@
     refs.table = top;
 
     colliders.push({
+      kind: "table",
       minX: TABLE_RECT.minX,
       maxX: TABLE_RECT.maxX,
       minZ: TABLE_RECT.minZ,
@@ -715,6 +748,20 @@
       0.006,
       TABLE_CENTER.z
     );
+
+    /* v0.7.4 short cargo belt walk collider (docs/16 §2): the rig builds the
+     * tunnel/legs/guardrails; scene reserves the low footprint so the player
+     * walks around the belt instead of through it. The belt is short and free
+     * standing, so there is a genuine 2.2 m walking gap between the table end
+     * (x=4.1) and the belt (x=6.3). */
+    colliders.push({
+      kind: "belt",
+      minX: BELT.minX,
+      maxX: BELT.maxX,
+      minZ: CONVEYOR_ZONE.minZ,
+      maxZ: CONVEYOR_ZONE.maxZ,
+      topY: BELT.topY,
+    });
   }
 
   /* ------------------------------------------------------------------ *
@@ -1289,11 +1336,13 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * east-wall industrial conveyor hatch (docs/14 §1.2)
+   * east cargo portal (docs/16 §2/§3)
    * Scene owns the real wall opening (buildRoomShell), this static steel
-   * frame/reveal/header and the cold spill inside the room. The animated dock
-   * plate, belt slats, door leaf and their timings are rig-owned (v0.7.3
-   * split) so there is exactly one belt and one door in the build.
+   * frame/reveal/header and the opaque black canopy mask that fills the opening
+   * so there is NO exterior behind the east wall any more. The animated door
+   * leaf, short belt slats/supports and their timings are rig-owned, so there is
+   * exactly one belt and one door in the build. The portal is never a second
+   * view window.
    * ------------------------------------------------------------------ */
 
   function buildHatch() {
@@ -1368,18 +1417,30 @@
     hazard.raycast = () => {};
     hazard.userData.type = "conveyor-hatch";
 
-    /* cool spill on the wall around the hatch and on the floor in front of it */
-    addWallDecal(
+    /* v0.7.4: the opening is backed by ONE opaque black Canvas gradient mask
+     * (docs/16 §2/§3) — there is no exterior model beyond the east wall. It is
+     * a static trim plane just inside the wall reveal, so the short belt (rig)
+     * still reads in front of it and the player can never see "outside".
+     * raycast stays off: the portal pick target is the rig-owned proxy. */
+    const mask = addPlane(
       group,
-      1.9,
-      1.5,
-      MAT.clone("poolCool", { opacity: 0.42 }),
-      HATCH_OPENING.wallX - 0.012,
-      HATCH.y,
-      HATCH.z,
+      HATCH_MASK.width,
+      HATCH_MASK.height,
+      MAT.get("hatchMask"),
+      HATCH_MASK.x,
+      HATCH_MASK.y,
+      HATCH_MASK.z,
+      0,
       -Math.PI / 2
     );
-    addFloorDecal(group, 2.1, 1.5, MAT.clone("poolCool", { opacity: 0.34 }), HATCH_OPENING.wallX - 1.05, 0.007, HATCH.z);
+    mask.name = "hatchMask";
+    mask.userData.type = "hatch-mask";
+    mask.userData.kind = "hatchMask";
+    mask.renderOrder = 1;
+    mask.raycast = () => {};
+    mask.frustumCulled = false;
+    refs.hatchMask = mask;
+    HATCH_META.maskMesh = mask;
 
     scene.add(group);
     refs.hatchGroup = group;
@@ -1388,103 +1449,6 @@
     HATCH_META.group = group;
     HATCH_META.frame = frame;
     HATCH_META.housing = housing;
-  }
-
-  /* ------------------------------------------------------------------ *
-   * exterior service alley behind the east hatch (docs/14 §1.2)
-   * 4 draw calls / <500 triangles: dark brick back wall, one instanced mesh
-   * (side returns, bins, pipes, snow drift, coping), an additive cold glow and
-   * 40 falling snow points. Basic materials only, no assets, no lights.
-   * ------------------------------------------------------------------ */
-
-  function buildAlley() {
-    const group = new THREE.Group();
-    group.name = "outsideAlley";
-    group.userData.kind = "outsideAlley";
-    scene.add(group);
-    refs.outsideAlley = group;
-
-    const back = new THREE.Mesh(MAT.plane(4.8, 3.6), MAT.get("alleyBrick"));
-    back.name = "alleyBackWall";
-    back.position.set(ALLEY.backX, 1.8, HATCH.z);
-    back.rotation.y = -Math.PI / 2;
-    back.raycast = () => {};
-    back.frustumCulled = false;
-    group.add(back);
-
-    const entries = [];
-    const push = (x, y, z, sx, sy, sz, color) => entries.push({ x, y, z, sx, sy, sz, color });
-    const zIn = HATCH.z - ALLEY.sideInset;
-    const zOut = HATCH.z + ALLEY.sideInset;
-    const wallX = ROOM.width / 2;
-    /* side returns keep the alley closed from angled viewpoints */
-    push(wallX + 1.0, 1.7, zIn - 0.10, 1.9, 3.4, 0.22, 0x0a1118);
-    push(wallX + 1.0, 1.7, zOut + 0.10, 1.9, 3.4, 0.22, 0x0a1118);
-    /* snowy ground + drift against the back wall */
-    push(wallX + 1.05, 0.04, HATCH.z, 2.1, 0.08, ALLEY.sideInset * 2 + 0.4, 0x8ea3bd);
-    push(ALLEY.backX - 0.35, 0.12, HATCH.z, 0.6, 0.24, 2.4, 0xb3c6db);
-    /* skip / bin silhouettes just outside the hatch */
-    push(wallX + 1.05, 0.44, HATCH.z - 0.95, 0.64, 0.88, 0.62, 0x141d27);
-    push(wallX + 1.15, 0.37, HATCH.z - 0.28, 0.52, 0.74, 0.52, 0x1a2531);
-    push(wallX + 1.05, 0.90, HATCH.z - 0.95, 0.70, 0.06, 0.68, 0x0b1118);
-    push(wallX + 1.15, 0.76, HATCH.z - 0.28, 0.58, 0.05, 0.58, 0x0b1118);
-    /* downpipe + coping + a frozen puddle */
-    push(ALLEY.backX - 0.18, 1.7, zOut - 0.2, 0.08, 3.2, 0.08, 0x05090e);
-    push(ALLEY.backX - 0.22, 3.3, HATCH.z, 0.30, 0.10, 4.2, 0x05090e);
-    push(wallX + 1.6, 0.02, HATCH.z + 0.7, 0.9, 0.03, 0.8, 0x5d7086);
-    instanceKit(group, MAT.box(1, 1, 1), MAT.get("outsideNear"), entries, "alleyBoxes");
-
-    const glowMaterial = MAT.clone("glow", { color: 0xa9c9e8, opacity: 0.5 });
-    const glow = new THREE.Mesh(MAT.plane(1, 1), glowMaterial);
-    glow.name = "alleyGlow";
-    glow.position.set(ALLEY.backX - 0.45, 2.15, HATCH.z - 0.75);
-    glow.rotation.y = -Math.PI / 2;
-    glow.scale.set(2.4, 1.7, 1);
-    glow.renderOrder = 4;
-    glow.raycast = () => {};
-    glow.frustumCulled = false;
-    group.add(glow);
-    refs.alleyGlow = glow;
-
-    /* 40 snow points falling through the alley volume */
-    const count = ALLEY.snowCount;
-    const positions = new Float32Array(count * 3);
-    const base = new Float32Array(count * 3);
-    const speed = new Float32Array(count);
-    for (let i = 0; i < count; i += 1) {
-      const px = wallX + 0.2 + Math.random() * 1.6;
-      const py = 0.25 + Math.random() * 2.7;
-      const pz = HATCH.z - 1.35 + Math.random() * 2.7;
-      positions[i * 3] = px;
-      positions[i * 3 + 1] = py;
-      positions[i * 3 + 2] = pz;
-      base[i * 3] = px;
-      base[i * 3 + 1] = py;
-      base[i * 3 + 2] = pz;
-      speed[i] = 0.2 + Math.random() * 0.35;
-    }
-    const snowGeometry = new THREE.BufferGeometry();
-    snowGeometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-    const snow = new THREE.Points(snowGeometry, MAT.get("snowPoint"));
-    snow.name = "alleySnow";
-    snow.renderOrder = 4;
-    snow.frustumCulled = false;
-    snow.raycast = () => {};
-    snow.userData.kind = "alleySnow";
-    group.add(snow);
-    refs.alleySnow = { points: snow, base, speed };
-
-    refs.alleyQA = {
-      drawCalls: 4,
-      triangles: GEOMETRY_TRIANGLES.plane + entries.length * GEOMETRY_TRIANGLES.box + GEOMETRY_TRIANGLES.plane,
-      meshes: 4,
-      boxes: entries.length,
-      snow: count,
-      materials: ["alleyBrick", "outsideNear", "glow", "snowPoint"],
-      shadows: false,
-      postProcessing: false,
-    };
-    HATCH_META.alley = refs.alleyQA;
   }
 
   /* ------------------------------------------------------------------ *
@@ -1662,28 +1626,6 @@
     data.points.geometry.attributes.position.needsUpdate = true;
   }
 
-  /* Service-alley snow behind the east hatch (rig-owned door leaf hides it while
-   * the hatch is closed, so this runs regardless of hatch state). */
-  function updateAlleySnow(dt) {
-    const data = refs.alleySnow;
-    if (!data || REDUCED_MOTION) return;
-    const positions = data.points.geometry.attributes.position.array;
-    const base = data.base;
-    const speed = data.speed;
-    const minY = 0.2;
-    const maxY = 2.95;
-    for (let i = 0; i < speed.length; i += 1) {
-      const ix = i * 3;
-      positions[ix + 1] -= speed[i] * dt;
-      if (positions[ix + 1] < minY) {
-        positions[ix + 1] = maxY;
-        positions[ix] = base[ix] + (Math.random() - 0.5) * 0.35;
-      }
-      positions[ix] = base[ix] + Math.sin(elapsed * 0.25 + i * 0.8) * 0.12;
-    }
-    data.points.geometry.attributes.position.needsUpdate = true;
-  }
-
   function updateOutsideDepth(dt) {
     const glow = refs.outsideGlow;
     if (glow) {
@@ -1725,7 +1667,6 @@
   function updateWindow(dt) {
     updateWindowSnow(dt);
     updateOutsideSnow(dt);
-    updateAlleySnow(dt);
     updateOutsideDepth(dt);
   }
 
@@ -1740,35 +1681,25 @@
       positions.set(refs.outsideSnow.base);
       refs.outsideSnow.points.geometry.attributes.position.needsUpdate = true;
     }
-    if (refs.alleySnow) {
-      const positions = refs.alleySnow.points.geometry.attributes.position.array;
-      positions.set(refs.alleySnow.base);
-      refs.alleySnow.points.geometry.attributes.position.needsUpdate = true;
-    }
     updateOutsideDepth(0);
   }
 
-  /* Golden inspection moment: warm lights + fog dim, background takes a dark
-   * gold cast. All lerped per frame (no tweens -> world busy flags untouched). */
+  /* v0.7.4 golden presentation: the room stays at natural light (docs/16 §7 /
+   * §9.5) — no global dim, no background shift and no fog change. The warm
+   * reveal/claim glow is owned by fx and magic; this function only records the
+   * inspection QA facts for probes/tests and keeps the base light constant. */
   function updateInspection(dt, state) {
     const data = state && state.data ? state.data : null;
     const ended = !!(state && state.ended);
     const inspecting = !!(data && data.challenge === 3 && !ended);
-    const goldenActive = !!(data && data.huntGolden === 1 && !ended);
-    const targetDim = goldenActive ? 0.34 : 1;
-    inspectDim += (targetDim - inspectDim) * Math.min(1, dt * 3.0);
-    goldenMix += ((goldenActive ? 1 : 0) - goldenMix) * Math.min(1, dt * 2.6);
-    if (refs.ambient) refs.ambient.intensity = LIGHT_BASE.ambient * inspectDim;
-    if (refs.key) refs.key.intensity = LIGHT_BASE.key * inspectDim;
-    scene.background.copy(BG_NORMAL).lerp(BG_GOLD, goldenMix);
-    if (scene.fog) {
-      scene.fog.color.copy(scene.background);
-      scene.fog.density = LIGHT_BASE.fog + goldenMix * 0.03;
-    }
+    const golden = data && data.golden;
+    const goldenActive = !!(golden && golden.state === "revealed" && !ended);
+    if (refs.ambient) refs.ambient.intensity = LIGHT_BASE.ambient;
+    if (refs.key) refs.key.intensity = LIGHT_BASE.key;
     refs.inspection.inspecting = inspecting;
     refs.inspection.goldenActive = goldenActive;
-    refs.inspection.dim = Math.round(inspectDim * 1000) / 1000;
-    refs.inspection.goldenMix = Math.round(goldenMix * 1000) / 1000;
+    refs.inspection.dim = 1;
+    refs.inspection.goldenMix = 0;
   }
 
   function getInspectionVisual() {
@@ -1793,14 +1724,40 @@
     buildOutside();
     buildDoor();
     buildHatch();
-    buildAlley();
     buildLamps();
     buildDressing();
     buildLights();
     GW.world.scene = scene;
+    /* rig (manual world) -> magic (automation visuals + detector) -> fx (particles)
+     * every subsystem is idempotent so boot may call init() again safely. */
     if (GW.world.rig && typeof GW.world.rig.init === "function") GW.world.rig.init(scene);
-    if (GW.world.objects && GW.world.objects.init) GW.world.objects.init(null);
+    if (GW.world.magic && typeof GW.world.magic.init === "function") {
+      try {
+        GW.world.magic.init(scene);
+      } catch (error) {
+        /* magic is cosmetic: boot must still reach the title screen */
+      }
+    }
     if (GW.world.fx && GW.world.fx.init && !GW.world.fx.isInitialized()) GW.world.fx.init(scene);
+  }
+
+  /* Animation slow-motion clock (docs/16 §7 / §9.5). boot calls
+   * setAnimationScale(0.35) for the 0.7 s golden reveal and setAnimationScale(1)
+   * when it ends. The scale is applied ONLY to the world/rig/magic/fx update dt;
+   * input, core simulation, save and HUD keep real time. Accepts an optional
+   * durationMs so a caller can schedule the automatic restore to 1.0. */
+  function setAnimationScale(scale, durationMs) {
+    const numeric = Number(scale);
+    animationScale = Number.isFinite(numeric) ? Math.max(0, Math.min(2, numeric)) : 1;
+    animationScaleRestoreAt = 0;
+    if (Number.isFinite(Number(durationMs)) && Number(durationMs) > 0) {
+      animationScaleRestoreAt = realElapsed + Number(durationMs) / 1000;
+    }
+    return animationScale;
+  }
+
+  function getAnimationScale() {
+    return animationScale;
   }
 
   function applySpawnView() {
@@ -1882,7 +1839,12 @@
     };
   }
 
-  /* QA hook: frozen scene facts (docs/14 §1/§7, docs/13 keeps v0.7.2 detail). */
+  /* QA hook: frozen v0.7.4 scene facts (docs/16 §2/§3/§7/§10).
+   * QA consumes: 7.4 m table + rect + 5 slots + tray home; short belt
+   * x[6.3,7.5] z-width .56 top .98 + pour (6.9,0.6) + hatch (7.49,1.45,0.60,
+   * 1.2x0.95); opaque hatch mask present; NO exterior models behind the portal;
+   * work triangle (1.8,-0.5) / detector (2.65,0.15) / golden spot (2.0,0.2);
+   * table + belt colliders; main view window kept. */
   function getSceneQA() {
     const rig = GW.world.rig;
     let rigState = null;
@@ -1902,22 +1864,48 @@
             ? rigState.exposedCount
             : 0
       : 0;
+    const tableCollider = colliders.find((collider) => collider && collider.kind === "table") || null;
+    const beltCollider = colliders.find((collider) => collider && collider.kind === "belt") || null;
     return {
+      version: "v0.7.4",
       room: { width: ROOM.width, depth: ROOM.depth, height: ROOM.height },
       bounds: { minX: bounds.minX, maxX: bounds.maxX, minZ: bounds.minZ, maxZ: bounds.maxZ },
       table: {
         length: TABLE.length,
         width: TABLE.width,
         topY: TABLE_TOP_Y,
+        center: { x: TABLE_CENTER.x, z: TABLE_CENTER.z },
         rect: { minX: TABLE_RECT.minX, maxX: TABLE_RECT.maxX, minZ: TABLE_RECT.minZ, maxZ: TABLE_RECT.maxZ },
         slots: TABLE_SLOTS.map((slot) => ({ x: slot.x, z: slot.z })),
         tray: { x: TRAY_POS.x, z: TRAY_POS.z, capacity: TRAY_CAPACITY },
-        conveyor: { x: CONVEYOR_SPOT.x, z: CONVEYOR_SPOT.z },
+        conveyor: { x: POUR.x, z: POUR.z },
         pileOffset: { z: PILE_OFFSET_Z },
+        colliders: tableCollider ? 1 : 0,
       },
+      workTriangle: { x: WORK_TRIANGLE.x, z: WORK_TRIANGLE.z },
+      detectorSpot: { x: DETECTOR_SPOT.x, z: DETECTOR_SPOT.z },
+      goldenSpot: { x: GOLDEN_SPOT.x, z: GOLDEN_SPOT.z },
       spawn: { x: spawn.x, z: spawn.z, yaw: spawn.yaw, pitch: spawn.pitch },
       interact: { range: INTERACT.range },
       pileOrigin: { x: PILE_ORIGIN.x, z: PILE_ORIGIN.z },
+      /* v0.7.4 short cargo belt (docs/16 §2/§3): freestanding x 6.3..7.5. */
+      conveyor: {
+        belt: {
+          minX: BELT.minX,
+          maxX: BELT.maxX,
+          width: BELT.width,
+          topY: BELT.topY,
+          z: BELT_CENTER_Z,
+        },
+        pour: { x: POUR_POSITION.x, y: POUR_POSITION.y, z: POUR_POSITION.z },
+        position: { x: BELT_POSITION.x, y: BELT_POSITION.y, z: BELT_POSITION.z },
+        zone: {
+          minX: CONVEYOR_ZONE.minX,
+          maxX: CONVEYOR_ZONE.maxX,
+          minZ: CONVEYOR_ZONE.minZ,
+          maxZ: CONVEYOR_ZONE.maxZ,
+        },
+      },
       windows: [
         {
           id: "main",
@@ -1936,10 +1924,11 @@
         },
       ],
       door: { glassMeshes: 0, transomMeshes: 0, x: DOOR.x },
-      /* v0.7.3: ONE main view window on the north wall + ONE industrial cargo
-       * hatch on the east wall (never call the hatch a second view window). */
+      /* ONE main view window (north) + ONE cargo portal (east); the portal is
+       * never a view window and has no exterior behind it. */
       viewWindows: 1,
       industrialHatches: 1,
+      cargoPortals: 1,
       conveyorHatch: {
         wall: HATCH_META.wall,
         wallX: HATCH_META.wallX,
@@ -1958,24 +1947,41 @@
           minZ: HATCH_META.opening.minZ,
           maxZ: HATCH_META.opening.maxZ,
         },
-        dock: {
-          x: HATCH_META.dock.x,
-          y: HATCH_META.dock.y,
-          z: HATCH_META.dock.z,
-          width: HATCH_META.dock.width,
-          depth: HATCH_META.dock.depth,
-        },
         belt: {
           minX: HATCH_META.belt.minX,
           maxX: HATCH_META.belt.maxX,
           width: HATCH_META.belt.width,
           topY: HATCH_META.belt.topY,
+          z: HATCH_META.belt.z,
+          position: {
+            x: HATCH_META.belt.position.x,
+            y: HATCH_META.belt.position.y,
+            z: HATCH_META.belt.position.z,
+          },
+          pour: {
+            x: HATCH_META.belt.pour.x,
+            y: HATCH_META.belt.pour.y,
+            z: HATCH_META.belt.pour.z,
+          },
         },
         zone: {
           minX: HATCH_META.zone.minX,
           maxX: HATCH_META.zone.maxX,
           minZ: HATCH_META.zone.minZ,
           maxZ: HATCH_META.zone.maxZ,
+        },
+        mask: {
+          present: !!refs.hatchMask,
+          mesh: refs.hatchMask ? "hatchMask" : null,
+          material: HATCH_META.mask.material,
+          x: HATCH_META.mask.x,
+          y: HATCH_META.mask.y,
+          z: HATCH_META.mask.z,
+          width: HATCH_META.mask.width,
+          height: HATCH_META.mask.height,
+          opaque: true,
+          canvas: true,
+          exteriorVisible: false,
         },
         frameMeshes: refs.hatchFrame ? 1 : 0,
         frameInstances: refs.hatchFrame ? refs.hatchFrame.count : 0,
@@ -1991,7 +1997,34 @@
         doorTravelY: HATCH_META.height + 0.02,
         animatedBy: "rig",
         isViewWindow: false,
-        alley: refs.alleyQA || null,
+      },
+      /* v0.7.4 removed the old east-wall exterior entirely (docs/16 §2). */
+      exterior: {
+        present: false,
+        meshes: 0,
+        models: 0,
+        snow: 0,
+        glow: 0,
+        materials: [],
+        triangles: 0,
+        view: false,
+      },
+      colliders: {
+        count: colliders.length,
+        table: tableCollider ? 1 : 0,
+        belt: beltCollider ? 1 : 0,
+        beltZone: beltCollider
+          ? { minX: beltCollider.minX, maxX: beltCollider.maxX, minZ: beltCollider.minZ, maxZ: beltCollider.maxZ }
+          : null,
+        beltTopY: beltCollider ? beltCollider.topY : BELT.topY,
+      },
+      animationScale,
+      inspection: {
+        inspecting: refs.inspection.inspecting,
+        goldenActive: refs.inspection.goldenActive,
+        dim: refs.inspection.dim,
+        goldenMix: refs.inspection.goldenMix,
+        naturalLight: true,
       },
       anchors: {
         techBoard: {
@@ -2017,7 +2050,7 @@
           rigState && typeof rigState.instancedCrateMeshes === "number" ? rigState.instancedCrateMeshes : 0,
         cells: rigState && typeof rigState.cells === "number" ? rigState.cells : 50,
         exposed,
-        /* v0.7.1 (docs/10 搂5): multi-open crate rendering facts */
+        /* v0.7.1 (docs/10 §5): multi-open crate rendering facts */
         openCrates:
           rigState && Array.isArray(rigState.openCrates) ? rigState.openCrates.slice() : [],
         openCrateCount:
@@ -2043,12 +2076,19 @@
   GW.world.bounds = bounds;
   GW.world.tableRect = TABLE_RECT;
   GW.world.tableTopY = TABLE_TOP_Y;
+  GW.world.tableSlots = TABLE_SLOTS.map((slot) => ({ x: slot.x, z: slot.z }));
   GW.world.spawn = spawn;
   GW.world.stations = stations;
   GW.world.zones = zones;
   GW.world.conveyorZone = CONVEYOR_ZONE;
+  GW.world.conveyorBelt = BELT_POSITION;
+  GW.world.conveyorPour = POUR_POSITION;
+  GW.world.workTriangle = WORK_TRIANGLE;
+  GW.world.detectorSpot = DETECTOR_SPOT;
+  GW.world.goldenSpot = GOLDEN_SPOT;
   GW.world.hatch = HATCH_META;
   GW.world.hatchOpening = HATCH_META.opening;
+  GW.world.hatchMask = HATCH_META.mask;
   GW.world.anchors = ANCHORS;
   GW.world.refs = refs;
   GW.world.interact = INTERACT;
@@ -2056,13 +2096,47 @@
   GW.world.getMeshStats = meshStats;
   GW.world.getInspectionVisual = getInspectionVisual;
   GW.world.getSceneQA = getSceneQA;
+  GW.world.setAnimationScale = setAnimationScale;
+  GW.world.getAnimationScale = getAnimationScale;
 
-  /* v0.7.3 conveyor anchors (docs/14 §1.2). The animated dock plate, belt and
-   * hatch door leaf are rig-owned; scene exposes the shared dock position and a
-   * delegating hatch-state helper so interaction/fx have one stable entry. */
-  GW.world.getConveyorDockPosition = function getConveyorDockPosition() {
-    return { x: CONVEYOR_SPOT.x, y: TABLE_TOP_Y, z: CONVEYOR_SPOT.z };
+  /* v0.7.4 short-belt anchors (docs/16 §2/§3/§9.2). The animated belt slats,
+   * supports and portal door leaf are rig-owned; scene exposes the frozen
+   * fallbacks and delegates to the rig as soon as those live getters land, so
+   * interaction/magic only ever need one stable entry point. */
+  function rigPosition(name, fallback) {
+    const rig = GW.world.rig;
+    if (rig && typeof rig[name] === "function") {
+      try {
+        const pos = rig[name]();
+        if (pos && Number.isFinite(Number(pos.x))) {
+          return {
+            x: Number(pos.x),
+            y: Number.isFinite(Number(pos.y)) ? Number(pos.y) : fallback.y,
+            z: Number.isFinite(Number(pos.z)) ? Number(pos.z) : fallback.z,
+          };
+        }
+      } catch (error) {
+        /* fall through to the frozen scene anchor */
+      }
+    }
+    return { x: fallback.x, y: fallback.y, z: fallback.z };
+  }
+
+  GW.world.getConveyorBeltPosition = function getConveyorBeltPosition() {
+    return rigPosition("getConveyorBeltPosition", BELT_POSITION);
   };
+  GW.world.getConveyorPourPosition = function getConveyorPourPosition() {
+    return rigPosition("getConveyorPourPosition", POUR_POSITION);
+  };
+  GW.world.getConveyorZone = function getConveyorZone() {
+    return {
+      minX: CONVEYOR_ZONE.minX,
+      maxX: CONVEYOR_ZONE.maxX,
+      minZ: CONVEYOR_ZONE.minZ,
+      maxZ: CONVEYOR_ZONE.maxZ,
+    };
+  };
+
   GW.world.getHatchState = function getHatchState() {
     const rig = GW.world.rig;
     if (rig && typeof rig.getHatchState === "function") {
@@ -2137,36 +2211,53 @@
     build();
     applySpawnView();
     elapsed = 0;
-    inspectDim = 1;
-    goldenMix = 0;
+    realElapsed = 0;
+    animationScale = 1;
+    animationScaleRestoreAt = 0;
     if (refs.ambient) refs.ambient.intensity = LIGHT_BASE.ambient;
     if (refs.key) refs.key.intensity = LIGHT_BASE.key;
-    scene.background.copy(BG_NORMAL);
-    if (scene.fog) {
-      scene.fog.color.copy(BG_NORMAL);
-      scene.fog.density = LIGHT_BASE.fog;
-    }
+    if (scene.fog) scene.fog.density = LIGHT_BASE.fog;
     refs.inspection.inspecting = false;
     refs.inspection.goldenActive = false;
     refs.inspection.dim = 1;
     refs.inspection.goldenMix = 0;
     resetWindowFx();
+    if (GW.world.magic && typeof GW.world.magic.reset === "function") {
+      try {
+        GW.world.magic.reset(state);
+      } catch (error) {
+        /* magic is cosmetic */
+      }
+    }
   };
 
   GW.world.update = function update(dt, state, events) {
     build();
-    const delta = Math.max(0, Math.min(dt || 0, 0.1));
+    const realDelta = Math.max(0, Math.min(dt || 0, 0.1));
+    realElapsed += realDelta;
+    if (animationScaleRestoreAt && realElapsed >= animationScaleRestoreAt) {
+      animationScaleRestoreAt = 0;
+      animationScale = 1;
+    }
+    /* Slow-motion only stretches the animation clock handed to the world, rig,
+     * magic and fx (docs/16 §7 / §9.5); core/input/save/HUD never see it. */
+    const delta = realDelta * animationScale;
     elapsed += delta;
     updateWindow(delta);
-    updateInspection(delta, state);
+    updateInspection(realDelta, state);
     if (!REDUCED_MOTION && refs.lampGlowMaterial) {
-      refs.lampGlowMaterial.opacity =
-        (0.44 + Math.sin(elapsed * 1.9) * 0.035 + Math.sin(elapsed * 5.3) * 0.015) * (0.4 + 0.6 * inspectDim);
+      refs.lampGlowMaterial.opacity = 0.44 + Math.sin(elapsed * 1.9) * 0.035 + Math.sin(elapsed * 5.3) * 0.015;
     }
     if (GW.world.rig && typeof GW.world.rig.update === "function") {
       GW.world.rig.update(delta, state, events);
     }
-    if (GW.world.objects && GW.world.objects.update) GW.world.objects.update(delta, state, events);
+    if (GW.world.magic && typeof GW.world.magic.update === "function") {
+      try {
+        GW.world.magic.update(delta, state, events);
+      } catch (error) {
+        /* magic is cosmetic: never break the frame loop */
+      }
+    }
     if (GW.world.fx && GW.world.fx.update) GW.world.fx.update(delta, state);
     if (renderer) {
       renderer.render(scene, camera);

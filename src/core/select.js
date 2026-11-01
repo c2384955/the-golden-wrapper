@@ -1,21 +1,23 @@
-/* OWNER: rules-v073 - pure crosshair hit classification / pick policy (v0.7.3).
+/* OWNER: core-rules (rules) - pure crosshair hit classification / pick policy
+ * (v0.7.4).
  *
- * Contract docs/14 §4/§6: interaction walks the nearest-first raycast hits and
- * asks this pure module which hit wins:
+ * Contract docs/16 §7/§9.4: interaction walks the nearest-first raycast hits
+ * and asks this pure module which hit wins:
  *   - the FIRST hit that classifies as "target" is adopted;
  *   - the FIRST hit that classifies as "blocker" stops the walk (no target),
  *     EXCEPT the shell same-crate lookahead below;
  *   - "ignore" hits are skipped (stale / pouring / invalid-proxy instances).
  *
- * v0.7.3 types: crate-pile, crate-box, table-box, table-stack, tray, conveyor,
- * golden, tech-board, table, occluder. Removed: tear-pad, wrapped-chocolate,
- * press, pile-chocolate.
+ * v0.7.4 types: crate-pile, crate-box, table-box (long-hold pour), table-stack,
+ * tray, conveyor (the SHORT belt / window), golden (only while revealed),
+ * detector (the fixed desk prop: prompt-only, no left-click action), tech-board,
+ * table, occluder. Removed: tear-pad, wrapped-chocolate, press, pile-chocolate.
  *
- * Shell lookahead (docs/14 §6): when the nearest hit is the open-shell occluder
- * of crate C, and a later crate-box proxy of the SAME crate C classifies as a
- * target within the lookahead window, that box wins. Otherwise the shell keeps
- * occluding. This is the frozen fix for "right-click always picks the inner
- * crate instead of the box inside the opened crate".
+ * Shell lookahead (docs/14 §6, unchanged): when the nearest hit is the open-shell
+ * occluder of crate C, and a later crate-box proxy of the SAME crate C
+ * classifies as a target within the lookahead window, that box wins. Otherwise
+ * the shell keeps occluding. This is the frozen fix for "right-click always
+ * picks the inner crate instead of the box inside the opened crate".
  *
  * No THREE / DOM / window: hits are plain objects supplied by interaction and
  * every rig mapping is either already resolved on the hit or passed through a
@@ -27,11 +29,11 @@
  *
  * Context shape (all optional):
  *   { state, data, derived, hand, handCount, handItems, handCapacity,
- *     trayUnlocked, trayCount, trayDocked,
+ *     trayUnlocked, trayCount, golden: {state}, goldenRevealed,
  *     stackCount(stackId), stackExists(stackId), stackAt(stackId),
  *     isExposed(index), isCrateOpen(index), isSlotPouring(slot), pouring,
  *     crateIndexFromInstance(id), boxFromOpenInstance(id),
- *     stackFromInstance(id), goldenSpawned(), has(nodeId), phase }
+ *     stackFromInstance(id), detectorAvailable(), has(nodeId), phase }
  *
  * Result shape:
  *   { verdict: "target"|"blocker"|"ignore", kind: same string, target: bool,
@@ -274,11 +276,21 @@
     return false;
   }
 
-  function goldenSpawned(ctx, data) {
-    if (isObject(ctx) && typeof ctx.goldenSpawned === "function") return !!callOr(ctx.goldenSpawned, false, []);
-    if (isObject(ctx) && typeof ctx.goldenSpawned === "boolean") return ctx.goldenSpawned;
-    if (isObject(ctx) && isObject(ctx.golden) && typeof ctx.golden.spawned === "boolean") return ctx.golden.spawned;
-    if (data) return data.huntGolden === 1;
+  function goldenRevealed(ctx, data) {
+    if (isObject(ctx)) {
+      if (typeof ctx.goldenRevealed === "function") return !!callOr(ctx.goldenRevealed, false, []);
+      if (typeof ctx.goldenRevealed === "boolean") return ctx.goldenRevealed;
+      if (isObject(ctx.golden)) {
+        if (typeof ctx.golden.state === "string") return ctx.golden.state === "revealed";
+        if (typeof ctx.golden.revealed === "boolean") return ctx.golden.revealed;
+      }
+      // v0.7.3 compatibility for callers that still pass a boolean callback.
+      if (typeof ctx.goldenSpawned === "function") return !!callOr(ctx.goldenSpawned, false, []);
+      if (typeof ctx.goldenSpawned === "boolean") return ctx.goldenSpawned;
+    }
+    if (isObject(data) && isObject(data.golden) && typeof data.golden.state === "string") {
+      return data.golden.state === "revealed";
+    }
     return false;
   }
 
@@ -377,9 +389,19 @@
         if (!trayUnlocked(ctx, data)) return setIgnore(result, "locked");
         return setTarget(result, "tray");
       case "conveyor":
+        // Short belt + east window: right-click sends bare chocolates, the
+        // player never docks the tray here any more (docs/16 §3/§9.4).
         return setTarget(result, "deposit");
+      case "detector": {
+        // Fixed brass detector on the table: prompt-only target (magic owns the
+        // mesh and getDetectorHint); there is no left-click action.
+        if (isObject(ctx) && typeof ctx.detectorAvailable === "function" && !callOr(ctx.detectorAvailable, true, [])) {
+          return setIgnore(result, "locked");
+        }
+        return setTarget(result, "detector");
+      }
       case "golden": {
-        if (!goldenSpawned(ctx, data)) return setIgnore(result, "notSpawned");
+        if (!goldenRevealed(ctx, data)) return setIgnore(result, "notRevealed");
         return setTarget(result, "golden");
       }
       case "tech-board": {
@@ -503,6 +525,6 @@
     pick,
     classifyAll,
     // exposed for tests/tools; keeps the policy testable without meshes
-    helpers: { typeOf, dataOf, normalizeBits, popcount, hasBit, resolveStackId, resolveOpenBoxIndex, resolveCrateIndex },
+    helpers: { typeOf, dataOf, normalizeBits, popcount, hasBit, resolveStackId, resolveOpenBoxIndex, resolveCrateIndex, goldenRevealed },
   };
 })();

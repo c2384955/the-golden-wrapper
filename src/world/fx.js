@@ -5,24 +5,29 @@
  *   - foil       : instanced foil scraps when a wrapper is torn
  *   - glint      : instanced gold sparkle quads from the press strike
  *   - sparkle    : warm ambient sparkles on lifts / tears
- *   - goldRise   : gold motes rising out of the golden wrapper / beam (M3)
+ *   - goldRise   : gold motes rising out of the golden wrapper
  *   - dust       : one THREE.Points cloud of slow motes in the lamp light
  *   - sugar flash: camera-facing warm vignette quad (Sugar Rush trigger)
- *   - white flash: short camera-facing flash for the golden claim burst (M3)
- *   - golden beam: additive gold column for the inspection moment (M3)
+ *   - claim flash: short camera-facing warm-white flash for the golden claim
+ *
+ * v0.7.4 removes the golden inspection BEAM entirely (docs/16 §9.5) and adds:
+ *   - goldenReveal(position?)  warm soft world glow + a few gold motes
+ *   - goldenClaim(position?)   warm full-screen flash + radial particles +
+ *                              a short warm glow at the wrapper
  *
  * Public API:
  *   fx.init(scene) / fx.isInitialized()
  *   fx.update(dt, state)
  *   fx.burst(kind, position, count)     kind: 'woodchips'|'foil'|'glint'|'sparkle'|'goldRise'
  *   fx.sugarFlash()                      brief warm edge vignette (boot on sugarStart)
- *   fx.goldenBeam(position?)             raise the golden inspection beam + rising motes
- *   fx.goldenBurst(position?)            gold particle explosion + brief white flash (claim)
- *   fx.clearGolden()                     lower the beam / stop motes
- *   fx.isGoldenBeamActive()
+ *   fx.goldenReveal(position?)           warm soft glow + gold motes (reveal moment)
+ *   fx.goldenClaim(position?)            claim flash + radial particles + short glow
+ *   fx.goldenBurst(position?)            tolerant alias of goldenClaim (old caller)
+ *   fx.clearGolden()                     clear reveal/claim glows
  *   fx.setReducedMotion(bool)
  *   fx.makeShadow(width, depth, opacity)  -> flat fake-shadow plane (mesh)
  *   fx.makeLightPool(width, depth, kind)  -> additive warm/cool pool plane (mesh)
+ *   fx.getFlashState()                   -> QA facts (no beam key)
  */
 (() => {
   const GW = window.GW;
@@ -49,10 +54,14 @@
   let sugarOpacity = 0;
   let sugarVisible = false;
 
-  let goldenBeamMesh = null;
-  let goldenBeamGlow = null;
-  let goldenBeamTarget = null;
-  let goldRiseTimer = 0;
+  /* golden reveal/claim glows (no beam any more, docs/16 §9.5) */
+  let revealGlow = null;
+  let revealTarget = null;
+  let revealOpacity = 0;
+  let claimGlow = null;
+  let claimTarget = null;
+  let claimOpacity = 0;
+  let claimParticleCount = 0;
 
   let whiteFlash = null;
   let whiteFlashOpacity = 0;
@@ -418,56 +427,65 @@
     }
   }
 
-  function buildGoldenBeam() {
-    const material = new THREE.MeshBasicMaterial({
-      color: 0xffd76a,
-      transparent: true,
-      opacity: 0.16,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    });
-    const geometry = new THREE.CylinderGeometry(0.07, 0.3, 2.2, 16, 1, true);
-    goldenBeamMesh = new THREE.Mesh(geometry, material);
-    goldenBeamMesh.visible = false;
-    goldenBeamMesh.raycast = () => {};
-    goldenBeamMesh.renderOrder = 4;
-    sceneRef.add(goldenBeamMesh);
-
-    goldenBeamGlow = new THREE.Sprite(
+  function buildGoldenGlows() {
+    /* warm soft glow at the revealed wrapper (world-space sprite; fades fast) */
+    const glowTexture = MAT.texture("glow");
+    revealGlow = new THREE.Sprite(
       new THREE.SpriteMaterial({
-        map: MAT.texture("glow"),
+        map: glowTexture,
         color: 0xffd76a,
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-        opacity: 0.5,
+        opacity: 0,
       })
     );
-    goldenBeamGlow.scale.set(0.75, 0.75, 1);
-    goldenBeamGlow.visible = false;
-    goldenBeamGlow.renderOrder = 4;
-    sceneRef.add(goldenBeamGlow);
+    revealGlow.scale.set(0.9, 0.9, 1);
+    revealGlow.visible = false;
+    revealGlow.renderOrder = 4;
+    revealGlow.raycast = () => {};
+    sceneRef.add(revealGlow);
+
+    claimGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTexture,
+        color: 0xffe1a0,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        opacity: 0,
+      })
+    );
+    claimGlow.scale.set(1.8, 1.8, 1);
+    claimGlow.visible = false;
+    claimGlow.renderOrder = 5;
+    claimGlow.raycast = () => {};
+    sceneRef.add(claimGlow);
   }
 
-  function updateGoldenBeam(dt) {
-    if (!goldenBeamMesh) return;
-    if (!goldenBeamMesh.visible) return;
-    goldenBeamMesh.rotation.y += dt * 0.8;
-    goldenBeamMesh.material.opacity = 0.055 + Math.sin(elapsed * 3.4) * 0.02;
-    if (goldenBeamGlow) {
-      goldenBeamGlow.material.opacity = 0.4 + Math.sin(elapsed * 4.2) * 0.12;
-      goldenBeamGlow.position.y = (goldenBeamTarget ? goldenBeamTarget.y : 0.95) + 0.08 + Math.sin(elapsed * 2.6) * 0.02;
-    }
-    /* gentle stream of rising gold motes out of the wrapper while the beam is up */
-    if (goldenBeamTarget && !reducedMotion) {
-      goldRiseTimer += dt;
-      if (goldRiseTimer > 0.17) {
-        goldRiseTimer = 0;
-        burst("goldRise", goldenBeamTarget, 1);
+  function updateGoldenGlows(dt) {
+    if (revealGlow) {
+      if (revealOpacity > 0) {
+        revealOpacity = Math.max(0, revealOpacity - dt * 0.9);
+        revealGlow.material.opacity = revealOpacity * 0.55;
+        revealGlow.visible = revealOpacity > 0;
+        const pulse = 0.85 + Math.sin(elapsed * 3.1) * 0.08;
+        revealGlow.scale.set(pulse, pulse, 1);
+      } else if (revealGlow.visible) {
+        revealGlow.visible = false;
       }
     }
-    if (!goldenVisibleFromWorld()) clearGolden();
+    if (claimGlow) {
+      if (claimOpacity > 0) {
+        claimOpacity = Math.max(0, claimOpacity - dt * 1.6);
+        claimGlow.material.opacity = claimOpacity * 0.8;
+        claimGlow.visible = claimOpacity > 0;
+        const grow = 0.9 + (1 - claimOpacity) * 1.6;
+        claimGlow.scale.set(grow * 1.4, grow * 1.4, 1);
+      } else if (claimGlow.visible) {
+        claimGlow.visible = false;
+      }
+    }
   }
 
   /* The golden wrapper manual visual is owned by GW.world.rig in v0.7; keep the
@@ -479,7 +497,10 @@
   }
 
   function goldenTargetPoint(position) {
-    if (position) return position;
+    /* boot passes a plain {x,y,z} event payload, interaction/rig pass Vector3 */
+    if (position && typeof position.x === "number" && typeof position.y === "number" && typeof position.z === "number") {
+      return typeof position.clone === "function" ? position : new THREE.Vector3(position.x, position.y, position.z);
+    }
     const rig = GW.world && GW.world.rig;
     if (rig && typeof rig.getGoldenPosition === "function") {
       try {
@@ -574,7 +595,7 @@
     buildDust();
     buildSugarQuad();
     buildWhiteFlash();
-    buildGoldenBeam();
+    buildGoldenGlows();
   }
 
   function update(dt, state) {
@@ -584,7 +605,7 @@
     updateDust(dt);
     updateSugarQuad(dt);
     updateWhiteFlash(dt);
-    updateGoldenBeam(dt);
+    updateGoldenGlows(dt);
     if (whiteFlash && whiteFlash.visible && GW.world.camera) {
       const camera = GW.world.camera;
       const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
@@ -607,45 +628,63 @@
     }
   }
 
-  function goldenBeam(position) {
-    if (!initialized || !goldenBeamMesh) return;
-    const target = goldenTargetPoint(position);
-    goldenBeamTarget = target.clone();
-    goldRiseTimer = 0;
-    goldenBeamMesh.position.set(target.x, target.y + 1.3, target.z);
-    goldenBeamMesh.visible = true;
-    if (goldenBeamGlow) {
-      goldenBeamGlow.position.set(target.x, target.y + 0.14, target.z);
-      goldenBeamGlow.visible = true;
-    }
-    if (!reducedMotion) burst("goldRise", target, 6);
-  }
-
-  function goldenBurst(position) {
+  /* docs/16 §7/§9.5: reveal = warm soft glow + a few gold motes, no beam. */
+  function goldenReveal(position) {
     if (!initialized) return false;
     const target = goldenTargetPoint(position);
-    burst("glint", target, reducedMotion ? 12 : 26);
-    burst("foil", target, 12);
-    burst("sparkle", target, 10);
-    burst("goldRise", target, reducedMotion ? 10 : 20);
+    revealTarget = target.clone();
+    revealOpacity = reducedMotion ? 0.6 : 1;
+    if (revealGlow) {
+      revealGlow.position.set(target.x, target.y + 0.04, target.z);
+      revealGlow.visible = true;
+      revealGlow.material.opacity = revealOpacity * 0.55;
+    }
+    burst("goldRise", target, reducedMotion ? 4 : 8);
+    burst("sparkle", target, reducedMotion ? 3 : 5);
+    return true;
+  }
+
+  /* docs/16 §7: claim = warm full-screen flash + radial particles + short glow.
+   * Replaces the removed golden beam moment. */
+  function goldenClaim(position) {
+    if (!initialized) return false;
+    const target = goldenTargetPoint(position);
+    claimTarget = target.clone();
+    claimParticleCount = reducedMotion ? 18 : 36;
+    burst("glint", target, reducedMotion ? 10 : 22);
+    burst("foil", target, reducedMotion ? 6 : 12);
+    burst("sparkle", target, reducedMotion ? 6 : 10);
+    burst("goldRise", target, reducedMotion ? 8 : 18);
     whiteFlashOpacity = 0.62;
     if (whiteFlash) {
       whiteFlash.visible = true;
       whiteFlash.material.opacity = 0.62;
     }
-    clearGolden();
+    claimOpacity = 1;
+    if (claimGlow) {
+      claimGlow.position.set(target.x, target.y + 0.05, target.z);
+      claimGlow.visible = true;
+      claimGlow.material.opacity = 0.8;
+    }
+    /* the reveal glow hands over to the claim glow */
+    revealOpacity = 0;
+    if (revealGlow) revealGlow.visible = false;
     return true;
   }
 
-  function clearGolden() {
-    if (goldenBeamMesh) goldenBeamMesh.visible = false;
-    if (goldenBeamGlow) goldenBeamGlow.visible = false;
-    goldenBeamTarget = null;
-    goldRiseTimer = 0;
+  /* tolerant alias: older callers use goldenBurst for the claim moment */
+  function goldenBurst(position) {
+    return goldenClaim(position);
   }
 
-  function isGoldenBeamActive() {
-    return !!(goldenBeamMesh && goldenBeamMesh.visible);
+  function clearGolden() {
+    revealTarget = null;
+    revealOpacity = 0;
+    claimTarget = null;
+    claimOpacity = 0;
+    claimParticleCount = 0;
+    if (revealGlow) revealGlow.visible = false;
+    if (claimGlow) claimGlow.visible = false;
   }
 
   function setReducedMotion(value) {
@@ -660,17 +699,29 @@
     update,
     burst,
     sugarFlash,
-    goldenBeam,
+    goldenReveal,
+    goldenClaim,
     goldenBurst,
     clearGolden,
-    isGoldenBeamActive,
     getFlashState() {
       return {
         sugarOpacity: +sugarOpacity.toFixed(3),
         sugarVisible,
         whiteFlashOpacity: +whiteFlashOpacity.toFixed(3),
         whiteVisible: !!(whiteFlash && whiteFlash.visible),
-        goldenBeam: isGoldenBeamActive(),
+        goldenReveal: {
+          active: !!(revealGlow && revealGlow.visible),
+          opacity: +revealOpacity.toFixed(3),
+          position: revealTarget ? { x: revealTarget.x, y: revealTarget.y, z: revealTarget.z } : null,
+        },
+        goldenClaim: {
+          active: !!(claimGlow && claimGlow.visible),
+          opacity: +claimOpacity.toFixed(3),
+          flash: whiteFlashOpacity > 0,
+          particles: claimParticleCount,
+          position: claimTarget ? { x: claimTarget.x, y: claimTarget.y, z: claimTarget.z } : null,
+        },
+        claimGlow: claimOpacity > 0,
       };
     },
     setReducedMotion,

@@ -1,6 +1,6 @@
 # Prompt Log — The Golden Wrapper
 
-版本：v0.7.4 实现中 · 2026-11-01 · 手工修改/真人测试待办
+版本：v0.7.4 代码/静态完成 · 2026-11-01 · 手工修改/真人测试待办
 
 作业要求：至少 **8 条** prompt，含至少 **2 次**改进示例。评分表 Excellent 档要求 **3+ 次迭代**，所以我们按 **10–12 条、3 条迭代（R1–R3）** 准备，另记 **≥2 条手工修改（M1–M2）**。
 
@@ -54,8 +54,10 @@
 
 | 31 | 需求变更/实现 | 10-31 | 用户 → DeepSeek Harness Lead（9 点验收 + 追加） | "1.以窗户为前方，板条箱堆为右方，桌子从右到左按流程顺序… 2.巧克力回收处重新建模，用一个通向仓库外的传送带窗口… 3.两个托盘只留下回收的那个，放进科技树，初始不解锁托盘… 4.右键拿起/放下，长按左键读条拆巧克力… 5.托盘/桌面巧克力可以堆叠… 6.科技树工具只留托盘和手容量，Stack I–III +1/+3/+5 7.桌面任意位置拿放，拖拽只用于托盘 8.优化选中箱子 9.不确定可以问" 追加："撬棍保留；没撬棍多点几下、有撬棍一下开；其它工具和功能移除。" | Lead 只读重读文档/源码，确认箱堆本来就在面向主窗的屏幕右侧（旧文档左右写反）；与用户确认布局/托盘经济/手堆叠/传送带；按右→左重排桌面、东墙舱口、单托盘、右键拿放+700ms 读条、10×6 堆、撬棍 1/4 下、放大拾取代理、save v5、14 节点/C2 156；真实门禁 core 523/0、select 113/0、interaction 69/69、static 32/0、balance 1000×3 PASS；发现 156 成本下 normal≈5:16 超出 3–5 分钟，用户选择保留 156/接受 5:20。 | 接受 9 点与撬棍追加；不启动浏览器、不打 tag；保留原 3–5 分钟目标未达成的真实记录。 | build 1,234,597 B / `bf41db00…`；Chrome/Edge 运行验收 HELD；真人 5 局/教室 fps/M4/M1-M2 仍未做。 |
 | 32 | 需求变更/计划 | 11-01 | 用户 → DeepSeek Harness Lead | 本轮 v0.7.4 任务提示词（原文见 [docs/15](15-next-conversation-prompt-v0.7.4.md)）："2 糖纸经济、魔法自动化、探测器通关、短传送带窗口、箱子与手部修复……先只读探索并给可执行计划，用户批准后再改代码……不 tag、不伪造人工项。" | Lead 只读探索 docs/14/03/02/06/13、src 全部、tools 全门禁；用 Node + 真实 three.js 探针复现：手部裸态仍用 wrapped 网格/贴图、开壳 `repeated("wood")=null` 导致无贴图白面/灰切边、label 晃动不同步、巧克力箱只有 body+lid 且倒箱分离、空箱等堆空才淡出、右键直接倒箱；同时确认旧 autoRates/1:1/save v5/8.4 m 桌/东墙巷道位置；给出 v0.7.4 计划（2 FOIL、11 节点、save v6、自动状态机、探测器/最后一箱、7.4 m 桌+短带、测试/平衡/写作用域/工期）。 | 用户批准计划；接受先写合同 docs/16 再分配 Agent Teams；浏览器验收仍 HELD，人工项留白。 | 建 docs/16、标 docs/14 历史、更新 prompt log；开始 core/world/interaction/qa 并行实现。 |
+| 33 | 分工/实施 | 11-01 | DeepSeek Harness Lead → core-rules / auto-rules / scene-vis / rig-vis / interaction-dev / qa-dev | 六条共享任务（task-1/2/3/4/5/6，完整 description 在 task board；均指向 docs/16 冻结合同）：tuning v6/state v6/save v6/challenges/select + core_test/select_test；golden/automation/economy + automation_test/balance_sim；7.4 m/短带/黑蒙版/无 alley/magic/探测器；手/壳/label/巧克力箱/空箱/托盘倾倒/金券模型/fx；长按倒箱/右键拿回/托盘带/探测器/慢动作/HUD；scene_probe/interaction_test/e2e static。Lead 先冻结 API/事件/写作用域，组员不 commit、不写 game/docs。 | 六个 owner 在互不重叠文件上交付；Lead 多次 review 接口（golden 标记迁移、onPick/onPlaceChocolates 顺序、onCrateOpened、auto 输出优先级、drawer 的 autoFlyMs 等）并修复真实跨模块 bug；构建初期超出 1.25 MB，Lead 停下给用户 1,400,035 B 数据与选项，用户选择**不压缩、预算提高到 1.40 MB**。 | 接受用户预算决定；修改 build/check/e2e/文档预算到 1,400,000 B；不改冻结成本、不 gzip。 | 最终 build 1,396,815 B；继续全门禁与文档。 |
+| 34 | 测试/平衡 | 11-01 | DeepSeek Harness Lead（无浏览器） | 用户要求"详细调试、逐项对齐、真实验证、不伪造"；本轮不启动浏览器。 | Lead 独立复跑最终 build（`d48e52b9…`，1,396,815 B）：check_copy OK；core **634/0**；select **134/0**；automation **339/0**；interaction **132/132**；scene_probe **232/232**；e2e static **37/0/0**；`node --check`/`py_compile` 干净。balance 1000×3：normal p50 3:46.1/p95 3:47.3、slow 5:20.4/5:22.4、fast 3:03.0/3:03.9、100% 完成；全清 slow 2.93 h/normal 2.91 h/fast 2.89 h（2.8–3.3 h 内）；**4–6 分钟 band 未达成**；policy 敏感度 tray-min normal 4:05/fast 3:17。 | 接受真实数据；不把 lower-bound 3:46 写成 4–6 分钟达标；不 tag、不声称浏览器/真人验收；记录已知限制。 | Chrome/Edge、真人 5 局、教室 fps、M4、M1/M2 手工修改仍 HELD/未做；下轮再决定平衡/验收。 |
 
-**v0.7.4 状态说明**：第 32 条为本轮真实计划记录；实现结果待各 Agent Teams 交付后补真实门禁数字，**Chrome/Edge 运行验收 HELD**，不预填 PASS 数字；M1/M2 手工修改仍未发生。
+**v0.7.4 状态说明**：第 32–34 条为本轮真实记录；最终 build 1,396,815 B / `d48e52b9…`；浏览器无关门禁全绿，但 **4–6 分钟 band 未达成（lower-bound 3:46/3:03）**，**Chrome/Edge 运行验收 HELD**，M1/M2 手工修改仍未发生（保持“待用户手改”）。
 
 阶段取值建议：`垂直切片` / `交互` / `手感` / `数值` / `内容` / `修复` / `测试` / `需求变更` / `需求确认` / `设计/决策` / `诊断` / `分工`。
 

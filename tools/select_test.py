@@ -1,27 +1,32 @@
 #!/usr/bin/env python3
-"""Pure selection policy test runner for THE GOLDEN WRAPPER (v0.7.3).
+"""Pure selection policy test runner for THE GOLDEN WRAPPER (v0.7.4).
 
 Standard library only on the Python side: it scans `src/core/select.js` for the
-forbidden browser dependencies and the v0.7.3 contract markers, then writes a
+forbidden browser dependencies and the v0.7.4 contract markers, then writes a
 small Node harness to `.tmp/select_test/run.js` and runs it against the real
-`src/core/select.js` (plus the v5 state factories for a few fallback cases).
+`src/core/select.js` (plus the v6 state factories for a few fallback cases).
 
-Coverage (docs/14 §4/§6):
+Coverage (docs/16 §7/§9.4):
   * select API shape: classify/pick/classifyAll, verdict constants, lookahead
-  * new hit types: table-stack, conveyor; kept: crate-pile, crate-box,
-    table-box, tray, golden, tech-board, table, occluder
-  * removed types: tear-pad, wrapped-chocolate, press, pile-chocolate
-  * classify targets: exposed crate, open-crate box, closed table box,
-    table stack, unlocked tray, conveyor, spawned golden, tech board, table
-    with held items
+  * kept hit types: crate-pile, crate-box, table-box (long-hold pour),
+    table-stack, tray, conveyor (the SHORT belt / window), golden (only while
+    revealed), tech-board, table, occluder
+  * new v0.7.4 type: detector (fixed brass prop on the table, prompt-only, no
+    left-click action)
+  * removed types stay ignored: tear-pad, wrapped-chocolate, press,
+    pile-chocolate
+  * classify targets: exposed crate, open-crate box, closed table box ->
+    "pour", table stack, unlocked tray, short belt -> "deposit", revealed
+    golden -> "golden", detector -> "detector", tech board, table with items
   * classify blockers: hidden/open/empty crate, bad crate mappings, closed
     crate boxes, empty table slots/boxes, table without held items, occluders
   * classify ignores: unknown type, stale/empty/pouring stacks, locked tray,
-    unspawned golden, null hits
+    hidden/pending/claimed golden (and the old huntGolden field is NOT a golden
+    source any more), locked detector proxies, null hits
   * pick order: first target wins, first blocker stops, ignores are skipped
-  * shell same-crate lookahead: a shell hit does not stop the walk while a
-    crate-box proxy of the SAME crate classifies as a target within the
-    lookahead window; otherwise the shell keeps occluding
+  * shell same-crate lookahead (frozen v0.7.3 rule): a shell hit does not stop
+    the walk while a crate-box proxy of the SAME crate classifies as a target
+    within the lookahead window; otherwise the shell keeps occluding
   * instance mappings: crateIndexFromInstance / boxFromOpenInstance /
     stackFromInstance (hit fields win over callbacks)
   * context callbacks and bare-data fallbacks; policy never mutates the hits
@@ -55,6 +60,25 @@ FORBIDDEN_SELECT = (
     (r"\brequire\s*\(", "require"),
 )
 
+REQUIRED_MARKERS = (
+    "classify",
+    "pick",
+    "classifyAll",
+    "SHELL_LOOKAHEAD",
+    "shellLookaheadIndex",
+    '"table-stack"',
+    '"table-box"',
+    '"crate-box"',
+    '"conveyor"',
+    '"detector"',
+    '"tray"',
+    '"occluder"',
+    "goldenRevealed",
+)
+
+REMOVED_TYPES = ('"tear-pad"', '"wrapped-chocolate"', '"press"', '"pile-chocolate"')
+REMOVED_V073 = ("trayDocked", "recycleTray", "conveyorDock", "huntGolden")
+
 
 def strip_source_comments(text: str) -> str:
     without_blocks = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
@@ -72,22 +96,15 @@ def build_scan_checks() -> list[tuple]:
     for pattern, label in FORBIDDEN_SELECT:
         hit = re.search(pattern, scan)
         checks.append((f"select.js has no {label}", hit is None, hit.group(0) if hit else ""))
-    for marker in (
-        "classify",
-        "pick",
-        "classifyAll",
-        "SHELL_LOOKAHEAD",
-        "shellLookaheadIndex",
-        '"table-stack"',
-        '"conveyor"',
-        '"tray"',
-        '"occluder"',
-        '"crate-box"',
-        '"table-box"',
-    ):
+    for marker in REQUIRED_MARKERS:
         checks.append((f"select.js exposes {marker}", marker in scan, ""))
-    for gone in ('"tear-pad"', '"wrapped-chocolate"', '"press"', '"pile-chocolate"'):
-        checks.append((f"select.js removed v0.7.2 type {gone}", gone not in scan, ""))
+    checks.append(("select.js golden hit needs state revealed", 'state === "revealed"' in scan))
+    checks.append(("select.js table-box action is pour", 'setTarget(result, "pour")' in scan))
+    checks.append(("select.js detector action", 'setTarget(result, "detector")' in scan))
+    for gone in REMOVED_TYPES:
+        checks.append((f"select.js removed v0.7.2 type {gone}", gone not in scan))
+    for stale in REMOVED_V073:
+        checks.append((f"select.js has no v0.7.3 {stale}", stale not in scan))
     return checks
 
 
@@ -101,7 +118,9 @@ const CORE = path.join(ROOT, 'src', 'core');
 const TUNING = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'tuning.json'), 'utf8'));
 const COPY = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'copy.json'), 'utf8'));
 globalThis.GW = { TUNING: TUNING, COPY: COPY };
-for (const name of ['state.js', 'economy.js', 'challenges.js', 'hunt.js', 'save.js', 'select.js']) {
+// Only the pure state factory + policy are needed here; golden/automation stay
+// detached so this suite is deterministic while they are being integrated.
+for (const name of ['state.js', 'challenges.js', 'save.js', 'select.js']) {
   vm.runInThisContext(fs.readFileSync(path.join(CORE, name), 'utf8'), { filename: 'src/core/' + name });
 }
 const core = GW.core;
@@ -134,28 +153,28 @@ function eq(name, actual, expected) {
 function verdictOf(result) {
   return result && typeof result === 'object' ? result.verdict || result.kind : result;
 }
-function classifyVerdict(h, ctx) { return verdictOf(select.classify(h, ctx)); }
-function hit(type, extra) { return Object.assign({ type: type }, extra || {}); }
+function verify(hit, ctx) { return select.classify(hit, ctx); }
 function expectTarget(name, h, ctx) {
-  const result = select.classify(h, ctx);
+  const result = verify(h, ctx);
   check(name, result.verdict === TARGET, result);
   return result;
 }
 function expectBlocker(name, h, ctx) {
-  const result = select.classify(h, ctx);
+  const result = verify(h, ctx);
   check(name, result.verdict === BLOCKER, result);
   return result;
 }
 function expectIgnore(name, h, ctx) {
-  const result = select.classify(h, ctx);
+  const result = verify(h, ctx);
   check(name, result.verdict === IGNORE, result);
   return result;
 }
 function requireReason(name, result, reason) {
   check(name + ' (reason ' + reason + ')', result.reason === reason, result);
 }
+function hit(type, extra) { return Object.assign({ type: type }, extra || {}); }
 
-// A complete v5 context over a fresh state, with optional overrides.
+// A complete v6 context over a fresh state, with optional overrides.
 function fixtureCtx(overrides) {
   const state = core.createState({ mode: 'new', rng: function () { return 0.5; } });
   const data = state.data;
@@ -174,12 +193,13 @@ function fixtureCtx(overrides) {
     handCapacity: core.hand.capacity(state),
     trayUnlocked: core.tray.unlocked(state),
     trayCount: core.tray.count(state),
-    trayDocked: core.tray.isDocked(state),
+    golden: data.golden,
     stacks: data.stacks,
     stackCount: function (stackId) { return core.stacks.stackCount(state, stackId); },
     stackExists: function (stackId) { return !!core.stacks.list(state)[stackId]; },
     stackAt: function (stackId) { return core.stacks.list(state)[stackId] || null; },
-    goldenSpawned: function () { return data.huntGolden === 1; },
+    goldenRevealed: function () { return !!(data.golden && data.golden.state === 'revealed'); },
+    detectorAvailable: function () { return true; },
     isExposed: function (index) { return core.isExposed(state, index); },
     isCrateOpen: function (index) { return core.isCrateOpen(state, index); },
     isSlotPouring: function () { return false; },
@@ -192,12 +212,18 @@ function fixtureCtx(overrides) {
   if (overrides) Object.assign(ctx, overrides);
   return ctx;
 }
+function withGolden(ctx, stateName) {
+  ctx.data.golden = stateName === null ? null : { mode: 'detector', state: stateName, source: 'detector' };
+  ctx.golden = ctx.data.golden;
+  return ctx;
+}
 // Context with a poured fixed stack (slot 0, 60 bits, wrapped) and a tray.
-function stackCtx() {
+function stackCtx(goldenState) {
   const state = core.createState({ mode: 'new', rng: function () { return 0.5; } });
   state.data.nodes.push('t1-tray');
   core.ensureTray(state);
-  state.data.stacks = [{ slot: 0, x: -2.65, z: 0.45, seed: 7, remaining: core.stacks.fullBits(60), wrapped: true }];
+  state.data.stacks = [{ slot: 0, x: -2.65, z: 0.45, seed: 7, remaining: core.stacks.fullBits(60), wrapped: true, auto: false }];
+  if (goldenState) state.data.golden = { mode: 'detector', state: goldenState, source: 'detector' };
   return {
     state: state,
     data: state.data,
@@ -211,7 +237,9 @@ function stackCtx() {
     stackCount: function (stackId) { return core.stacks.stackCount(state, stackId); },
     stackExists: function (stackId) { return !!state.data.stacks[stackId]; },
     stackAt: function (stackId) { return state.data.stacks[stackId] || null; },
-    goldenSpawned: function () { return state.data.huntGolden === 1; },
+    golden: state.data.golden,
+    goldenRevealed: function () { return !!(state.data.golden && state.data.golden.state === 'revealed'); },
+    detectorAvailable: function () { return true; },
     isExposed: function (index) { return core.isExposed(state, index); },
     isCrateOpen: function (index) { return state.data.openCrates.indexOf(index) >= 0; },
     isSlotPouring: function () { return false; },
@@ -226,13 +254,13 @@ function stackCtx() {
 function bareDataCtx(extra) {
   const data = {
     nodes: ['t1-tray'],
-    pile: (function () { const pile = new Array(50).fill(8); return pile; })(),
+    pile: new Array(50).fill(8),
     openCrates: [0],
     table: [null, { chocolates: 60, open: false }, null, null, null],
     stacks: [{ slot: 0, x: -2.65, z: 0.45, seed: 1, remaining: core.stacks.fullBits(4), wrapped: true }],
     tray: { x: 3.35, z: 0.45, chocolates: 2 },
     hand: [{ kind: 'chocolate', wrapped: true }],
-    huntGolden: 1,
+    golden: { mode: 'detector', state: 'revealed', source: 'detector' },
   };
   return Object.assign({ data: data }, extra || {});
 }
@@ -256,9 +284,9 @@ check('classify blocker has target=false', (function () {
   const result = select.classify(hit('occluder', { occluderType: 'shell' }), fixtureCtx());
   return result.verdict === BLOCKER && result.target === false;
 })());
-eq('classify null -> ignore', classifyVerdict(null, fixtureCtx()), IGNORE);
-eq('classify unknown type -> ignore', classifyVerdict(hit('mystery-node'), fixtureCtx()), IGNORE);
-eq('classifyAll returns one result per hit', select.classifyAll([hit('tray'), hit('conveyor'), hit('occluder')], fixtureCtx()).length, 3);
+eq('classify null -> ignore', verdictOf(select.classify(null, fixtureCtx())), IGNORE);
+eq('classify unknown type -> ignore', verdictOf(select.classify(hit('mystery-node'), fixtureCtx())), IGNORE);
+eq('classifyAll returns one result per hit', select.classifyAll([hit('tray'), hit('conveyor'), hit('detector'), hit('occluder')], fixtureCtx()).length, 4);
 check('classify does not mutate the hit', (function () {
   const h = hit('table-stack', { stackId: 0, distance: 1 });
   const before = JSON.stringify(h);
@@ -276,26 +304,27 @@ check('pick does not mutate the hit list', (function () {
 setGroup('classify-targets');
 expectTarget('exposed non-open crate -> pry', hit('crate-pile', { crateIndex: 0 }), fixtureCtx());
 expectTarget('open-crate box -> takeBox', hit('crate-box', { crateIndex: 0, boxIndex: 3 }), Object.assign({}, fixtureCtx(), { isCrateOpen: function () { return true; } }));
-expectTarget('closed table box -> pour', hit('table-box', { slot: 1 }), (function () {
-  const ctx = fixtureCtx();
-  ctx.data.table[1] = { chocolates: 60, open: false };
-  return ctx;
-})());
+const closedBoxCtx = fixtureCtx();
+closedBoxCtx.data.table[1] = { chocolates: 60, open: false, auto: false, golden: false };
+expectTarget('closed table box -> pour (long-press)', hit('table-box', { slot: 1 }), closedBoxCtx);
 const stackCtx1 = stackCtx();
 expectTarget('poured table stack -> pick', hit('table-stack', { stackId: 0 }), stackCtx1);
 expectTarget('table stack via instance callback', hit('table-stack', { instanceId: 5 }), Object.assign({}, stackCtx1, { stackFromInstance: function () { return 0; } }));
 expectTarget('unlocked tray -> tray', hit('tray'), fixtureCtx());
-expectTarget('conveyor dock -> deposit', hit('conveyor'), fixtureCtx());
-expectTarget('spawned golden -> golden', hit('golden'), Object.assign({}, fixtureCtx(), { goldenSpawned: function () { return true; } }));
+expectTarget('short-belt conveyor -> deposit', hit('conveyor'), fixtureCtx());
+expectTarget('revealed golden -> golden', hit('golden'), withGolden(fixtureCtx(), 'revealed'));
+expectTarget('detector prop -> prompt-only target', hit('detector'), fixtureCtx());
 expectTarget('tech board -> buy', hit('tech-board', { nodeId: 't1-tray' }), fixtureCtx());
 expectTarget('table with held items -> place', hit('table'), fixtureCtx({ handCount: 1, handItems: [{ kind: 'chocolate', wrapped: false }] }));
 const trayLockedCtx = fixtureCtx({ trayUnlocked: false, __tray: false });
 expectIgnore('locked tray is ignored (no mesh/target yet)', hit('tray'), trayLockedCtx);
 eq('table-stack action', select.classify(hit('table-stack', { stackId: 0 }), stackCtx1).action, 'pick');
-eq('conveyor action', select.classify(hit('conveyor'), fixtureCtx()).action, 'deposit');
+eq('conveyor action is deposit', select.classify(hit('conveyor'), fixtureCtx()).action, 'deposit');
 eq('crate-box action', select.classify(hit('crate-box', { crateIndex: 0, boxIndex: 4 }), Object.assign({}, fixtureCtx(), { isCrateOpen: function () { return true; } })).action, 'takeBox');
-eq('table-box action', select.classify(hit('table-box', { slot: 1 }), (function () { const ctx = fixtureCtx(); ctx.data.table[1] = { chocolates: 60, open: false }; return ctx; })()).action, 'pour');
+eq('table-box action is pour', select.classify(hit('table-box', { slot: 1 }), closedBoxCtx).action, 'pour');
 eq('table-stack slot from record', select.classify(hit('table-stack', { stackId: 0 }), stackCtx1).slot, 0);
+eq('golden action', select.classify(hit('golden'), withGolden(fixtureCtx(), 'revealed')).action, 'golden');
+eq('detector action', select.classify(hit('detector'), fixtureCtx()).action, 'detector');
 
 // --------------------------------------------------------------------- //
 setGroup('classify-blockers');
@@ -331,7 +360,16 @@ expectIgnore('empty table-stack ignored', hit('table-stack', { stackId: 0 }), (f
   ctx.data.stacks[0].remaining = core.stacks.emptyBits();
   return ctx;
 })());
-expectIgnore('unspawned golden ignored', hit('golden'), Object.assign({}, fixtureCtx(), { goldenSpawned: function () { return false; } }));
+expectIgnore('hidden golden ignored', hit('golden'), withGolden(fixtureCtx(), 'hidden'));
+expectIgnore('pending golden ignored', hit('golden'), withGolden(fixtureCtx(), 'pending'));
+expectIgnore('claimed golden ignored', hit('golden'), withGolden(fixtureCtx(), 'claimed'));
+expectIgnore('golden with no golden state ignored', hit('golden'), fixtureCtx());
+expectIgnore('legacy huntGolden field is not a golden source', hit('golden'), (function () {
+  const ctx = fixtureCtx();
+  ctx.data.huntGolden = 1;
+  return ctx;
+})());
+expectIgnore('locked detector proxy ignored', hit('detector'), Object.assign({}, fixtureCtx(), { detectorAvailable: function () { return false; } }));
 expectIgnore('null hit ignored', null, fixtureCtx());
 expectIgnore('removed tear-pad type ignored', hit('tear-pad'), fixtureCtx());
 expectIgnore('removed wrapped-chocolate type ignored', hit('wrapped-chocolate', { padSlot: 0 }), fixtureCtx());
@@ -358,6 +396,10 @@ eq('all-ignored list -> none', select.pick([hit('unknown', { distance: 1 })], fi
 const shape = select.pick([hit('tray', { distance: 1 })], fixtureCtx());
 check('pick target shape', ['verdict', 'kind', 'index', 'hit', 'target', 'result', 'blocked', 'blockedBy', 'occluderType'].every(function (key) { return key in shape; }), shape);
 eq('pick target not blocked', [shape.blocked, shape.blockedBy], [false, null]);
+const goldenPick = select.pick([hit('golden', { distance: 0.6 }), hit('tray', { distance: 1.2 })], withGolden(fixtureCtx(), 'revealed'));
+eq('revealed golden wins the crosshair', goldenPick.hit.type, 'golden');
+const detectorPick = select.pick([hit('detector', { distance: 0.6 }), hit('tray', { distance: 1.2 })], fixtureCtx());
+eq('detector prompt target wins the crosshair', detectorPick.hit.type, 'detector');
 
 // --------------------------------------------------------------------- //
 setGroup('shell-lookahead');
@@ -458,10 +500,18 @@ check('stackCount callback drives emptiness', (function () {
   const ctx = Object.assign({}, stackCtx(), { stackCount: function () { return 0; } });
   return select.classify(hit('table-stack', { stackId: 0 }), ctx).verdict === IGNORE;
 })());
-check('goldenSpawned callback/boolean/data fallbacks', (function () {
-  return select.classify(hit('golden'), { goldenSpawned: true }).verdict === TARGET
-    && select.classify(hit('golden'), { data: { huntGolden: 1 } }).verdict === TARGET
-    && select.classify(hit('golden'), { data: { huntGolden: 0 } }).verdict === IGNORE;
+check('goldenRevealed variants: ctx boolean/function, data.golden', (function () {
+  return select.classify(hit('golden'), { goldenRevealed: true }).verdict === TARGET
+    && select.classify(hit('golden'), { goldenRevealed: function () { return true; } }).verdict === TARGET
+    && select.classify(hit('golden'), { data: { golden: { state: 'revealed' } } }).verdict === TARGET
+    && select.classify(hit('golden'), { golden: { state: 'revealed' } }).verdict === TARGET
+    && select.classify(hit('golden'), { data: { golden: { state: 'hidden' } } }).verdict === IGNORE;
+})());
+check('legacy goldenSpawned callback still tolerated', (function () {
+  return select.classify(hit('golden'), { goldenSpawned: true }).verdict === TARGET;
+})());
+check('locked detector default is tolerated', (function () {
+  return select.classify(hit('detector'), { data: { nodes: [] } }).verdict === TARGET;
 })());
 check('missing ctx tolerates tray/locked fallbacks', (function () {
   return select.classify(hit('tray'), { data: { nodes: ['t1-tray'] } }).verdict === TARGET
@@ -516,7 +566,7 @@ def print_checks(title: str, checks: list[tuple], verbose: bool) -> tuple[int, i
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run the v0.7.3 pure selection policy tests.")
+    parser = argparse.ArgumentParser(description="Run the v0.7.4 pure selection policy tests.")
     parser.add_argument("--node", default=None, help="path to the Node executable (default: found on PATH)")
     parser.add_argument("--verbose", action="store_true", help="print every passing check")
     args = parser.parse_args(argv)
@@ -585,7 +635,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[select_test] node policy: {js_pass} pass / {js_fail} fail across {len(groups)} groups")
     print(f"[select_test] TOTAL: {total_pass} pass / {total_fail} fail")
     if total_fail == 0:
-        print("[select_test] PASS - v0.7.3 selection policy matches docs/14 §4/§6")
+        print("[select_test] PASS - v0.7.4 selection policy matches docs/16 §7/§9.4")
         return 0
     print("[select_test] FAIL - see failing checks above", file=sys.stderr)
     return 1

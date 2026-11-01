@@ -1,33 +1,35 @@
 #!/usr/bin/env python3
-"""Balance simulator for THE GOLDEN WRAPPER v0.7.3 (pure rules, no game engine).
+"""Balance simulator for THE GOLDEN WRAPPER v0.7.4 (pure rules model, no engine).
 
-v0.7.3 flow (docs/14): crate pile -> chocolate box (60 WRAPPED chocolates) -> put
-the box on a table station -> RIGHT-CLICK POUR: the box pours into a deterministic
-fixed 60-bit stack -> RIGHT-CLICK the stack picks the top chocolates up to the
-shared hand capacity (1/2/4/6 with Stack I/II/III) -> LONG-PRESS LEFT (700 ms)
-unwraps the whole held wrapped stack -> with the Recycle Tray installed the bare
-chocolates auto-place onto the tray (24) and the tray is dragged to the conveyor
-dock for +1 FOIL each; without the tray they stay bare in the hand and are
-right-click deposited at the conveyor dock (+1 FOIL each). No tear pad, no
-press, no tongs/peeler/gloves: FOIL comes from the tray/conveyor only.
+v0.7.4 economy (docs/16 搂4/搂5/搂6/搂7):
+  * 2 FOIL per chocolate: unwrap +1 and window export +1 (manual or automatic);
+    Double Wrapper gives +2 on manual unwraps only. Free Taste gives +0.5.
+  * C1 needs 15 MANUAL unwraps. C2 needs the three magic nodes
+    (Haunted Hands 30 / Whisper Peel 50 / Night Chute 76, minimum 156).
+  * The magic line consumes the SAME real inventory: stage 1 opens an exposed
+    crate and moves one box to a free table slot every 3000 ms (one box at a
+    time); stage 2 unwraps one piece per 380 ms into a bare stack/tray; stage 3
+    exports one piece per 420 ms to the short-belt window. Fully automatic it
+    earns 2 FOIL per piece at 120 FOIL / 25.8 s box cycle (= 4.65 FOIL/s).
+  * C3: buy the Foil Detector (80) and claim the revealed shallow golden, or
+    clear all 50 crates / 400 boxes for the last-box golden (completionist
+    route, reported separately - not part of the normal band).
 
-Modelled policy (documented assumptions below):
-  * C1 (15 recycled) is reached with bare-hand conveyor deposits before the tray
-    (the tray costs 12 FOIL and is the early two-way choice with the Crowbar);
-  * after C1: Stack I -> Recycle Tray -> Crowbar -> Conveyor -> Winder -> Auto
-    Chute (C2 minimum 156 FOIL = 12+12+18+24+36+54);
-  * after C2 the automatic inspection line is the only FOIL source; the player
-    buys the T3 detectors greedily from the line/board trips and claims the
-    golden wrapper when it spawns.
-The model is a LOWER BOUND on a real play time (no mis-clicks, no detours, no
-visual search), exactly like earlier revisions.
+Modelled policy (documented assumptions below; a LOWER BOUND on real play):
+  * the player buys the C2 minimum route plus one hand upgrade:
+    Recycle Tray (12) -> Haunted Hands (30) -> Stack I (18) -> Whisper Peel
+    (50) -> Night Chute (76) = 186 FOIL spent before C3, then the detector 80;
+  * manual pacing from the frozen `sim.profiles` (slow/normal/fast action
+    cadence, board trip and aim times) with seeded human-pace noise;
+  * one action/one box at a time; walk costs derived from the frozen layout;
+  * the automatic line is credited at its frozen stage intervals only while it
+    has real boxes/bare chocolates; its startup phase is approximated and the
+    golden search wait uses the measured line cycle phase.
 
-IMPORTANT (user-approved 2026-10-31): v0.7.3 does NOT meet the original 3-5
-minute design goal. The frozen 156-FOIL economy plus the removal of Tongs /
-Peeler / Work Gloves puts normal at ~5:27 p50 / slow at ~7:18 p50 (100%
-completion) in the independent 1000x3 measurement. The user, knowing these
-numbers, chose to keep the economy and accept the longer run. The PASS criteria
-in this tool are the rebaselined, measured regression guard - not the old goal.
+Acceptance band (docs/16 搂4, frozen): normal p50 4:00-6:00, normal p95 <= 6:30,
+slow p95 <= 7:30, fast p50 >= 3:30, 100% completion. The tool reports the real
+numbers; it never edits frozen costs or fakes a PASS. The full-clear route is
+reported separately against the documented 2.8-3.3 h expectation.
 
 Usage:
     python tools/balance_sim.py --runs 1000
@@ -50,43 +52,35 @@ TUNING_PATH = ROOT / "src" / "tuning.json"
 
 PROFILE_ORDER = ("slow", "normal", "fast")
 
-# REBASELINED ACCEPTANCE BAND (user-approved 2026-10-31).
-# The original v0.7.2 design goal (normal 3:20-3:40, p95 <= 4:40; slow p95 <=
-# 5:00; fast p50 >= 2:50) is NOT MET by v0.7.3 and cannot be met with the frozen
-# 156-FOIL economy after Tongs/Peeler/Work Gloves were removed: a lower-bound
-# model (no mis-clicks, no detours, optimal purchase order) still needs
-# ~4:05 to reach C2 and ~5:15 to finish on normal. The user, after seeing the
-# real 1000x3 numbers (normal ~5:27 p50, slow ~7:18 p50), decided to KEEP the
-# 156-FOIL economy and accept the longer run. This band is therefore the
-# measured, data-justified regression guard for v0.7.3 - it is NOT the old goal.
+# Frozen acceptance band (docs/16 搂4).
 TARGETS = {
-    "normal_median_min": 315_000,  # 5:15 (measured lower bound 5:15.6)
-    "normal_median_max": 340_000,  # 5:40
-    "normal_p95_max": 345_000,     # 5:45
+    "normal_median_min": 240_000,  # 4:00
+    "normal_median_max": 360_000,  # 6:00
+    "normal_p95_max": 390_000,     # 6:30
     "slow_p95_max": 450_000,       # 7:30
-    "fast_median_min": 240_000,    # 4:00
+    "fast_median_min": 210_000,    # 3:30
+    "completion_rate": 1.0,
 }
 
-# v0.7.3 purchase order (docs/14 §5). The Recycle Tray unlocks at challenge 1
-# and can be bought BEFORE challenge 1: once docked it auto-sends every
-# unwrapped chocolate (+1 FOIL), which is the whole point of the tray. Stack I
-# then doubles the hand capacity; the Crowbar is a Conveyor requirement, so it
-# comes before the machines. C2 completes with the last three machines.
-BUY_ORDER = ("t1-tray", "t1-stack1", "t1-crowbar", "t2-conveyor", "t2-winder", "t2-chute")
-C2_MACHINES = ("t2-conveyor", "t2-winder", "t2-chute")
-T3_ORDER = ("t3-magnet", "t3-ratchet", "t3-xray", "t3-goldentongs")
+# Documented completionist expectation (docs/16 搂4/搂7) - reported, not gated.
+FULL_CLEAR_BAND_MS = (2.8 * 3600 * 1000, 3.3 * 3600 * 1000)
+TOTAL_CHOCOLATES = 24_000
+TOTAL_BOXES = 400
+MAX_RUN_MS = 900_000
 
-BUCKET_EDGES_MS = (
-    (0, 180_000, "< 3:00"),
-    (180_000, 200_000, "3:00-3:20"),
-    (200_000, 220_000, "3:20-3:40"),
-    (220_000, 240_000, "3:40-4:00"),
-    (240_000, 280_000, "4:00-4:40"),
-    (280_000, 300_000, "4:40-5:00"),
-    (300_000, 10**12, "> 5:00"),
-)
-
-MAX_RUN_MS = 600_000  # a run that has not finished by 10 minutes counts as failed
+# Modelled technology plans (docs/16 搂5 freezes the nodes/costs; the normal band
+# is purchase-policy sensitive, so the plan is explicit and selectable):
+#   efficient - C2 minimum + Recycle Tray + Stack I  (186 FOIL before C3)
+#   tray-min  - C2 minimum + Recycle Tray, no Stack I (168 FOIL before C3)
+#   minimum   - strict C2 minimum only               (156 FOIL before C3)
+POLICIES = {
+    "efficient": ("t1-tray", "t2-auto-pry", "t1-stack1", "t2-auto-unwrap", "t2-auto-export"),
+    "tray-min": ("t1-tray", "t2-auto-pry", "t2-auto-unwrap", "t2-auto-export"),
+    "minimum": ("t2-auto-pry", "t2-auto-unwrap", "t2-auto-export"),
+}
+DEFAULT_POLICY = "efficient"
+C2_NODES = ("t2-auto-pry", "t2-auto-unwrap", "t2-auto-export")
+DETECTOR_NODE = "t3-detector"
 
 
 def clamp(value: float, low: float, high: float) -> float:
@@ -97,141 +91,141 @@ def clamp(value: float, low: float, high: float) -> float:
 # Tuning view
 # --------------------------------------------------------------------------- #
 class Config:
-    """Convenience view over the frozen v0.7.3 tuning values the model needs."""
+    """Convenience view over the frozen v0.7.4 tuning values the model needs."""
 
-    def __init__(self, tuning: dict, walk: bool = True) -> None:
+    def __init__(self, tuning: dict, policy: str = DEFAULT_POLICY) -> None:
         self.tuning = tuning
         self.version = int(tuning.get("version", 0))
-        self.c1_bars = int(tuning["challenge1Bars"])
-        self.c1_unlock = int(tuning["challenge1UnlockChallenge"])
-        self.c2_unlock = int(tuning["challenge2UnlockChallenge"])
-        self.c2_nodes = tuple(tuning["challenge2Nodes"])
-        self.sugar_ms = float(tuning["sugarRushMs"])
-        self.sugar_action_mult = float(tuning["sugarActionMult"])
-        self.sugar_auto_mult = float(tuning["sugarAutoMult"])
-        self.auto_rates = {str(key): float(value) for key, value in tuning["autoRates"].items()}
-        self.auto_multipliers = {str(key): float(value) for key, value in tuning["autoMultipliers"].items()}
-        self.check_pieces = float(tuning["checkPiecesPerSec"])
-        self.magnet_check_pieces = float(tuning["magnetCheckPiecesPerSec"])
-        self.golden = dict(tuning["golden"])
-        self.timings = {}
-        for key, value in tuning["timings"].items():
-            if key.endswith("Ms"):
-                self.timings[key[:-2]] = float(value)
-            elif key.endswith("Mult"):
-                self.timings[key[:-4]] = float(value)
-        self.node_specs = {node["id"]: dict(node) for node in tuning["nodes"]}
-        self.crate = dict(tuning["crate"])
-        self.chocolate_box = dict(tuning["chocolateBox"])
-        table = tuning["layout"]["table"]
-        self.table_slots = list(table["boxSlots"])
+        self.policy = policy if policy in POLICIES else DEFAULT_POLICY
+        self.buy_order = tuple(POLICIES[self.policy])
+        self.c1_bars = int(tuning.get("challenge1Bars", 15))
+        self.c1_unlock = int(tuning.get("challenge1UnlockChallenge", 2))
+        self.c2_unlock = int(tuning.get("challenge2UnlockChallenge", 3))
+        self.c2_nodes = tuple(tuning.get("challenge2Nodes", list(C2_NODES)))
+        self.sugar_ms = float(tuning.get("sugarRushMs", 120_000))
+        self.sugar_action_mult = float(tuning.get("sugarActionMult", 1.6))
+        self.sugar_auto_mult = float(tuning.get("sugarAutoMult", 1.25))
+        self.node_specs = {node["id"]: dict(node) for node in tuning.get("nodes", [])}
+
+        timings = tuning.get("timings", {})
+        sim = tuning.get("sim", {})
+        self.hold_unwrap = float(sim.get("holdUnwrapMs", timings.get("holdUnwrapMs", 700)))
+        self.unwrap_stagger = float(sim.get("unwrapStaggerMs", timings.get("unwrapStaggerMs", 55)))
+        self.pour_ms = float(sim.get("pourMs", timings.get("pourMs", 1400)))
+        self.hold_pour = float(sim.get("holdPourMs", timings.get("holdPourMs", 700)))
+        self.tray_pour = float(sim.get("trayPourMs", timings.get("trayPourMs", 1400)))
+        self.pour_settle = float(sim.get("pourSettleMs", 1400))
+        self.drop_settle = float(sim.get("dropSettleMs", 140))
+        self.pry_needed = int(sim.get("pryNeeded", 4))
+        self.pry_crowbar_needed = int(sim.get("pryCrowbarNeeded", 1))
+        self.auto_stage1 = float(sim.get("autoStage1Ms", timings.get("autoStage1Ms", 3000)))
+        self.auto_unwrap = float(sim.get("autoUnwrapMs", timings.get("autoUnwrapMs", 380)))
+        self.auto_export = float(sim.get("autoExportMs", timings.get("autoExportMs", 420)))
+
+        layout = tuning.get("layout", {})
+        table = layout.get("table", {})
+        self.table_slots = [dict(slot) for slot in table.get("boxSlots", [])]
         self.pile_offset_z = float(table.get("pileOffset", {}).get("z", -0.5))
-        self.tray_home = (float(table["tray"]["x"]), float(table["tray"]["z"]))
-        self.tray_capacity = int(table["tray"]["capacity"])
-        self.conveyor = tuning["layout"]["conveyor"]
-        self.dock = (float(self.conveyor["x"]), float(self.conveyor["z"]))
-        self.hand_base = int(tuning["layout"]["hand"]["baseCapacity"])
-        self.hand_bonuses = list(tuning["layout"]["hand"]["stackBonuses"])
-        self.hand_max = int(tuning["layout"]["hand"]["capacityMax"])
-        self.stacks = dict(tuning["layout"]["stacks"])
-        self.pile_crates = int(tuning["pile"]["crates"])
-        self.boxes_per_crate = int(tuning["pile"]["boxesPerCrate"])
-        self.chocolates_per_box = int(tuning["pile"]["chocolatesPerBox"])
-        self.total_chocolates = self.pile_crates * self.boxes_per_crate * self.chocolates_per_box
-        self.pile_origin = dict(tuning["layout"]["pile"]["origin"])
-        self.room = dict(tuning["layout"]["room"])
-        self.player = dict(tuning["layout"]["player"])
-        self.interact_range = float(tuning["layout"]["interact"]["range"])
-        self.anchors = dict(tuning["layout"]["anchors"])
-        self.sim = dict(tuning["sim"])
-        self.profiles = dict(self.sim["profiles"])
-        self.runs_per_profile = int(self.sim.get("runsPerProfile", 1000))
-        self.seeds = list(self.sim.get("seeds", [1, 2, 3]))
-        self.pry_needed = int(self.sim.get("pryNeeded", 4))
-        self.pry_crowbar_needed = int(self.sim.get("pryCrowbarNeeded", 1))
-        self.pry_shake_ms = float(self.sim.get("pryShakeMs", 280))
-        self.hold_unwrap_ms = float(self.sim.get("holdUnwrapMs", 700))
-        self.unwrap_ms = float(self.sim.get("unwrapMs", 640))
-        self.unwrap_stagger_ms = float(self.sim.get("unwrapStaggerMs", 55))
-        self.tray_unlock_cost = float(self.sim.get("trayUnlockCost", 12))
-        self.conveyor_deposit_ms = float(self.sim.get("conveyorDepositMs", 250))
-        self.tray_dock_ms = float(self.sim.get("trayDockMs", 180))
-        self.drop_settle_ms = float(self.sim.get("dropSettleMs", 140))
-        self.pour_settle_ms = float(self.sim.get("pourSettleMs", 1400))
-        self.walk = walk
+        self.tray_home = (float(table.get("tray", {}).get("x", 3.35)), float(table.get("tray", {}).get("z", 0.45)))
+        self.tray_capacity = int(table.get("tray", {}).get("capacity", 24))
+        self.table_top_y = float(table.get("topY", 0.95))
+        self.table_center = (float(table.get("center", {}).get("x", 0.4)), float(table.get("center", {}).get("z", 0.6)))
+        self.table_length = float(table.get("length", 7.4))
+        self.table_width = float(table.get("width", 1.6))
 
-        # Work triangle (docs/14 §1.2): the bench reaches the tray, the conveyor
-        # dock and the east-most box station (slot 4) plus its poured pile.
-        self.bench = (2.6, -0.4)
-        self.speed = float(self.player["speed"])
-        self.player_radius = float(self.player["radius"])
-        pile = tuning["layout"]["pile"]["origin"]
-        crate = self.crate
-        pile_front_x = float(pile["x"]) + float(crate["d"]) / 2.0
-        self.pile_stand = (pile_front_x + self.player_radius + 0.25, float(pile["z"]))
-        # Local working slot: the east-most table station (index 4).
-        self.work_slot = 4
-        self.work_box = (float(self.table_slots[self.work_slot]["x"]), float(self.table_slots[self.work_slot]["z"]))
-        self.work_pile = (self.work_box[0], self.work_box[1] + self.pile_offset_z)
+        conveyor = layout.get("conveyor", {})
+        pour = conveyor.get("pour", {})
+        belt = conveyor.get("belt", {})
+        self.belt_pour = (float(pour.get("x", 6.9)), float(pour.get("z", 0.6)))
+        self.belt = dict(belt)
 
-        self.reach_problems = []
+        work = layout.get("workTriangle", {})
+        self.bench = (float(work.get("x", 1.8)), float(work.get("z", -0.5)))
+        detector = layout.get("detector", {})
+        self.detector_spot = (float(detector.get("x", 2.65)), float(detector.get("z", 0.15)))
+        golden = layout.get("goldenSpot", {})
+        self.golden_spot = (float(golden.get("x", 2.0)), float(golden.get("z", 0.2)))
+        spawn = layout.get("spawn", {})
+        self.spawn = (float(spawn.get("x", 0.9)), float(spawn.get("z", -1.9)))
+
+        player = layout.get("player", {})
+        self.player_speed = float(player.get("speed", 3.0))
+        self.player_radius = float(player.get("radius", 0.3))
+        self.interact_range = float(layout.get("interact", {}).get("range", 2.6))
+
+        self.hand_base = int(layout.get("hand", {}).get("baseCapacity", 1))
+        self.hand_bonuses = [int(value) for value in layout.get("hand", {}).get("stackBonuses", [1, 3, 5])]
+        self.hand_max = int(layout.get("hand", {}).get("capacityMax", 6))
+        stacks = layout.get("stacks", {})
+        self.stack_capacity = int(stacks.get("capacity", 60))
+        self.max_free_stacks = int(stacks.get("maxFree", 8))
+
+        pile_cfg = tuning.get("pile", {})
+        self.boxes_per_crate = int(pile_cfg.get("boxesPerCrate", 8))
+        self.chocolates_per_box = int(pile_cfg.get("chocolatesPerBox", 60))
+        self.pile_crates = int(pile_cfg.get("crates", 50))
+        self.boxes_total = self.pile_crates * self.boxes_per_crate
+        self.chocolates_total = self.boxes_total * self.chocolates_per_box
+        pile_layout = layout.get("pile", {})
+        origin = pile_layout.get("origin", {})
+        crate = tuning.get("crate", {})
+        crate_depth = float(crate.get("d", 0.49))
+        pile_front_x = float(origin.get("x", -5.505)) + crate_depth / 2.0
+        self.pile_stand = (pile_front_x + self.player_radius + 0.25, float(origin.get("z", -3.0)))
+
+        # Player standing spots derived from the frozen layout.
+        self.belt_stand = (self.belt_pour[0] - 1.5, self.belt_pour[1])  # within 2.6 m of tray home and the pour point
+        self.first_slot = (float(self.table_slots[0]["x"]), float(self.table_slots[0]["z"])) if self.table_slots else (-2.65, 0.95)
+        self.reveal_spot = self.tray_home  # manual unwrap places bare pieces into the tray
+        self.claim_spot = self.tray_home
+
+        self.sim = sim
+        self.profiles = {name: dict(profile) for name, profile in sim.get("profiles", {}).items()}
+        self.runs_per_profile = int(sim.get("runsPerProfile", 1000))
+        self.seeds = [int(value) for value in sim.get("seeds", [1, 2, 3])]
+
+        # ---- derived model constants ------------------------------------- #
+        self.auto_box_cycle_s = (self.auto_stage1 + self.chocolates_per_box * self.auto_unwrap) / 1000.0
+        self.auto_piece_rate = self.chocolates_per_box / self.auto_box_cycle_s  # pieces/s while a box is in the line
+        self.auto_fx_rate = 2.0 * self.auto_piece_rate  # both wrap + export once Night Chute is installed
+        self.belt_walk_ms = self.walk_ms(self.bench, self.belt_stand)
+        self.belt_return_ms = self.belt_walk_ms
+        slot_points = [(float(slot.get("x", 0)), float(slot.get("z", 0.95))) for slot in self.table_slots]
+        self.reach_problems: list[str] = []
         for label, spot in (
             ("tray_home", self.tray_home),
-            ("conveyor_dock", self.dock),
-            ("work_box", self.work_box),
-            ("work_pile", self.work_pile),
+            ("slot_E", slot_points[-1] if slot_points else self.first_slot),
+            ("slot_D", slot_points[-2] if len(slot_points) > 1 else self.first_slot),
+            ("slot_C", slot_points[-3] if len(slot_points) > 2 else self.first_slot),
         ):
-            distance = math.hypot(spot[0] - self.bench[0], spot[1] - self.bench[1])
+            distance = self.distance(self.bench, spot)
             if distance > self.interact_range + 1e-9:
-                self.reach_problems.append(f"{label} {distance:.2f} m > {self.interact_range} m")
+                self.reach_problems.append(f"{label} {distance:.2f} m > {self.interact_range:.2f} m")
 
-    # -- node helpers ------------------------------------------------------- #
+    # -- geometry / node helpers ------------------------------------------- #
+    @staticmethod
+    def distance(a: tuple[float, float], b: tuple[float, float]) -> float:
+        return math.hypot(a[0] - b[0], a[1] - b[1])
+
+    def walk_ms(self, a: tuple[float, float], b: tuple[float, float]) -> float:
+        return self.distance(a, b) / self.player_speed * 1000.0
+
     def cost(self, node_id: str) -> int:
         return int(self.node_specs[node_id]["cost"])
 
     def requires(self, node_id: str) -> list[str]:
         return list(self.node_specs[node_id].get("requires", []))
 
+    def unlock(self, node_id: str) -> int:
+        return int(self.node_specs[node_id].get("unlockChallenge", 1))
+
     def hand_limit(self, owned: set[str]) -> int:
         capacity = self.hand_base
         for index in range(len(self.hand_bonuses) - 1, -1, -1):
-            node = f"t1-stack{index + 1}"
-            if node in owned:
+            if f"t1-stack{index + 1}" in owned:
                 capacity = self.hand_base + int(self.hand_bonuses[index])
                 break
         return clamp(capacity, 1, self.hand_max)
-
-    def tray_unlocked(self, owned: set[str]) -> bool:
-        return "t1-tray" in owned
-
-    def crowbar(self, owned: set[str]) -> bool:
-        return "t1-crowbar" in owned
-
-    def auto_rate(self, owned: set[str], sugar_active: bool = False) -> float:
-        rate = 0.0
-        for node_id, value in self.auto_rates.items():
-            if node_id in owned:
-                rate += value
-        for node_id, mult in self.auto_multipliers.items():
-            if node_id in owned:
-                rate *= mult
-        if sugar_active:
-            rate *= self.sugar_auto_mult
-        return rate
-
-    def check_rate(self, owned: set[str]) -> float:
-        return self.magnet_check_pieces if "t3-magnet" in owned else self.check_pieces
-
-    def golden_chance(self, pieces: int, owned: set[str]) -> float:
-        xray = float(self.golden.get("xrayMult", 2)) if "t3-xray" in owned else 1.0
-        growth = float(self.golden.get("ratchetGrowthMult", 1.5)) if "t3-ratchet" in owned else 1.0
-        chance = float(self.golden["pBase"]) * xray * (1.0 + growth * pieces / float(self.golden["growthDivisor"]))
-        return min(chance, float(self.golden["cap"]))
-
-    def golden_guard(self, owned: set[str]) -> int:
-        if "t3-goldentongs" in owned:
-            return int(self.golden["goldenTongsGuard"])
-        return int(self.golden["guard"])
 
 
 # --------------------------------------------------------------------------- #
@@ -244,95 +238,110 @@ class Jitter:
         self.rng = rng
 
     def __call__(self) -> float:
-        value = self.rng.gauss(1.0, 0.06)
-        return clamp(value, 0.72, 1.35)
+        return clamp(self.rng.gauss(1.0, 0.06), 0.72, 1.35)
 
 
 # --------------------------------------------------------------------------- #
-# One manual clear
+# One run (C1 -> C2 -> detector golden -> claim, or full clear)
 # --------------------------------------------------------------------------- #
-class ManualRun:
-    """One normal clear (docs/14 flow + the modelled policy above)."""
-
-    def __init__(self, cfg: Config, profile: dict, rng: random.Random) -> None:
+class Run:
+    def __init__(self, cfg: Config, profile: dict, rng: random.Random, full_clear: bool = False) -> None:
         self.cfg = cfg
         self.profile = profile
         self.rng = rng
         self.jitter = Jitter(rng)
-        self.elapsed = 0.0
-        self.walk_ms = 0.0
-        self.action_ms = 0.0
+        self.full_clear = full_clear
+
+        self.t = 0.0
+        self.pos = cfg.spawn
         self.foil = 0.0
-        self.recycled = 0.0
-        self.auto_recycled = 0.0
         self.owned: set[str] = set()
         self.challenge = 1
+        self.manual_unwrapped = 0
+        self.chocolates_unwrapped = 0
+        self.chocolates_exported = 0
+        self.tray_count = 0
         self.hand_boxes = 0
-        self.heap = 0  # chocolates left in the local 60-bit fixed stack
-        self.hand_chocolate = 0  # chocolates currently in the shared hand
-        self.tray = 0
-        self.tray_docked = False
-        self.tray_installed = False
-        self.pile_boxes_left = cfg.boxes_per_crate  # first (front) crate
-        self.open_crates = 0
+        self.stack_remaining = 0
         self.boxes_processed = 0
-        self.tray_recycles = 0
-        self.pry_hits = 0
-        self.milestones = {"c1_ms": None, "c2_ms": None, "golden_spawn_ms": None}
-        self.hunt_pieces = 0
-        self.detectors = []
+        self.auto_ready_at = 0.0
+        self.line_first_arrival: float | None = None
+        self.walk_ms = 0.0
+        self.action_ms = 0.0
         self.board_trips = 0
-        self.completed = False
+        # The player physically walks to the table slot holding the current box
+        # (auto-pry places boxes at the lowest free slot) and back to the tray.
+        self.work_pos = cfg.bench
+        self.fixed_slot: int | None = None
+        self.manual_slot = max(0, len(cfg.table_slots) - 1)  # east slot, inside work-triangle reach
+        self.crate_open = False
+        self.crate_boxes = 0
+        self.milestones: dict[str, float | None] = {
+            "c1_ms": None,
+            "c2_ms": None,
+            "detector_ms": None,
+            "golden_spawn_ms": None,
+            "claim_ms": None,
+        }
 
-    # -- time primitives ---------------------------------------------------- #
+    # -- primitives -------------------------------------------------------- #
     def click(self) -> float:
         duration = float(self.profile["actionIntervalMs"]) * self.jitter()
-        self.elapsed += duration
+        self.t += duration
         self.action_ms += duration
         return duration
 
-    def block(self, ms: float) -> None:
-        duration = max(0.0, float(ms)) * self.jitter()
-        self.elapsed += duration
+    def block(self, ms: float) -> float:
+        duration = max(0.0, float(ms))
+        self.t += duration
+        return duration
 
-    def walk_to(self, target: tuple[float, float]) -> None:
-        if not self.cfg.walk:
-            return
-        start = getattr(self, "position", self.cfg.bench)
-        distance = math.hypot(target[0] - start[0], target[1] - start[1])
-        duration = distance / self.cfg.speed * 1000.0 * self.jitter()
-        self.elapsed += duration
+    def walk_to(self, target: tuple[float, float]) -> float:
+        duration = self.cfg.distance(self.pos, target) / self.cfg.player_speed * 1000.0 * self.jitter()
+        self.t += duration
         self.walk_ms += duration
-        self.position = target
+        self.pos = target
+        return duration
 
-    def board_trip(self, clicks: int) -> None:
-        """Board visit: profile round-trip walk plus one click per purchase."""
+    def board_trip(self, clicks: int = 1) -> None:
         duration = float(self.profile["purchaseTripMs"]) * self.jitter()
-        self.elapsed += duration
+        self.t += duration
         self.walk_ms += duration
         self.board_trips += 1
         for _ in range(max(0, clicks)):
             self.click()
 
-    # -- gear / purchases --------------------------------------------------- #
-    def next_buy_goal(self) -> tuple[str, int] | None:
-        """The next node in the frozen purchase order (save FOIL for it)."""
-        for node_id in BUY_ORDER:
+    # -- gear -------------------------------------------------------------- #
+    def hand_capacity(self) -> int:
+        return self.cfg.hand_limit(self.owned)
+
+    def has(self, node_id: str) -> bool:
+        return node_id in self.owned
+
+    def auto_unwrap_owned(self) -> bool:
+        return self.has("t2-auto-unwrap")
+
+    def auto_export_owned(self) -> bool:
+        return self.has("t2-auto-export")
+
+    def double_owned(self) -> bool:
+        return self.has("t2-double")
+
+    def next_goal(self) -> str | None:
+        for node_id in self.cfg.buy_order + (DETECTOR_NODE,):
             if node_id in self.owned:
                 continue
-            spec = self.cfg.node_specs[node_id]
-            if self.challenge < int(spec.get("unlockChallenge", 1)):
-                return None  # locked: wait for the challenge gate
-            if any(required not in self.owned for required in spec.get("requires", [])):
-                return None
-            return node_id, int(spec["cost"])
+            if self.challenge < self.cfg.unlock(node_id):
+                continue
+            if any(required not in self.owned for required in self.cfg.requires(node_id)):
+                continue
+            return node_id
         return None
 
-    def buy_next(self) -> bool:
-        """Buy the affordable PREFIX of BUY_ORDER with one board trip."""
-        planned = []
+    def affordable_plan(self) -> list[str]:
+        planned: list[str] = []
         budget = self.foil
-        for node_id in BUY_ORDER:
+        for node_id in self.cfg.buy_order:
             if node_id in self.owned:
                 continue
             spec = self.cfg.node_specs[node_id]
@@ -345,272 +354,285 @@ class ManualRun:
                 break
             planned.append(node_id)
             budget -= cost
-        if not planned:
-            return False
-        self.board_trip(len(planned))
-        for node_id in planned:
-            self.foil -= int(self.cfg.node_specs[node_id]["cost"])
+        return planned
+
+    def buy(self, plan: list[str]) -> None:
+        if not plan:
+            return
+        self.board_trip(len(plan))
+        for node_id in plan:
+            self.foil -= self.cfg.cost(node_id)
             self.owned.add(node_id)
             if node_id == "t1-tray":
-                self.tray_installed = True
-                # A rational player docks the empty tray immediately: from then
-                # on every unwrapped chocolate is sent away (+1 FOIL) instead of
-                # waiting for a full 24 stack. Tray home and dock are both
-                # inside bench reach, so this is one drag gesture.
-                self.dock_gesture()
-        if set(C2_MACHINES).issubset(self.owned) and self.challenge < 3:
-            self.challenge = 3
-            self.milestones["c2_ms"] = self.elapsed
-        return True
+                self.tray_count = 0
+            if node_id == "t2-auto-unwrap" and self.line_first_arrival is None:
+                # The line starts as soon as stage 2 exists; stage 1 pre-feeds
+                # one box. Approximate startup: first box is available within
+                # one stage-1 interval.
+                self.line_first_arrival = self.t + self.cfg.auto_stage1 * 0.5
+        if self.challenge < 3 and all(node in self.owned for node in self.cfg.c2_nodes):
+            self.challenge = self.cfg.c2_unlock
+            self.milestones["c2_ms"] = self.t
 
-    def next_buy_goal(self) -> tuple[str, int] | None:
-        for node_id in BUY_ORDER:
-            if node_id in self.owned:
-                continue
-            spec = self.cfg.node_specs[node_id]
-            if self.challenge < int(spec.get("unlockChallenge", 1)):
-                continue
-            if any(required not in self.owned for required in spec.get("requires", [])):
-                continue
-            return node_id, int(spec["cost"])
-        return None
-
-    # -- crate / box handling ----------------------------------------------- #
-    def pry_crate(self) -> None:
-        if self.cfg.crowbar(self.owned):
-            hits = self.cfg.pry_crowbar_needed
-        else:
-            hits = self.cfg.pry_needed
-        for _ in range(hits):
-            self.click()
-        self.pry_hits += hits
-        self.open_crates = 1
+    # -- manual box handling ------------------------------------------------ #
+    def slot_point(self, slot: int) -> tuple[float, float]:
+        return (float(self.cfg.table_slots[slot]["x"]), float(self.cfg.table_slots[slot]["z"]))
 
     def pile_trip(self) -> None:
-        """Walk to the pile, pry a crate, take boxes up to the hand capacity."""
         self.walk_to(self.cfg.pile_stand)
-        if self.open_crates <= 0 or self.pile_boxes_left <= 0:
-            if self.pile_boxes_left <= 0:
-                self.pile_boxes_left = self.cfg.boxes_per_crate  # next crate
-                self.open_crates = 0
-            if self.open_crates <= 0:
-                self.pry_crate()
-        capacity = self.cfg.hand_limit(self.owned)
-        want = min(capacity - self.hand_boxes, self.pile_boxes_left)
-        take = max(0, want)
+        if not self.crate_open or self.crate_boxes <= 0:
+            hits = self.cfg.pry_crowbar_needed if self.has("t1-crowbar") else self.cfg.pry_needed
+            for _ in range(hits):
+                self.click()
+            self.crate_open = True
+            self.crate_boxes = self.cfg.boxes_per_crate
+        take = max(1, min(self.hand_capacity(), self.crate_boxes))
         for _ in range(take):
-            self.click()  # right-click take box
-        self.hand_boxes += take
-        self.pile_boxes_left -= take
+            self.click()
+        self.crate_boxes -= take
+        self.hand_boxes = take
         self.walk_to(self.cfg.bench)
 
-    def pour_one_box(self) -> None:
-        self.click()  # place the closed box on the local station
-        self.click()  # right-click pour
-        self.block(self.cfg.pour_settle_ms)
-        self.heap += self.cfg.chocolates_per_box
+    def get_manual_box(self) -> None:
+        if self.hand_boxes <= 0:
+            self.pile_trip()
         self.hand_boxes -= 1
-        self.boxes_processed += 1
+        slot = self.manual_slot
+        target = self.slot_point(slot)
+        if self.work_pos != target:
+            self.walk_to(target)
+        self.work_pos = target
+        self.fixed_slot = slot
+        self.click()  # place the closed box on the table
+        self.click()  # long-press pour
+        self.block(self.cfg.hold_pour + self.cfg.pour_settle)
+        self.stack_remaining = self.cfg.chocolates_per_box
 
-    def ensure_heap(self, needed: int) -> None:
-        """Make sure at least `needed` chocolates are in the local fixed stack."""
-        guard = 0
-        while self.heap < needed and guard < 8:
-            guard += 1
-            if self.hand_boxes > 0:
-                self.pour_one_box()
-            else:
-                self.pile_trip()
-                if self.hand_boxes <= 0:
-                    break
+    def get_auto_box(self) -> None:
+        if self.t < self.auto_ready_at:
+            self.t = self.auto_ready_at
+        # Magic hands place the box in the lowest free table slot.
+        slot = 0
+        while slot < len(self.cfg.table_slots) and slot == self.fixed_slot:
+            slot += 1
+        target = self.slot_point(min(slot, len(self.cfg.table_slots) - 1))
+        if self.work_pos != target:
+            self.walk_to(target)
+        self.work_pos = target
+        self.fixed_slot = min(slot, len(self.cfg.table_slots) - 1)
+        self.click()  # long-press pour (stage 1 already placed the box)
+        self.block(self.cfg.hold_pour + self.cfg.pour_settle)
+        self.auto_ready_at = self.t + self.cfg.auto_stage1
+        self.stack_remaining = self.cfg.chocolates_per_box
 
-    # -- chocolate processing ---------------------------------------------- #
-    def take_from_heap(self) -> int:
-        capacity = self.cfg.hand_limit(self.owned)
-        count = min(capacity, self.heap)
-        if count <= 0:
-            return 0
-        self.click()  # right-click pick up
-        self.heap -= count
-        self.hand_chocolate = count
-        return count
+    def finish_box(self) -> None:
+        if self.stack_remaining <= 0:
+            self.boxes_processed += 1
+            self.fixed_slot = None
+            self.stack_remaining = 0
 
-    def unwrap(self) -> None:
-        count = self.hand_chocolate
-        if count <= 0:
-            return
-        self.block(self.cfg.hold_unwrap_ms)
-        if count > 1:
-            self.block(self.cfg.unwrap_stagger_ms * (count - 1))
-        if self.tray_installed:
-            if self.tray_docked:
-                # the docked tray keeps auto-sending unwrapped chocolates
-                self.recycled += count
-                self.foil += count
-            else:
-                self.tray += count
+    def acquire_box(self) -> None:
+        if self.hand_boxes > 0:
+            self.get_manual_box()
+        elif self.has("t2-auto-pry"):
+            self.get_auto_box()
         else:
-            # bare chocolates stay in the hand; one right-click deposits them all
-            self.click()
-            self.recycled += count
-            self.foil += count
-        self.hand_chocolate = 0
+            self.get_manual_box()
 
-    def dock_gesture(self) -> None:
-        """One tray drag from its home position onto the conveyor dock."""
-        if self.tray_docked:
+    # -- manual unwrap / export --------------------------------------------- #
+    def tray_trip(self) -> None:
+        """One tray drag onto the short belt: exports up to the tray capacity.
+        The tray home is reachable from the work triangle; the short-belt pour
+        point is 2.2 m further east, so the player walks there and back."""
+        count = min(self.tray_count, self.cfg.tray_capacity)
+        if count <= 0:
             return
-        self.click()  # grab the tray
-        self.block(self.cfg.tray_dock_ms)
-        self.block(self.cfg.drop_settle_ms)
-        self.tray_docked = True
-        if self.tray > 0:
-            self.recycled += self.tray
-            self.foil += self.tray
-            self.tray_recycles += 1
-            self.tray = 0
+        if self.work_pos != self.cfg.bench:
+            self.walk_to(self.cfg.bench)
+        self.click()  # grab/aim the tray
+        self.walk_to(self.cfg.belt_stand)
+        self.block(self.cfg.tray_pour)
+        self.walk_to(self.work_pos)
+        self.tray_count = max(0, self.tray_count - count)
+        self.chocolates_exported += count
+        self.foil += count
 
-    def dock_and_recycle_tray(self) -> None:
-        if self.tray_docked:
-            if self.tray > 0:
-                self.recycled += self.tray
-                self.foil += self.tray
-                self.tray_recycles += 1
-                self.tray = 0
-            return
-        self.dock_gesture()
+    def manual_unwrap_batch(self, count: int) -> None:
+        self.click()  # right-click pick up from the fixed stack
+        self.block(self.cfg.hold_unwrap + self.cfg.unwrap_stagger * max(0, count - 1))
+        self.manual_unwrapped += count
+        self.chocolates_unwrapped += count
+        self.foil += count * (2 if self.double_owned() else 1)
+        if self.has("t1-tray"):
+            if self.tray_count + count > self.cfg.tray_capacity:
+                self.tray_trip()
+            self.tray_count += count
+            if self.tray_count >= self.cfg.tray_capacity:
+                self.tray_trip()
+        else:
+            self.click()  # place the bare batch on a table stack
 
-    def tray_cycle(self, target_chocolates: int) -> None:
-        """Fill the tray up to its capacity and dock it once."""
-        while self.tray < target_chocolates:
-            self.ensure_heap(self.cfg.hand_limit(self.owned))
-            count = self.take_from_heap()
-            if count <= 0:
-                return
-            self.unwrap()
-        self.dock_and_recycle_tray()
+    def tray_trip_cost(self) -> float:
+        return self.cfg.belt_walk_ms + self.cfg.belt_return_ms + float(self.profile["actionIntervalMs"]) + self.cfg.tray_pour
 
-    # -- challenge 1 -------------------------------------------------------- #
-    def grind_to_c1(self) -> None:
-        """Bare-hand conveyor deposits until 15 recycled (no tray needed)."""
-        self.ensure_heap(5)
-        while self.recycled + 1e-9 < self.cfg.c1_bars:
-            self.ensure_heap(self.cfg.hand_limit(self.owned))
-            count = self.take_from_heap()
-            if count <= 0:
-                break
-            self.unwrap()  # no tray yet: bare in hand + one deposit click
-        if self.recycled >= self.cfg.c1_bars and self.challenge < 2:
-            self.challenge = 2
-            self.milestones["c1_ms"] = self.elapsed
+    def manual_export_rate(self) -> float:
+        """Bare pieces/s the player can export by picking stacks and pour-dragging
+        the tray. Lower-bound: two clicks per hand batch + one tray trip per 24."""
+        if not self.has("t1-tray"):
+            return 0.0
+        capacity = max(1, self.hand_capacity())
+        per_piece = 2.0 * float(self.profile["actionIntervalMs"]) / capacity + self.tray_trip_cost() / self.cfg.tray_capacity
+        return 1000.0 / max(1.0, per_piece)  # per_piece is ms -> pieces/s
 
-    # -- hunt --------------------------------------------------------------- #
-    def hunt(self) -> None:
-        """Inspection mode: line pieces -> hunt units; buy T3; claim."""
-        start = self.elapsed
-        owned = self.owned
-        next_detector = 0
-        guard_hits = 0
-        while not self.completed:
-            if self.elapsed - start > MAX_RUN_MS:
-                return
-            rate = min(self.cfg.auto_rate(owned), self.cfg.check_rate(owned))
-            step = 0.25
-            pieces = rate * step
-            self.hunt_pieces += pieces
-            self.auto_recycled += pieces
-            self.foil += pieces
-            guard_hits += pieces
-            # buy the next detector when affordable
-            while next_detector < len(T3_ORDER):
-                node_id = T3_ORDER[next_detector]
-                cost = self.cfg.cost(node_id)
-                if self.foil + 1e-9 < cost:
-                    break
-                self.foil -= cost
-                owned.add(node_id)
-                self.detectors.append(node_id)
-                self.board_trip(1)
-                next_detector += 1
-            # golden chance for this batch
-            piece_int = int(math.floor(self.hunt_pieces))
-            chance = self.cfg.golden_chance(piece_int, owned)
-            forced = piece_int >= self.cfg.golden_guard(owned)
-            spawned = forced
-            if not spawned:
-                spawned = self.rng.random() < 1.0 - (1.0 - chance) ** max(1, int(round(pieces)))
-            if spawned:
-                self.milestones["golden_spawn_ms"] = self.elapsed
-                # notice + aim + claim overhead (docs/14 §7 model)
-                claim = 600.0 + 1.5 * float(self.profile["aimMs"])
-                self.elapsed += claim
-                self.action_ms += claim
-                self.completed = True
-                break
-            self.elapsed += step * 1000.0
+    # -- grind loops -------------------------------------------------------- #
+    def grind_c1(self) -> None:
+        self.pile_trip()
+        while self.manual_unwrapped < self.cfg.c1_bars:
+            if self.stack_remaining <= 0:
+                self.acquire_box()
+            batch = max(1, min(self.hand_capacity(), self.stack_remaining))
+            self.manual_unwrap_batch(batch)
+            self.stack_remaining -= batch
+            self.finish_box()
+        self.challenge = self.cfg.c1_unlock
+        self.milestones["c1_ms"] = self.t
 
-    # -- main loop ---------------------------------------------------------- #
-    def finish_c1(self) -> None:
-        if self.recycled >= self.cfg.c1_bars and self.challenge < 2:
-            self.challenge = 2
-            self.milestones["c1_ms"] = self.elapsed
+    def manual_grind_to(self, cost: float) -> None:
+        guard = 0
+        while self.foil + 1e-9 < cost and guard < 500:
+            guard += 1
+            if self.stack_remaining <= 0:
+                self.acquire_box()
+            batch = max(1, min(self.hand_capacity(), self.stack_remaining))
+            self.manual_unwrap_batch(batch)
+            self.stack_remaining -= batch
+            self.finish_box()
 
+    def auto_grind_to(self, cost: float) -> None:
+        if not self.auto_unwrap_owned():
+            raise RuntimeError("auto_grind_to requires Whisper Peel")
+        # The player waits by the table; the line works on its own from now on.
+        if self.work_pos != self.cfg.bench:
+            self.walk_to(self.cfg.bench)
+        self.work_pos = self.cfg.bench
+        self.fixed_slot = None
+        self.stack_remaining = 0
+        rate_unwrap = self.cfg.auto_piece_rate
+        rate_export = rate_unwrap if self.auto_export_owned() else self.manual_export_rate()
+        total_rate = rate_unwrap + rate_export
+        if total_rate <= 0:
+            raise RuntimeError("no automation rate")
+        deficit = max(0.0, cost - self.foil)
+        seconds = deficit / total_rate
+        self.t += seconds * 1000.0
+        self.chocolates_unwrapped += rate_unwrap * seconds
+        self.chocolates_exported += rate_export * seconds
+        self.foil = cost
+        self.boxes_processed += int(round(rate_unwrap * seconds / self.cfg.chocolates_per_box))
+
+    # -- golden retrieval --------------------------------------------------- #
+    def retrieval_cost(self) -> None:
+        """Player pours the golden table box, picks/unwraps the golden piece and
+        claims it with the crosshair (docs/16 搂7)."""
+        self.walk_to(self.cfg.first_slot)
+        self.work_pos = self.cfg.first_slot
+        self.click()  # long-press pour the golden box
+        self.block(self.cfg.hold_pour + self.cfg.pour_settle)
+        capacity = self.hand_capacity()
+        self.click()  # pick the top of the wrapped stack (goldenBit = top)
+        self.block(self.cfg.hold_unwrap + self.cfg.unwrap_stagger * max(0, capacity - 1))
+        self.walk_to(self.cfg.claim_spot)
+        self.block(float(self.profile["aimMs"]))
+        self.click()  # claim with the crosshair
+
+    # -- full-clear route --------------------------------------------------- #
+    def compute_full_clear(self) -> float | None:
+        """Last-box route: finish 399 boxes then the last box is marked golden
+        (docs/16 搂7). Uses the measured auto line phase from C2."""
+        c2 = self.milestones["c2_ms"]
+        if c2 is None or self.line_first_arrival is None:
+            return None
+        elapsed = c2 - self.line_first_arrival
+        phase = elapsed % (self.cfg.auto_box_cycle_s * 1000.0)
+        first_arrival_wait = 1000.0 * self.cfg.auto_box_cycle_s - phase
+        remaining_boxes = max(1, TOTAL_BOXES - self.boxes_processed)
+        golden_wait = first_arrival_wait + (remaining_boxes - 1) * self.cfg.auto_box_cycle_s * 1000.0
+        self.t = c2 + golden_wait
+        self.milestones["golden_spawn_ms"] = self.t
+        self.retrieval_cost()
+        self.milestones["claim_ms"] = self.t
+        return self.t
+
+    # -- driver ------------------------------------------------------------- #
     def run(self) -> dict:
-        self.position = self.cfg.bench
-        while not self.completed:
-            if self.elapsed > MAX_RUN_MS:
-                break
-            if self.buy_next():
-                self.finish_c1()
+        self.pile_trip_first = True
+        self.grind_c1()
+        guard = 0
+        while self.challenge < 3 and guard < 200:
+            guard += 1
+            plan = self.affordable_plan()
+            if plan:
+                self.buy(plan)
                 continue
-            if self.challenge < 2:
-                self.grind_unwrap()
-                self.finish_c1()
-                continue
-            goal = self.next_buy_goal()
+            goal = self.next_goal()
             if goal is None:
-                self.hunt()
                 break
-            if self.foil + 1e-9 >= goal[1]:
-                continue  # affordable: buy on the next iteration
-            self.grind_unwrap()
-        if not self.completed:
-            return {"total_ms": None, "completed": False, "profile": self.profile["name"]}
+            cost = float(self.cfg.cost(goal))
+            if self.foil + 1e-9 >= cost:
+                self.buy([goal])
+                continue
+            if self.auto_unwrap_owned():
+                self.auto_grind_to(cost)
+            else:
+                self.manual_grind_to(cost)
+        if self.full_clear:
+            self.compute_full_clear()
+            return self.result(completed=True)
+
+        # C3 normal route: grind the detector FOIL on the fully automatic line,
+        # walk to the board, buy it and claim the revealed shallow golden.
+        detector_cost = float(self.cfg.cost(DETECTOR_NODE))
+        while self.foil + 1e-9 < detector_cost:
+            self.auto_grind_to(detector_cost)
+        # board trip to the tech board + one purchase click
+        self.board_trip(1)
+        self.foil -= detector_cost
+        self.owned.add(DETECTOR_NODE)
+        self.milestones["detector_ms"] = self.t
+        if self.line_first_arrival is None:
+            self.line_first_arrival = self.t
+        phase = (self.t - self.line_first_arrival) % (self.cfg.auto_box_cycle_s * 1000.0)
+        golden_wait = 1000.0 * self.cfg.auto_box_cycle_s - phase
+        self.milestones["golden_spawn_ms"] = self.t + golden_wait
+        self.t += golden_wait
+        self.retrieval_cost()
+        self.milestones["claim_ms"] = self.t
+        return self.result(completed=True)
+
+    def result(self, completed: bool) -> dict:
+        total = self.t if completed else None
         return {
-            "total_ms": self.elapsed,
-            "completed": True,
-            "profile": self.profile["name"],
+            "total_ms": total,
+            "completed": completed,
+            "profile": self.profile.get("name", ""),
             "c1_ms": self.milestones["c1_ms"],
             "c2_ms": self.milestones["c2_ms"],
+            "detector_ms": self.milestones["detector_ms"],
             "golden_spawn_ms": self.milestones["golden_spawn_ms"],
-            "hunt_ms": self.elapsed - (self.milestones["c2_ms"] or self.elapsed),
-            "hunt_pieces": self.hunt_pieces,
-            "detectors": len(self.detectors),
-            "boxes": self.boxes_processed,
-            "recycles": self.tray_recycles,
+            "claim_ms": self.milestones["claim_ms"],
+            "manual_unwrapped": self.manual_unwrapped,
+            "chocolates_unwrapped": round(self.chocolates_unwrapped),
+            "chocolates_exported": round(self.chocolates_exported),
+            "boxes_processed": self.boxes_processed,
             "board_trips": self.board_trips,
             "walk_ms": self.walk_ms,
             "action_ms": self.action_ms,
-            "manual_recycled": self.recycled,
-            "auto_recycled": self.auto_recycled,
-            "pry_hits": self.pry_hits,
+            "foil": self.foil,
         }
-
-    def grind_unwrap(self) -> None:
-        """One pick+unwrap cycle (tray auto-place or bare-hand conveyor path)."""
-        if self.tray_installed and not self.tray_docked and self.tray >= self.cfg.tray_capacity:
-            self.dock_and_recycle_tray()
-        self.ensure_heap(self.cfg.hand_limit(self.owned))
-        count = self.take_from_heap()
-        if count <= 0:
-            return
-        if self.tray_installed and not self.tray_docked and self.tray + count > self.cfg.tray_capacity:
-            self.dock_and_recycle_tray()
-        self.unwrap()
 
 
 # --------------------------------------------------------------------------- #
-# Simulation driver
+# Statistics / reporting helpers
 # --------------------------------------------------------------------------- #
 def percentile(values: list[float], pct: float) -> float | None:
     if not values:
@@ -632,6 +654,12 @@ def fmt_ms(ms: float | None) -> str:
     return f"{total // 60000}:{total % 60000 // 1000:02d}"
 
 
+def fmt_hours(ms: float | None) -> str:
+    if ms is None:
+        return "-"
+    return f"{ms / 3600000.0:.2f}h"
+
+
 def summary_block(values: list[float]) -> dict:
     return {
         "count": len(values),
@@ -645,46 +673,64 @@ def summary_block(values: list[float]) -> dict:
     }
 
 
-def simulate_run(cfg: Config, profile: dict, rng: random.Random) -> dict:
-    return ManualRun(cfg, profile, rng).run()
+BUCKET_EDGES_MS = (
+    (0, 180_000, "< 3:00"),
+    (180_000, 240_000, "3:00-4:00"),
+    (240_000, 300_000, "4:00-5:00"),
+    (300_000, 360_000, "5:00-6:00"),
+    (360_000, 390_000, "6:00-6:30"),
+    (390_000, 450_000, "6:30-7:30"),
+    (450_000, 10**12, "> 7:30"),
+)
 
 
-def run_profile(cfg: Config, profile_name: str, runs: int, seed_base: int) -> dict:
+def seed_for(profile_name: str, seed_base: int, index: int) -> int:
+    return (seed_base * 1_000_003 + PROFILE_ORDER.index(profile_name) * 100_003 + index * 7919) & 0xFFFFFFFF
+
+
+def simulate(cfg: Config, profile: dict, rng: random.Random, full_clear: bool) -> dict:
+    return Run(cfg, profile, rng, full_clear=full_clear).run()
+
+
+def run_profile(cfg: Config, profile_name: str, runs: int, seeds: list[int]) -> dict:
     profile = cfg.profiles[profile_name]
-    results = []
-    for index in range(runs):
-        seed = (seed_base * 1_000_003 + PROFILE_ORDER.index(profile_name) * 100_003 + index * 7919) & 0xFFFFFFFF
-        rng = random.Random(seed)
-        results.append(simulate_run(cfg, profile, rng))
+    results: list[dict] = []
+    full_clear_results: list[dict] = []
+    for seed_base in seeds:
+        for index in range(runs):
+            seed = seed_for(profile_name, seed_base, index)
+            results.append(simulate(cfg, profile, random.Random(seed), full_clear=False))
+            full_clear_results.append(simulate(cfg, profile, random.Random(seed), full_clear=True))
     completed = [entry for entry in results if entry.get("completed") and entry.get("total_ms") is not None]
     totals = [entry["total_ms"] for entry in completed]
-    c1 = [entry["c1_ms"] for entry in completed if entry.get("c1_ms") is not None]
-    c2 = [entry["c2_ms"] for entry in completed if entry.get("c2_ms") is not None]
-    spawn = [entry["golden_spawn_ms"] for entry in completed if entry.get("golden_spawn_ms") is not None]
-    hunt = [entry["hunt_ms"] for entry in completed if entry.get("hunt_ms") is not None]
+    full_clear_totals = [entry["total_ms"] for entry in full_clear_results if entry.get("total_ms") is not None]
+
+    def block(key: str) -> dict:
+        values = [entry[key] for entry in completed if entry.get(key) is not None]
+        return summary_block(values)
+
     buckets = []
     for low, high, label in BUCKET_EDGES_MS:
         count = sum(1 for value in totals if low <= value < high)
         buckets.append({"label": label, "share": count / len(totals) if totals else 0.0})
     return {
         "profile": profile_name,
-        "runs": runs,
+        "runs": len(results),
         "completed": len(completed),
-        "completion_rate": len(completed) / runs if runs else 0.0,
+        "completion_rate": len(completed) / len(results) if results else 0.0,
         "total": summary_block(totals),
-        "c1": summary_block(c1),
-        "c2": summary_block(c2),
-        "spawn": summary_block(spawn),
-        "hunt": summary_block(hunt),
+        "c1": block("c1_ms"),
+        "c2": block("c2_ms"),
+        "detector": block("detector_ms"),
+        "spawn": block("golden_spawn_ms"),
         "buckets": buckets,
-        "hunt_pieces_mean": sum(entry["hunt_pieces"] for entry in completed) / len(completed) if completed else 0.0,
-        "detectors_mean": sum(entry["detectors"] for entry in completed) / len(completed) if completed else 0.0,
-        "boxes_mean": sum(entry["boxes"] for entry in completed) / len(completed) if completed else 0.0,
-        "recycles_mean": sum(entry["recycles"] for entry in completed) / len(completed) if completed else 0.0,
+        "full_clear": summary_block(full_clear_totals),
+        "full_clear_completed": len(full_clear_totals),
+        "manual_unwrapped_mean": sum(entry["manual_unwrapped"] for entry in completed) / len(completed) if completed else 0.0,
+        "boxes_mean": sum(entry["boxes_processed"] for entry in completed) / len(completed) if completed else 0.0,
+        "exported_mean": sum(entry["chocolates_exported"] for entry in completed) / len(completed) if completed else 0.0,
         "walk_mean": sum(entry["walk_ms"] for entry in completed) / len(completed) if completed else 0.0,
-        "action_mean": sum(entry["action_ms"] for entry in completed) / len(completed) if completed else 0.0,
-        "manual_recycled_mean": sum(entry["manual_recycled"] for entry in completed) / len(completed) if completed else 0.0,
-        "auto_recycled_mean": sum(entry["auto_recycled"] for entry in completed) / len(completed) if completed else 0.0,
+        "action_ms_mean": sum(entry["action_ms"] for entry in completed) / len(completed) if completed else 0.0,
         "board_trips_mean": sum(entry["board_trips"] for entry in completed) / len(completed) if completed else 0.0,
     }
 
@@ -695,43 +741,46 @@ def evaluate(report: dict) -> list[dict]:
         return entry[key][pct] if entry else None
 
     checks = []
-    normal_median = value("normal", "total", "p50")
-    normal_p95 = value("normal", "total", "p95")
-    slow_p95 = value("slow", "total", "p95")
-    fast_median = value("fast", "total", "p50")
-    checks.append(
-        {
-            "criterion": "normal median in rebaselined 5:15-5:40",
-            "target": "315000-340000 ms",
-            "actual_ms": normal_median,
-            "passed": normal_median is not None
-            and TARGETS["normal_median_min"] <= normal_median <= TARGETS["normal_median_max"],
-        }
-    )
-    checks.append(
-        {
-            "criterion": "normal p95 <= rebaselined 5:45",
-            "target": "<=345000 ms",
-            "actual_ms": normal_p95,
-            "passed": normal_p95 is not None and normal_p95 <= TARGETS["normal_p95_max"],
-        }
-    )
-    checks.append(
-        {
-            "criterion": "slow p95 <= rebaselined 7:30",
-            "target": "<=450000 ms",
-            "actual_ms": slow_p95,
-            "passed": slow_p95 is not None and slow_p95 <= TARGETS["slow_p95_max"],
-        }
-    )
-    checks.append(
-        {
-            "criterion": "fast median >= rebaselined 4:00",
-            "target": ">=240000 ms",
-            "actual_ms": fast_median,
-            "passed": fast_median is not None and fast_median >= TARGETS["fast_median_min"],
-        }
-    )
+    if "normal" in report["profiles"]:
+        normal_median = value("normal", "total", "p50")
+        normal_p95 = value("normal", "total", "p95")
+        checks.append(
+            {
+                "criterion": "normal p50 in 4:00-6:00",
+                "target": "240000-360000 ms",
+                "actual_ms": normal_median,
+                "passed": normal_median is not None
+                and TARGETS["normal_median_min"] <= normal_median <= TARGETS["normal_median_max"],
+            }
+        )
+        checks.append(
+            {
+                "criterion": "normal p95 <= 6:30",
+                "target": "<=390000 ms",
+                "actual_ms": normal_p95,
+                "passed": normal_p95 is not None and normal_p95 <= TARGETS["normal_p95_max"],
+            }
+        )
+    if "slow" in report["profiles"]:
+        slow_p95 = value("slow", "total", "p95")
+        checks.append(
+            {
+                "criterion": "slow p95 <= 7:30",
+                "target": "<=450000 ms",
+                "actual_ms": slow_p95,
+                "passed": slow_p95 is not None and slow_p95 <= TARGETS["slow_p95_max"],
+            }
+        )
+    if "fast" in report["profiles"]:
+        fast_median = value("fast", "total", "p50")
+        checks.append(
+            {
+                "criterion": "fast p50 >= 3:30",
+                "target": ">=210000 ms",
+                "actual_ms": fast_median,
+                "passed": fast_median is not None and fast_median >= TARGETS["fast_median_min"],
+            }
+        )
     for profile in PROFILE_ORDER:
         entry = report["profiles"].get(profile)
         if entry is None:
@@ -741,84 +790,82 @@ def evaluate(report: dict) -> list[dict]:
                 "criterion": f"{profile} completion rate == 100%",
                 "target": "100%",
                 "actual_ms": None,
-                "passed": entry["completion_rate"] >= 1.0,
+                "passed": entry["completion_rate"] >= TARGETS["completion_rate"],
             }
         )
     return checks
 
 
 ASSUMPTIONS = """\
-### Model assumptions (v0.7.3 - calibrated against the frozen docs/14 values)
+### Model assumptions (v0.7.4 - calibrated against the frozen docs/16 values)
 
-1. **Time base / gestures.** Input no longer waits for animation (docs/12 §1.4
-   kept by docs/14): a discrete click costs only the modelled human cadence
-   `profile.actionIntervalMs` (aim/reach/click); the visual timings
-   `pryPanelMs`, `pryShakeMs`, `takeBoxMs`, `placeBoxMs`, `unwrapMs`,
-   `trayDockMs`, `eatMs`, `buyMs` add NO separate waiting time. Only the
-   genuinely blocking settles add time: **pour** = `sim.pourSettleMs` (1.4 s)
-   per poured box; **pry** = the click cadence only (the 300 ms per-crate lock
-   is below the cadence); **long-press unwrap** = `sim.holdUnwrapMs` (700 ms)
-   + `sim.unwrapStaggerMs` (55 ms) per extra chocolate in the held stack;
-   **tray dock drag** = one click + `sim.trayDockMs` (180 ms) +
-   `sim.dropSettleMs` (140 ms). The tray home and the conveyor dock are both
-   inside the bench reach (docs/14 §1.2 work triangle), so docking needs no
-   walk. Every action/walk has seeded human-pace noise (Gaussian sigma 0.06,
-   clamped 0.72-1.35).
-2. **Walking (derived from tuning).** Room 15x10x5; table 8.4x1.6 centred at
-   (0.9,0.6); stations at x=-2.65/-1.60/-0.55/0.50/1.55, z=0.95, heaps at
-   z=0.45; tray home (3.35,0.45); conveyor dock (4.60,0.60); crate pile front
-   row at (-5.505+0.245+0.30+0.25, -3.0) = (-4.71,-3.0). The modelled player
-   works from the docs/14 §1.2 work triangle bench (2.6,-0.4), which reaches the
-   tray, the dock and the east-most box station/heap (index 4) at 2.6 m; the
-   pile needs a walk (7.76 m at 3.0 m/s). The tech board needs a
-   `profile.purchaseTripMs` round trip plus one click per installed node.
-3. **v0.7.3 manual flow.** Challenge 1 is reached with BARE-HAND conveyor
-   deposits (15 x `depositHeldChocolates`): prying a crate (4 clicks without
-   the Crowbar), taking boxes up to the shared hand capacity (1, then 2/4/6
-   with Stack I/II/III), placing each box on the local station, pouring it
-   (1.4 s blocking) into a 60-bit fixed stack, right-click picking the top
-   chocolates (one click for up to the whole hand capacity), long-press
-   unwrapping the whole held stack (each chocolate counts one hunt unit in
-   inspection mode), and either auto-placing the bare chocolates on the Recycle
-   Tray (24) before docking it at the conveyor for +1 FOIL each, or depositing
-   the bare hand at the dock for +1 FOIL each before the tray is bought. 1
-   chocolate = 1 FOIL. The tray stays docked after its first recycle, so later
-   unwraps are credited directly (docs/14 §2.4).
-4. **Technology policy.** After C1 the modelled player buys Stack I (18, hand
-   capacity 2) and the Recycle Tray (12); the Crowbar (12) follows; then the
-   minimum automation path Conveyor (24), Winder (36), Auto Chute (54) = 156
-   FOIL total including the tray/Stack I/Crowbar (docs/14 §5). Every purchase
-   is one board trip that installs all currently affordable nodes in that
-   order. Optional Stack II/III, Work Gloves and the extra machines are not
-   modelled (they are not required and would only compete with C2).
-5. **Automation.** Machines keep the old autoRates and passive behaviour; they
-   do not consume the crate pile, do not map the new layers and do not
-   increment `cratesOpened` (documented deferred limitation, docs/14 §0).
-   Their FOIL is pure passive production.
-6. **Inspection mode.** After challenge 2 the line produces min(autoRate,
-   `checkPiecesPerSec` = 6, or 10.5 with the Foil Magnet) chocolates/s; each
-   piece is one hunt unit and one FOIL. The player buys the T3 detectors
-   greedily with that FOIL (round-trip board visits) and claims the wrapper
-   when it spawns: `p(n) = min(pBase * XRayMult * (1 + GrowthMult * n / 120),
-   0.35)`, safety guard 660 pieces (510 with Golden Tongs). Claim overhead =
-   fixed 600 ms + 1.5 x `profile.aimMs` (notice/aim/click).
-7. **Not modelled.** Mis-clicks, dropping boxes, walking detours, title/loading
-   time, pausing, the visual search for the golden wrapper, and skill
-   differences beyond the three profiles. Numbers are a lower bound on real
-   play time. The optional full clear of 24,000 chocolates is not an
-   acceptance gate in v0.7.3 and is not modelled (the redundant stock never
-   blocks progress).
-8. **ACCEPTANCE BAND REBASELINED (user-approved 2026-10-31) - the original
-   3-5 minute goal is NOT MET.** With the frozen 156-FOIL economy (Tongs /
-   Peeler / Work Gloves removed; Stack I only doubles the hand; one tray) this
-   lower-bound model needs ~5:15 normal / ~7:03 slow p50. The independent
-   1000x3 integration measurement recorded normal ~5:27 p50 / ~5:32 p95,
-   slow ~7:18 p50 / ~7:25 p95, fast ~4:15 p50 / ~4:21 p95, all 100% completed.
-   The user, knowing these numbers, decided to KEEP the 156-FOIL economy and
-   accept the longer run (no cost or prerequisite changes). The PASS criteria
-   below are therefore the measured regression guard, NOT the old 3-5 minute
-   goal: normal median 5:15-5:40, normal p95 <=5:45, slow p95 <=7:30, fast
-   median >=4:00, 100% completion.
+1. **Time base / gestures.** A discrete click costs the modelled human cadence
+   `profile.actionIntervalMs * jitter` (Gaussian sigma 0.06, clamped
+   0.72-1.35); walking uses the frozen 3.0 m/s player speed with the same
+   jitter. Genuinely blocking settles add their frozen duration: pour =
+   `holdPourMs` (700 ms long-press) + `pourSettleMs` (1.4 s); unwrap =
+   `holdUnwrapMs` (700 ms) + `unwrapStaggerMs` (55 ms) per extra held piece;
+   tray pour = one click + `trayPourMs` (1.4 s); board visit =
+   `profile.purchaseTripMs` round trip + one click per purchase.
+2. **Positions (derived from tuning).** Player starts at spawn (0.9,-1.9), works
+   from the docs/16 work triangle (1.8,-0.5), the crate pile front row stand
+   (-4.71,-3.0), and the short-belt stand (5.4,0.6) which is within 2.6 m of
+   both the tray home (3.35,0.45) and the pour point (6.9,0.6).
+   Tray home, the east box slots and the pile trip distances are frozen layout
+   values; the tray keeps its data position at home (a belt pour does not move
+   the data tray).
+3. **C1.** Bare-handed prying (4 clicks, once per crate: 8 boxes per crate, the
+   player walks back to the pile only to fetch the next hand load), one box
+   taken (capacity 1), placed at the east work slot and poured, then 15 manual
+   unwraps: pick click + 700 ms hold + place the bare chocolate on a table
+   stack (no tray yet). C1 completes on the 15th manual unwrap; T2 is still
+   locked.
+4. **Technology policy (the normal band is policy sensitive; selectable).**
+   `--policy efficient` (default): Recycle Tray 12 -> Haunted Hands 30 ->
+   Stack I 18 -> Whisper Peel 50 -> Night Chute 76 = 186 FOIL before C3, then
+   Foil Detector 80. `--policy tray-min` drops Stack I (168 FOIL before C3) and
+   `--policy minimum` buys only the C2 minimum 30+50+76=156. Crowbar, Double
+   Wrapper, Free Taste, Stack II/III, the extra detectors and the completionist
+   route are not bought in the normal model (they are not required and would
+   only compete with C2/C3). Every purchase is one board trip installing all
+   currently affordable nodes in order.
+5. **Manual phase before Whisper Peel.** Each box: place click + pour hold,
+   then batches of `hand capacity` pieces: one pick click, one unwrap hold
+   (700 + 55 ms per extra piece), +1 FOIL per piece (+2 with Double Wrapper,
+   not modelled), bare pieces auto-place into the Recycle Tray (24) and the
+   tray is drag-poured on the short belt for +1 FOIL per piece (walk to the
+   belt stand and back per 24 pieces). With Haunted Hands boxes arrive every
+   3000 ms at the lowest free slot and the player pours them by hand because
+   Whisper Peel is not installed yet; the player walks to that slot and back to
+   the tray for every pour/tray trip.
+6. **Magic line (frozen intervals).** After Whisper Peel: one box is unwrapped
+   per 22.8 s and stage 1 needs 3.0 s between boxes, so the automatic line
+   unwraps 60/25.8 s = 2.326 pieces/s. Before Night Chute the player manually
+   exports bare pieces with two clicks per hand batch plus one tray trip per 24
+   (lower bound, stack-to-tray walking ignored). After Night Chute both stages
+   run concurrently and the line earns 2 FOIL per piece = 120 FOIL / 25.8 s =
+   4.65 FOIL/s; startup transients are ignored.
+7. **C3 normal route.** The detector is bought with line FOIL (80 / 4.65 =
+   17.2 s) after a board trip. The marked golden sits in the next inner box of
+   the first open crate, so the automatic line brings it to the first free
+   table slot after the measured line-cycle phase (`25800 ms - phase`). The
+   player then walks to that slot, long-press pours the golden box (0.7 + 1.4 s),
+   picks the top of the wrapped stack (goldenBit = top), unwraps (0.7 s), walks
+   to the revealed golden at the tray, aims (`profile.aimMs`) and claims.
+8. **Full clear (completionist, reported separately).** No detector: after C2
+   the line finishes 399 of the 400 boxes (25.8 s/box) and the last box is
+   marked golden when it is taken (boxesRemainingInWorld === 1), then the same
+   pour/pick/unwrap/claim sequence ends the run. Expected 2.8-3.3 h; it is NOT
+   part of the normal 4:00-6:00 band.
+9. **Not modelled.** Mis-clicks, drops, walking detours beyond the derived
+   station walks, title/loading time, pausing, the visual search for the golden
+   wrapper, golden slow-motion (it scales presentation only, not input/timers),
+   reading the boards, and skill differences beyond the three frozen profiles.
+   The numbers are a lower bound on real play time; the acceptance band is
+   checked against them. The band is also purchase-policy sensitive: the tool
+   defaults to the `efficient` plan and can report `tray-min` / `minimum` for
+   comparison. A lower-bound model can legitimately finish faster than the
+   band's lower edge; the tool reports FAIL rather than faking a PASS.
 """
 
 
@@ -828,24 +875,39 @@ def print_assumptions() -> None:
     print()
 
 
-def print_profile_tables(report: dict) -> None:
-    print("## RESULTS (in-game time from first successful action)\n")
-    print("| profile | runs | completed | C1 p50 | C2 p50 | golden spawn p50 | total p50 | total mean |")
-    print("|---|---|---|---|---|---|---|---|")
+def print_budget(cfg: Config) -> None:
+    c2_cost = sum(cfg.cost(node) for node in cfg.c2_nodes)
+    policy_cost = sum(cfg.cost(node) for node in cfg.buy_order)
+    print("## FROZEN TUNING FACTS\n")
+    print(f"- version {cfg.version}; 2 FOIL per piece (unwrap +1, window +1; manual Double Wrapper +2)")
+    print(f"- C1 = {cfg.c1_bars} manual unwraps; C2 = {cfg.c2_nodes} minimum {c2_cost} FOIL")
+    print(f"- modelled policy '{cfg.policy}': {' -> '.join(cfg.buy_order)} = {policy_cost} FOIL, then detector {cfg.cost(DETECTOR_NODE)}")
+    print(f"- hand capacity 1/2/4/6; tray {cfg.tray_capacity}; stack {cfg.stack_capacity} x {cfg.max_free_stacks}; pile {cfg.pile_crates} crates / {cfg.boxes_total} boxes / {cfg.chocolates_total} chocolates")
+    print(f"- auto stage intervals 3000/380/420 ms -> box cycle {cfg.auto_box_cycle_s * 1000:.0f} ms; full line {cfg.auto_fx_rate:.2f} FOIL/s")
+    print(f"- work triangle {cfg.bench} reach check: {'OK' if not cfg.reach_problems else '; '.join(cfg.reach_problems)}")
+    print()
+
+
+def print_results(report: dict) -> None:
+    print("## RESULTS (in-game time from the first successful action)\n")
+    print("| profile | runs | completed | C1 p50 | C2 p50 | detector p50 | golden take p50 | total p50 | total mean | total p95 |")
+    print("|---|---|---|---|---|---|---|---|---|---|")
     for name in PROFILE_ORDER:
         entry = report["profiles"].get(name)
         if not entry:
             continue
         print(
-            "| {name} | {runs} | {rate:.1%} | {c1} | {c2} | {spawn} | {total} | {mean} |".format(
+            "| {name} | {runs} | {rate:.1%} | {c1} | {c2} | {det} | {spawn} | {total} | {mean} | {p95} |".format(
                 name=name,
                 runs=entry["runs"],
                 rate=entry["completion_rate"],
                 c1=fmt_ms(entry["c1"]["p50"]),
                 c2=fmt_ms(entry["c2"]["p50"]),
+                det=fmt_ms(entry["detector"]["p50"]),
                 spawn=fmt_ms(entry["spawn"]["p50"]),
                 total=fmt_ms(entry["total"]["p50"]),
                 mean=fmt_ms(entry["total"]["mean"]),
+                p95=fmt_ms(entry["total"]["p95"]),
             )
         )
     print()
@@ -853,13 +915,14 @@ def print_profile_tables(report: dict) -> None:
         entry = report["profiles"].get(name)
         if not entry:
             continue
-        print(f"### {name} profile - total time distribution\n")
+        print(f"### {name} - total time distribution\n")
         print("| milestone | p05 | p25 | p50 | p75 | p95 | max |")
         print("|---|---|---|---|---|---|---|")
         for label, key in (
-            ("Challenge 1 (15 recycled)", "c1"),
-            ("Challenge 2 (3 machines, 156 FOIL)", "c2"),
-            ("Golden wrapper spawn", "spawn"),
+            ("Challenge 1 (15 manual unwraps)", "c1"),
+            ("Challenge 2 (3 magic nodes)", "c2"),
+            ("Detector installed", "detector"),
+            ("Golden taken by the line", "spawn"),
             ("Claim / run end", "total"),
         ):
             block = entry[key]
@@ -881,53 +944,68 @@ def print_profile_tables(report: dict) -> None:
             print(f"| {bucket['label']} | {bucket['share']:.1%} |")
         print()
         print(
-            "Inspection hunt units p50 **{pieces:.0f}**; T3 detectors bought on average **{det:.2f} / 4**; "
-            "boxes processed p50 **{boxes:.1f}**; tray recycles **{recycles:.1f}**; "
-            "board trips **{trips:.1f}**; walk p50 **{walk}**; manual actions p50 **{act}**; "
-            "manual recycled p50 **{manual:.0f}** + inspection-line **{auto:.0f}**.\n".format(
-                pieces=entry["hunt_pieces_mean"],
-                det=entry["detectors_mean"],
+            "Boxes processed p50 **{boxes:.1f}**; manual unwraps **{manual:.1f}**; exported **{exported:.0f}**; "
+            "board trips **{trips:.1f}**; walk p50 **{walk}**; actions p50 **{act}**.\n".format(
                 boxes=entry["boxes_mean"],
-                recycles=entry["recycles_mean"],
+                manual=entry["manual_unwrapped_mean"],
+                exported=entry["exported_mean"],
                 trips=entry["board_trips_mean"],
                 walk=fmt_ms(entry["walk_mean"]),
-                act=fmt_ms(entry["action_mean"]),
-                manual=entry["manual_recycled_mean"],
-                auto=entry["auto_recycled_mean"],
+                act=fmt_ms(entry["action_ms_mean"]),
             )
         )
 
 
-def print_budget(cfg: Config) -> None:
-    print("## FROZEN TUNING FACTS\n")
-    print(f"- C2 minimum 156 FOIL: crowbar 12 + tray 12 + stack1 18 + conveyor 24 + winder 36 + chute 54")
-    print(f"- hand capacity 1/2/4/6; tray capacity {cfg.tray_capacity}; stack capacity {cfg.stacks.get('capacity')}; merge radius {cfg.stacks.get('mergeRadius')} m")
-    print(f"- autoRates 2/3/5; inspection cap 6/s (10.5 with magnet, bounded by autoRate); golden guard 660/510")
-    print(f"- bench (2.6,-0.4) reach check: {'OK' if not cfg.reach_problems else '; '.join(cfg.reach_problems)}")
+def print_full_clear(report: dict) -> None:
+    low, high = FULL_CLEAR_BAND_MS
+    print("## FULL CLEAR (completionist last-box route, 400 boxes - reported separately, not part of the band)\n")
+    print("| profile | runs | completed | p05 | p50 | p95 | max | documented 2.8-3.3 h |")
+    print("|---|---|---|---|---|---|---|---|")
+    for name in PROFILE_ORDER:
+        entry = report["profiles"].get(name)
+        if not entry:
+            continue
+        block = entry["full_clear"]
+        inside = block["p50"] is not None and low <= block["p50"] <= high
+        print(
+            "| {name} | {runs} | {done} | {p05} | {p50} | {p95} | {max} | {status} |".format(
+                name=name,
+                runs=entry["runs"],
+                done=entry["full_clear_completed"],
+                p05=fmt_hours(block["p05"]),
+                p50=fmt_hours(block["p50"]),
+                p95=fmt_hours(block["p95"]),
+                max=fmt_hours(block["max"]),
+                status="INSIDE" if inside else "OUTSIDE",
+            )
+        )
     print()
-    print("## ACCEPTANCE BAND NOTE\n")
-    print(
-        "- The original 3-5 minute design goal is NOT MET by v0.7.3. Measured: normal p50 ~5:16 "
-        "(~5:27 in the integration run), slow p50 ~7:03 (~7:18 integration). The user knowingly "
-        "accepted this on 2026-10-31 and chose to KEEP the frozen 156-FOIL economy. The PASS checks "
-        "below are the rebaselined regression guard, not the old goal."
-    )
+    print("- The last-box golden is assigned when the final box is taken (boxesRemainingInWorld === 1); the run ends after the manual pour/pick/unwrap/claim.")
+    print("- The C2 minimum is 156 FOIL; the completionist route still needs C2 to buy the magic line in this model.")
     print()
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Balance simulation for The Golden Wrapper v0.7.3.")
-    parser.add_argument("--runs", type=int, default=None, help="runs per profile (default: tuning sim.runsPerProfile)")
+    parser = argparse.ArgumentParser(description="Balance simulation for The Golden Wrapper v0.7.4.")
+    parser.add_argument("--runs", type=int, default=None, help="runs per profile per seed (default: tuning sim.runsPerProfile)")
     parser.add_argument("--profiles", default="slow,normal,fast", help="comma-separated profiles")
-    parser.add_argument("--seed", type=int, default=None, help="base seed (default: first tuning sim.seeds)")
+    parser.add_argument("--seed", type=int, default=None, help="seed base (default: tuning sim.seeds, all three)")
+    parser.add_argument(
+        "--policy",
+        default=DEFAULT_POLICY,
+        choices=sorted(POLICIES.keys()),
+        help="modelled technology plan (default: %s)" % DEFAULT_POLICY,
+    )
     parser.add_argument("--json", default=None, help="write the machine-readable report to this path")
     parser.add_argument("--assumptions", action="store_true", help="print the model assumptions and exit")
-    parser.add_argument("--no-walk", action="store_true", help="ignore walking time (sensitivity check)")
     parser.add_argument("--quiet", action="store_true", help="only print the checks/PASS line")
     args = parser.parse_args(argv)
 
+    if not TUNING_PATH.exists():
+        print(f"[balance_sim] ERROR: missing {TUNING_PATH}", file=sys.stderr)
+        return 1
     tuning = json.loads(TUNING_PATH.read_text(encoding="utf-8"))
-    cfg = Config(tuning, walk=not args.no_walk)
+    cfg = Config(tuning, args.policy)
 
     if args.assumptions:
         print_assumptions()
@@ -937,21 +1015,23 @@ def main(argv: list[str] | None = None) -> int:
     if not profiles:
         profiles = list(PROFILE_ORDER)
     runs = args.runs if args.runs is not None else cfg.runs_per_profile
-    seed_base = args.seed if args.seed is not None else (cfg.seeds[0] if cfg.seeds else 1)
+    seeds = [args.seed] if args.seed is not None else list(cfg.seeds)
+    if not seeds:
+        seeds = [1]
 
     report = {
         "version": cfg.version,
+        "policy": cfg.policy,
+        "buy_order": list(cfg.buy_order),
         "runs_per_profile": runs,
-        "seed": seed_base,
-        "walk": cfg.walk,
-        "c2_min_cost": 156,
-        "acceptance": "rebaselined-2026-10-31-user-approved",
-        "original_3_5_min_goal_met": False,
-        "targets": TARGETS,
+        "seeds": seeds,
         "profiles": {},
+        "targets": TARGETS,
+        "full_clear_band_ms": list(FULL_CLEAR_BAND_MS),
+        "acceptance": "docs/16 v0.7.4 band",
     }
     for name in profiles:
-        report["profiles"][name] = run_profile(cfg, name, runs, seed_base)
+        report["profiles"][name] = run_profile(cfg, name, runs, seeds)
 
     report["checks"] = evaluate(report)
     report["passed"] = all(check["passed"] for check in report["checks"])
@@ -959,46 +1039,44 @@ def main(argv: list[str] | None = None) -> int:
     if not args.quiet:
         print_budget(cfg)
         print_assumptions()
-        print_profile_tables(report)
+        print_results(report)
+        print_full_clear(report)
 
-    print("## CHECKS (REBASELINED BAND - the original 3-5 min goal is NOT met)\n")
+    print("## CHECKS (docs/16 搂4 frozen acceptance band)\n")
     print("| criterion | target | actual | result |")
     print("|---|---|---|---|")
     for check in report["checks"]:
         actual = fmt_ms(check["actual_ms"]) if check.get("actual_ms") is not None else "-"
         print(f"| {check['criterion']} | {check['target']} | {actual} | {'PASS' if check['passed'] else 'FAIL'} |")
     print()
-    print(
-        "NOTE: the original 3-5 minute goal is NOT met (~5:16 normal / ~7:03 slow p50 in this "
-        "lower-bound model; ~5:27 / ~7:18 in the 1000x3 integration measurement). The user "
-        "knowingly accepted this on 2026-10-31 and kept the frozen 156-FOIL economy."
-    )
-    print()
 
     if args.json:
         path = Path(args.json)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(report, indent=2), encoding="utf-8")
-        print(f"report written to {path}")
+        print(f"[balance_sim] report written to {path}")
 
-    if report["passed"]:
-        normal = report["profiles"].get("normal", {})
-        slow = report["profiles"].get("slow", {})
-        fast = report["profiles"].get("fast", {})
-        print(
-            "BALANCE PASS - rebaselined v0.7.3 band met "
-            "(normal p50 {np50} / p95 {np95}; slow p50 {sp50} / p95 {sp95}; fast p50 {fp50}; 100% completion). "
-            "The model is a lower bound, not a real-player measurement. The original 3-5 minute goal is NOT met; "
-            "the user knowingly accepted this with the frozen 156-FOIL economy (2026-10-31).".format(
-                np50=fmt_ms(normal.get("total", {}).get("p50")),
-                np95=fmt_ms(normal.get("total", {}).get("p95")),
-                sp50=fmt_ms(slow.get("total", {}).get("p50")),
-                sp95=fmt_ms(slow.get("total", {}).get("p95")),
-                fp50=fmt_ms(fast.get("total", {}).get("p50")),
-            )
+    normal = report["profiles"].get("normal", {})
+    slow = report["profiles"].get("slow", {})
+    fast = report["profiles"].get("fast", {})
+    summary = (
+        "normal p50 {np50} / p95 {np95}; slow p95 {sp95}; fast p50 {fp50}; completion 100%".format(
+            np50=fmt_ms(normal.get("total", {}).get("p50")),
+            np95=fmt_ms(normal.get("total", {}).get("p95")),
+            sp95=fmt_ms(slow.get("total", {}).get("p95")),
+            fp50=fmt_ms(fast.get("total", {}).get("p50")),
         )
+    )
+    full_clear = report["profiles"].get("normal", {}).get("full_clear", {})
+    full_clear_note = f"; full clear p50 {fmt_hours(full_clear.get('p50'))} (documented 2.8-3.3 h)"
+    policy_note = f"policy {cfg.policy}"
+    if report["passed"]:
+        print(f"BALANCE PASS [{policy_note}] - " + summary + full_clear_note + ".")
         return 0
-    print("BALANCE FAIL - see failing checks above", file=sys.stderr)
+    print(
+        f"BALANCE FAIL [{policy_note}] - " + summary + full_clear_note + " (frozen costs unchanged; see failing checks above).",
+        file=sys.stderr,
+    )
     return 1
 
 

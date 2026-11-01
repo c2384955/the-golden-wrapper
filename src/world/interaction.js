@@ -1,27 +1,36 @@
-/* OWNER: interaction-dev — v0.7.3 interaction layer (docs/14 contract).
+/* OWNER: interaction-dev — v0.7.4 interaction layer (docs/16 contract).
  *
- * v0.7.3 flow (docs/14 §2):
- *   LEFT   press: immediate action (pry crate, buy board, claim golden, eat a
- *          bare chocolate from tray/stack).  While the hand holds WRAPPED
- *          chocolate, holding LEFT for holdUnwrapMs (700 ms) fills the shell's
- *          crosshair ring and calls core.unwrapHeld ONCE; releasing / focus
- *          loss / pause / hand change cancels.  Pointing at tech-board/golden
- *          still executes immediately even with wrapped chocolate in hand.
- *   RIGHT  crate-box -> take 1 box; table-box -> pour; table-stack -> pick the
- *          whole stack into free capacity (same wrapped state) or put the held
- *          chocolate stack back/merge; table -> place box (empty slot) or place
- *          the held chocolate stack; tray -> hold-drag the tray anywhere valid
- *          on the table (release over the conveyor dock to dock); conveyor ->
- *          deposit held BARE chocolates (wrapped is rejected).
+ * v0.7.4 flow (docs/16 §3/§9.4):
+ *   LEFT   press: board/golden stay immediate.  Aiming at a closed TABLE BOX
+ *          starts the generalised 700 ms POUR hold (pour wins even while the
+ *          hand holds wrapped chocolate); otherwise a wrapped hand starts the
+ *          700 ms UNWRAP hold; without wrapped chocolate a crate-pile pry, a
+ *          tray/stack eat.  Releasing before 700 ms / focus loss / pause / hand
+ *          change cancels; a short press performs no other action (no global
+ *          lock — the raycast/prompt keep running).
+ *   RIGHT  crate-box -> take 1 box; table-box -> core.takeTableBox + rig
+ *          takeTableBoxVisual (hand-full toast); table-stack -> pick the whole
+ *          stack or put the held stack back/merge; tray -> drag the tray over
+ *          the table ∪ short belt; short belt -> deposit held BARE chocolates;
+ *          table -> place a box (free slot) or the held chocolate stack.
+ *          Right-click pour/tray-station logic is REMOVED (pour is the left hold now).
+ *   TRAY   drag over the table = core.setTrayPosition (table-only); release
+ *          over the short belt with a non-empty tray = core.exportTray +
+ *          rig.pourTrayToWindow({count,from,onDone}) and the data tray position
+ *          stays on the table; an empty tray restores without pouring.
  *
- * Only the tray is draggable.  Input adds onPrimaryUp/onPrimaryCancel (see
- * src/input/input.js) and nothing else about mouse look/lock changes.
+ * The hold state is {active, mode:"unwrap"|"pour", slot, elapsedMs, ratio, sig,
+ * targetType, completed}.  Input only reuses onPrimaryUp/onPrimaryCancel/
+ * isPrimaryHeld (see src/input/input.js) and nothing about mouse look/lock
+ * changes.
  *
- * Rules live in GW.core v5 (hand/stacks/tray/pry), picking policy in
- * GW.core.select when present (with an identical local fallback), visuals in
- * GW.world.rig.  This module only decides what happens and keeps the v0.7.2
- * invariants: same-frame dispatch, 1-frame debounce, per-target settle only, no
- * global lock, raycast/hover/prompt keep running during animations.
+ * Rules live in GW.core v6 (hand/stacks/tray/pry/pour/take-table-box/export-tray),
+ * automation status in GW.core.automation, golden state in data.golden,
+ * detector hint in GW.world.magic, picking policy in GW.core.select when
+ * present (with an identical local fallback), visuals in GW.world.rig.  This
+ * module only decides what happens and keeps the invariants: same-frame
+ * dispatch, 1-frame debounce, per-target settle only, no global lock,
+ * raycast/hover/prompt keep running during animations.
  */
 (() => {
   const GW = window.GW;
@@ -37,25 +46,29 @@
   const CENTER = new THREE.Vector2(0, 0);
   const TABLE_SLOTS = 5;
   const TRAY_CAPACITY = (L.tray && typeof L.tray.capacity === "number" && L.tray.capacity) || 24;
-  const CONVEYOR = L.conveyor || { x: 4.6, z: 0.6, dock: { w: 0.9, d: 0.56 } };
+  // Frozen v0.7.4 short-belt fallbacks (docs/16 §2); core.conveyorBelt() /
+  // rig.getConveyorZone() are authoritative once the v6 modules land.
+  const BELT_DEFAULTS = { minX: 6.3, maxX: 7.5, width: 0.56, topY: 0.98, z: 0.6 };
   const MAX_HIT_ORDER = 5;
   const MAX_RAY_HITS = 96;
   const BOXES_PER_CRATE = (T.pile && typeof T.pile.boxesPerCrate === "number" && T.pile.boxesPerCrate) || 8;
-  // HOLD_UNWRAP_MS is a read-bar duration, not an animation: docs/14 freezes
-  // 700 ms and the balance model uses the same number, so it is NOT scaled by
-  // Sugar Rush (the unwrap animation itself is scaled by the rig/core).
-  const HOLD_UNWRAP_MS = numOr(SIM.holdUnwrapMs, numOr(TIMINGS.holdUnwrapMs, 700));
+  // The hold is a read-bar duration, not an animation: docs/16 freezes 700 ms
+  // for BOTH the unwrap and the pour hold, so it is NOT scaled by Sugar Rush
+  // (the animations themselves are scaled by the rig/core).
+  const HOLD_MS = numOr(SIM.holdUnwrapMs, numOr(TIMINGS.holdUnwrapMs, numOr(SIM.holdPourMs, 700)));
 
-  // English fallbacks for prompt keys; COPY v5 ships all of them, these only
+  // English fallbacks for prompt keys; COPY v6 ships all of them, these only
   // protect the build while copy.json is mid-landing.
   const NEW_PROMPTS = {
     pryPanel: "PRY THE PANEL",
     pryMore: "PRY THE PANEL · {n} MORE",
     pryOpen: "PRY OPEN",
     takeBox: "TAKE CHOCOLATE BOX",
+    takeTableBox: "TAKE THE BOX BACK",
     handFull: "HAND FULL",
     placeBox: "PLACE BOX ON THE TABLE",
     tableFull: "TABLE FULL",
+    holdPour: "HOLD LEFT TO POUR",
     pourBox: "POUR THE CHOCOLATES",
     boxPouring: "POURING",
     pickChocolate: "PICK UP CHOCOLATE",
@@ -69,17 +82,26 @@
     stateMismatch: "FINISH THIS STACK FIRST",
     stackFull: "STACK FULL",
     dragTray: "DRAG THE TRAY",
-    dockTray: "DROP THE TRAY ON THE CONVEYOR",
-    depositChocolate: "SEND TO THE CONVEYOR",
-    conveyorRunning: "CONVEYOR RUNNING",
-    trayDocked: "TRAY DOCKED",
-    trayLocked: "TRAY LOCKED",
-    trayFull: "TRAY FULL · RECYCLE",
+    pourTray: "DROP THE TRAY ON THE WINDOW",
+    depositChocolate: "SEND TO THE WINDOW",
+    windowRunning: "WINDOW RUNNING",
+    trayFull: "TRAY FULL · SEND TO THE WINDOW",
+    trayEmpty: "TRAY EMPTY",
     eat: "EAT (+SUGAR RUSH)",
+    eatFree: "EAT (+0.5 FOIL)",
     eatBlocked: "SUGAR RUSH ACTIVE",
     claim: "CLAIM THE GOLDEN WRAPPER",
+    goldenClose: "THE GOLDEN WRAPPER IS CLOSE",
     pileEmpty: "EMPTY PILE",
     crateEmpty: "EMPTY",
+  };
+  const DETECTOR_FALLBACKS = {
+    hint: "DETECTOR · {arrow} · {range}",
+    searching: "DETECTOR · SEARCHING",
+    noSignal: "DETECTOR · NO SIGNAL",
+    near: "NEAR",
+    far: "FAR",
+    installed: "FOIL DETECTOR INSTALLED",
   };
 
   function numOr(value, fallback) {
@@ -120,7 +142,19 @@
   let dragKind = "";
   let pouring = []; // [{slot, leftMs}] per-target pour settle
   let prySettles = []; // [{crateIndex, leftMs}] per-crate pry settle
-  const hold = { active: false, elapsedMs: 0, ratio: 0, sig: "", completed: false, targetType: "" };
+  // Generalised 700 ms hold (docs/16 §9.4): mode "unwrap" (wrapped hand) or
+  // "pour" (closed table box).  sig is the cancellation signature: for unwrap
+  // the hand shape, for pour the addressed box; slot is the pour slot.
+  const hold = {
+    active: false,
+    mode: "",
+    slot: -1,
+    elapsedMs: 0,
+    ratio: 0,
+    sig: "",
+    targetType: "",
+    completed: false,
+  };
   let forcedRay = true;
   let rayCount = 0;
   let lastBoardHover = null;
@@ -133,6 +167,8 @@
   let debounceDrops = 0;
   let rigStateCache = null;
   let rigStateFrame = -1;
+  let lastAutoStatus = null;
+  let lastDetectorHint = null;
   const apiGaps = Object.create(null);
 
   // ---------------------------------------------------------------------------
@@ -192,8 +228,12 @@
     return (GW.world && GW.world.board) || {};
   }
 
-  function objectsApi() {
-    return (GW.world && GW.world.objects) || {};
+  function magicApi() {
+    return (GW.world && GW.world.magic) || {};
+  }
+
+  function automationApi() {
+    return (GW.core && GW.core.automation) || {};
   }
 
   function dragApi() {
@@ -512,28 +552,126 @@
     return null;
   }
 
+  // ---------------------------------------------------------------------------
+  // Golden / detector / automation reads (docs/16 §4/§6.3/§7)
+  // ---------------------------------------------------------------------------
+
+  // v6 golden is data.golden = {mode, state:"pending"|"hidden"|"revealed"|
+  // "claimed", source,...}; only "revealed" is claimable (docs/16 §7).
+  function goldenInfo() {
+    const d = data();
+    const golden = d && d.golden && typeof d.golden === "object" ? d.golden : null;
+    const rigState = call(rigApi(), "getGoldenState") || {};
+    if (golden) {
+      return {
+        state: typeof golden.state === "string" ? golden.state : "",
+        mode: typeof golden.mode === "string" ? golden.mode : "",
+        source: typeof golden.source === "string" ? golden.source : "",
+        visible: golden.state === "revealed",
+        revealed: golden.state === "revealed",
+        claimed: golden.state === "claimed",
+      };
+    }
+    // Tolerant fallback while the v6 core is mid-landing / for rig-only rigs.
+    const revealed = rigState.revealed === true || rigState.state === "revealed";
+    return {
+      state: typeof rigState.state === "string" ? rigState.state : revealed ? "revealed" : "",
+      mode: typeof rigState.mode === "string" ? rigState.mode : "",
+      source: "",
+      visible: rigState.visible === true && (revealed || rigState.visible !== false),
+      revealed,
+      claimed: rigState.claimed === true,
+    };
+  }
+
+  function goldenRevealed() {
+    if (goldenClaimed) return false;
+    return goldenInfo().revealed;
+  }
+
   function goldenVisible() {
+    const info = goldenInfo();
+    if (info.visible || info.revealed) return true;
     const status = call(rigApi(), "getGoldenState");
-    if (status && typeof status.visible === "boolean") return status.visible;
-    const golden = call(rigApi(), "getGolden");
-    return !!(golden && golden.visible);
+    return !!(status && status.visible);
   }
 
   function goldenSpawned() {
-    const d = data();
-    if (d && d.huntGolden === 1) return true;
-    return goldenVisible();
+    return goldenRevealed();
+  }
+
+  function detectorOwned() {
+    const info = derived();
+    if (typeof info.detectorOwned === "boolean") return info.detectorOwned;
+    return hasNode("t3-detector");
+  }
+
+  function playerSnapshot() {
+    if (!camera) return { x: 0, y: 1.6, z: 0, yaw, pitch };
+    return {
+      x: camera.position.x,
+      y: camera.position.y,
+      z: camera.position.z,
+      yaw,
+      pitch,
+    };
+  }
+
+  function detectorHint() {
+    const magic = magicApi();
+    let hint = null;
+    if (typeof magic.getDetectorHint === "function") {
+      hint = call(magic, "getDetectorHint", state, playerSnapshot());
+    }
+    // Integration fallback: the frozen rules hint lives in core.golden.hint and
+    // magic only adapts it; if world.magic has not landed yet, read it directly.
+    if (!hint && GW.core && GW.core.golden && typeof GW.core.golden.hint === "function") {
+      hint = call(GW.core.golden, "hint", state, playerSnapshot());
+    }
+    lastDetectorHint = hint && typeof hint === "object" ? hint : null;
+    return lastDetectorHint;
+  }
+
+  function detectorHintText(hint) {
+    const copy = (COPY && COPY.detector) || {};
+    const fallback = DETECTOR_FALLBACKS;
+    if (!hint || hint.available === false) {
+      return copy.noSignal || fallback.noSignal;
+    }
+    const template = copy.hint || fallback.hint;
+    const arrow = typeof hint.arrow === "string" && hint.arrow ? hint.arrow : "·";
+    let range = typeof hint.range === "string" && hint.range ? hint.range : "";
+    if (!range && typeof hint.near === "boolean") range = hint.near ? copy.near || fallback.near : copy.far || fallback.far;
+    if (!range && typeof hint.distance === "number") range = hint.distance <= 3 ? copy.near || fallback.near : copy.far || fallback.far;
+    if (typeof hint.text === "string" && hint.text) return hint.text;
+    return template.replace("{arrow}", arrow).replace("{range}", range || fallback.far);
+  }
+
+  function automationStatus() {
+    const automation = automationApi();
+    if (typeof automation.status !== "function") {
+      lastAutoStatus = null;
+      return null;
+    }
+    const status = call(automation, "status", state);
+    lastAutoStatus = status && typeof status === "object" ? status : null;
+    return lastAutoStatus;
+  }
+
+  function automationPaused() {
+    const status = automationStatus();
+    return !!(status && status.paused === true);
   }
 
   // ---------------------------------------------------------------------------
-  // Layout helpers (table plane, conveyor dock, tray validity)
+  // Layout helpers (table plane, short belt, tray validity)
   // ---------------------------------------------------------------------------
 
   function tableRect() {
     const world = GW.world || {};
     if (world.tableRect) return world.tableRect;
-    const table = L.table || { length: 8.4, width: 1.6 };
-    const center = table.center || { x: 0.9, z: 0.6 };
+    const table = L.table || { length: 7.4, width: 1.6, center: { x: 0.4, z: 0.6 } };
+    const center = table.center || { x: 0.4, z: 0.6 };
     return {
       minX: center.x - table.length / 2,
       maxX: center.x + table.length / 2,
@@ -554,41 +692,56 @@
     return x >= zone.minX - m && x <= zone.maxX + m && z >= zone.minZ - m && z <= zone.maxZ + m;
   }
 
-  function conveyorZone() {
+  // Short conveyor belt (docs/16 §2/§9.2): x[6.3,7.5], z width .56, top .98.
+  function shortBeltInfo() {
+    const core = GW.core || {};
+    const belt = (L.conveyor && L.conveyor.belt) || {};
+    const coreBelt = typeof core.conveyorBelt === "function" ? call(core, "conveyorBelt") : null;
+    const source = coreBelt && typeof coreBelt.minX === "number" ? coreBelt : null;
     const rig = rigApi();
+    let rigZone = null;
     if (typeof rig.getConveyorZone === "function") {
-      const zone = call(rig, "getConveyorZone");
-      if (zone && typeof zone.minX === "number") return zone;
+      rigZone = call(rig, "getConveyorZone");
+      if (!rigZone || typeof rigZone.minX !== "number") rigZone = null;
     }
     const world = GW.world || {};
-    if (world.zones && world.zones.conveyor) return world.zones.conveyor;
-    if (world.conveyorZone) return world.conveyorZone;
-    const dock = CONVEYOR.dock || { w: 0.9, d: 0.56 };
-    const w = numOr(dock.w, 0.9);
-    const d = numOr(dock.d, 0.56);
-    const cx = numOr(CONVEYOR.x, 4.6);
-    const cz = numOr(CONVEYOR.z, 0.6);
-    return { minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2, maxZ: cz + d / 2 };
+    const fallback = (world.zones && world.zones.conveyor) || null;
+    const minX = numOr(source && source.minX, numOr(belt.minX, numOr(rigZone && rigZone.minX, numOr(fallback && fallback.minX, BELT_DEFAULTS.minX))));
+    const maxX = numOr(source && source.maxX, numOr(belt.maxX, numOr(rigZone && rigZone.maxX, numOr(fallback && fallback.maxX, BELT_DEFAULTS.maxX))));
+    const width = numOr(belt.width, numOr(source && source.width, BELT_DEFAULTS.width));
+    const z = numOr(
+      source && typeof source.z === "number" ? source.z : null,
+      numOr(belt.z, numOr(L.conveyor && L.conveyor.pour && L.conveyor.pour.z, numOr(rigZone && rigZone.minZ != null ? (rigZone.minZ + rigZone.maxZ) / 2 : null, BELT_DEFAULTS.z)))
+    );
+    const minZ = numOr(source && source.minZ, numOr(rigZone && rigZone.minZ, numOr(fallback && fallback.minZ, z - width / 2)));
+    const maxZ = numOr(source && source.maxZ, numOr(rigZone && rigZone.maxZ, numOr(fallback && fallback.maxZ, z + width / 2)));
+    const topY = numOr(belt.topY, numOr(source && source.topY, BELT_DEFAULTS.topY));
+    return { minX, maxX, minZ, maxZ, width, z, topY };
   }
 
-  function dockCenter() {
-    const rig = rigApi();
-    if (typeof rig.getConveyorDockPosition === "function") {
-      const pos = call(rig, "getConveyorDockPosition");
-      if (pos && typeof pos.x === "number" && typeof pos.z === "number") return { x: pos.x, z: pos.z };
-    }
-    return { x: numOr(CONVEYOR.x, 4.6), z: numOr(CONVEYOR.z, 0.6) };
+  function conveyorZone() {
+    const belt = shortBeltInfo();
+    return { minX: belt.minX, maxX: belt.maxX, minZ: belt.minZ, maxZ: belt.maxZ };
   }
 
-  function trayDocked() {
+  // Short-belt "pour" spot (docs/16 §9.2 getConveyorPourPosition).
+  function beltPourPosition() {
     const rig = rigApi();
-    if (typeof rig.isTrayDocked === "function") {
-      const value = call(rig, "isTrayDocked");
-      if (typeof value === "boolean") return value;
+    if (typeof rig.getConveyorPourPosition === "function") {
+      const pos = call(rig, "getConveyorPourPosition");
+      if (pos && typeof pos.x === "number" && typeof pos.z === "number") return { x: pos.x, y: pos.y, z: pos.z };
     }
-    const pos = trayPos();
-    if (!pos) return false;
-    return inZone(pos.x, pos.z, conveyorZone(), 0.02);
+    const core = GW.core || {};
+    if (typeof core.conveyorPour === "function") {
+      const pos = call(core, "conveyorPour");
+      if (pos && typeof pos.x === "number" && typeof pos.z === "number") return { x: pos.x, y: pos.y, z: pos.z };
+    }
+    const pour = (L.conveyor && L.conveyor.pour) || {};
+    return { x: numOr(pour.x, BELT_DEFAULTS.minX + (BELT_DEFAULTS.maxX - BELT_DEFAULTS.minX) / 2), z: numOr(pour.z, BELT_DEFAULTS.z) };
+  }
+
+  function trayOnBelt(x, z) {
+    return inZone(x, z, conveyorZone(), 0.02);
   }
 
   function aimTablePoint(fresh) {
@@ -721,6 +874,13 @@
       const boardList = call(board, "getInteractables");
       if (Array.isArray(boardList)) for (const item of boardList) if (item) list.push(item);
     }
+    // docs/16 §9.3/§9.4: the fixed detector lives in GW.world.magic and exposes
+    // one invisible/transparent target proxy (userData.type="detector").
+    const magic = magicApi();
+    if (typeof magic.getInteractables === "function") {
+      const magicList = call(magic, "getInteractables");
+      if (Array.isArray(magicList)) for (const item of magicList) if (item) list.push(item);
+    }
     return list;
   }
 
@@ -852,6 +1012,12 @@
       value.stackId = stackIdOf(instanceId, userData);
       const st = stackById(value.stackId);
       if (st) value.slot = Number.isInteger(st.slot) ? st.slot : -1;
+    } else if (type === "detector") {
+      // magic owns the fixed brass detector; interaction only exposes it as a
+      // crosshair target whose prompt is magic.getDetectorHint (docs/16 §7).
+      value.detector = true;
+    } else if (type === "golden") {
+      value.goldenRevealed = goldenRevealed();
     } else if (type === "occluder") {
       value.occluderType = typeof userData.occluder === "string" ? userData.occluder : "";
       if (value.occluderType === "shell") {
@@ -882,7 +1048,6 @@
       trayCount: trayNow,
       trayCapacity: trayCapacity(),
       trayFull: trayNow >= trayCapacity(),
-      trayDocked: trayDocked(),
       table: Array.isArray(d.table) ? d.table : [],
       stacks: stacksSnapshot(),
       stackList: stacksList(),
@@ -909,15 +1074,24 @@
       isExposed: isCrateExposed,
       crateBoxCount,
       pileHasBit: function () {
-        return false; // v0.7.3 stacks are addressed by stackId, not per-bit
+        return false; // v0.7.4 stacks are addressed by stackId, not per-bit
       },
       pryProgress,
       pryNeeded: pryNeeded(),
       crowbar: hasNode("t1-crowbar"),
       canPry: true,
-      goldenVisible: goldenVisible(),
-      goldenSpawned: goldenSpawned(),
+      // docs/16 §7: only a revealed golden is claimable; hidden/pending markers
+      // are not crosshair targets.  select v6 reads goldenRevealed/goldenState.
+      goldenVisible: goldenRevealed(),
+      goldenSpawned: goldenRevealed(),
+      goldenRevealed: goldenRevealed(),
+      goldenState: goldenInfo().state,
       goldenClaimed,
+      automationPaused: automationPaused(),
+      automation: automationStatus(),
+      detectorOwned: detectorOwned(),
+      detector: detectorHint(),
+      belt: shortBeltInfo(),
       sugarActive: sugarActive(),
       challenge: d.challenge,
       nodes: Array.isArray(d.nodes) ? d.nodes : [],
@@ -939,7 +1113,7 @@
     };
   }
 
-  // Local fallback of docs/14 §6: first target wins, first blocker stops, shell
+  // Local fallback of docs/16 §7: first target wins, first blocker stops, shell
   // lookahead prefers a crate-box proxy inside the same crate.
   function classifyLocal(item) {
     const type = item.type;
@@ -959,8 +1133,9 @@
     }
     if (type === "table-box") {
       if (!Number.isInteger(item.slot) || item.slot < 0) return "blocker";
-      if (isSlotPouring(item.slot)) return "ignore"; // docs/14 §6: pouring boxes are inert
-      return tableBoxAt(item.slot) ? "target" : "blocker";
+      if (isSlotPouring(item.slot)) return "ignore"; // pouring boxes are inert
+      const box = tableBoxAt(item.slot);
+      return box && box.open !== true ? "target" : "blocker";
     }
     if (type === "table-stack") {
       if (!Number.isInteger(item.stackId) || item.stackId < 0) return "ignore";
@@ -970,7 +1145,9 @@
     }
     if (type === "tray") return "target";
     if (type === "conveyor") return "target";
-    if (type === "golden") return goldenSpawned() ? "target" : "ignore";
+    // docs/16 §7: hidden/pending golden markers are not crosshair targets.
+    if (type === "golden") return goldenRevealed() ? "target" : "ignore";
+    if (type === "detector") return detectorOwned() ? "target" : "ignore";
     if (type === "tech-board") return "target";
     if (type === "table") return handCount() > 0 ? "target" : "blocker";
     if (type === "occluder") return "blocker";
@@ -1230,9 +1407,6 @@
     dropArc: ["dropArcMs"],
     eat: ["eatMs"],
     buy: ["buyMs"],
-    trayDock: ["trayDockMs"],
-    conveyorOpen: ["conveyorOpenMs"],
-    conveyorRun: ["conveyorRunMs"],
   };
 
   function schedule(delayMs, callback) {
@@ -1283,8 +1457,8 @@
     if (Math.abs(mult - lastSpeedMult) < 0.005) return;
     lastSpeedMult = mult;
     call(rigApi(), "setActionSpeed", mult);
-    const api = objectsApi();
-    if (typeof api.setActionTimeScale === "function") call(api, "setActionTimeScale", mult);
+    const magic = magicApi();
+    if (typeof magic.setActionTimeScale === "function") call(magic, "setActionTimeScale", mult);
   }
 
   function beginPourSettle(slot) {
@@ -1411,17 +1585,50 @@
     return true;
   }
 
-  function startPourBox(slot) {
+  // Pour completion (docs/16 §3/§9.4): the 700 ms hold already validated the
+  // addressed closed table box; core.pourBox is the atomic commit.  The rig
+  // plays the 1.4 s pour, and this layer only locks that table slot for the
+  // settle window (never the whole game).
+  function pourTableBox(slot) {
     if (!state) return false;
     if (!Number.isInteger(slot) || slot < 0 || slot >= TABLE_SLOTS) return false;
     if (isSlotPouring(slot)) return false;
-    if (!tableBoxAt(slot)) return false;
+    const box = tableBoxAt(slot);
+    if (!box || box.open === true) return false;
     const result = coreCall("pourBox", state, slot);
-    if (!okResult(result)) return false;
+    if (!okResult(result)) {
+      const reason = reasonOf(result);
+      if (reason === "trayOverlap" || reason === "occupied" || reason === "slot") toast(P("tableFull"));
+      return false;
+    }
     noteAction();
     rigCall(["pourBox", "pourBoxVisual", "pourTableBox"], [slot]);
     beginPourSettle(slot);
     forcedRay = true;
+    return true;
+  }
+
+  // Right click closed table box -> back into the hand (docs/16 §3/§9.4); the
+  // hand-full rejection keeps the box on the table.
+  function startTakeTableBox(slot) {
+    if (!state) return false;
+    if (!Number.isInteger(slot) || slot < 0 || slot >= TABLE_SLOTS) return false;
+    if (handCount() >= handCapacity()) {
+      toast(P("handFull"));
+      return false;
+    }
+    const result = coreCall("takeTableBox", state, slot);
+    if (!okResult(result)) {
+      const reason = reasonOf(result);
+      if (reason === "handFull") toast(P("handFull"));
+      else if (reason === "empty" || reason === "slot" || reason === "noBox") toast(P("crateEmpty"));
+      return false;
+    }
+    noteAction();
+    forcedRay = true;
+    const handled = rigCall(["takeTableBoxVisual"], [slot]);
+    if (handled !== true) call(rigApi(), "syncTable", state);
+    flash(P("takeTableBox"), 1000);
     return true;
   }
 
@@ -1446,9 +1653,12 @@
     return true;
   }
 
+  // v0.7.4 eating (docs/16 §4): without t2-free-taste Sugar Rush blocks eating;
+  // with it the eat is always allowed (+0.5 FOIL and a refreshed 120 s rush).
   function startEat(kind, stackId) {
     if (!state) return false;
-    if (sugarActive()) {
+    const freeTaste = hasNode("t2-free-taste");
+    if (sugarActive() && !freeTaste) {
       toast(P("eatBlocked"));
       return false;
     }
@@ -1595,9 +1805,7 @@
     noteAction();
     forcedRay = true;
     const count = Math.max(1, Math.floor(numOr(result && result.count, total)));
-    const docked = !!(result && result.docked);
-    rigCall(["placeChocolatesVisual", "placeChocolateVisual"], [{ target, count, docked }]);
-    if (docked) rigCall(["beginConveyorDeposit", "conveyorDepositVisual"], [{ count }]);
+    rigCall(["placeChocolatesVisual", "placeChocolateVisual"], [{ target, count }]);
     return true;
   }
 
@@ -1621,40 +1829,54 @@
     return true;
   }
 
-  // Tray movement: core.setTrayPosition is the authoritative validator (table
-  // footprint, box/stack overlaps, dock overhang); the rig then follows the
-  // committed position.  Returns the core result so the caller can decide
-  // between commit (drag.end) and restore (drag.cancel).
+  // Tray movement (docs/16 §9.4): core.setTrayPosition only accepts a TABLE
+  // position in v6 (no permanent tray station); the rig then follows the committed
+  // position.  Returns the core result so the caller can decide between commit
+  // (drag.end) and restore (drag.cancel).
   function commitTrayPosition(x, z) {
     if (!state) return { ok: false, reason: "noState" };
     const result = coreCall("setTrayPosition", state, x, z);
     if (!okResult(result)) return result || { ok: false, reason: "unavailable" };
-    rigCall(["setTrayPositionVisual"], [result.x, result.z, { docked: !!result.docked }]);
+    rigCall(["setTrayPositionVisual"], [result.x, result.z]);
     noteAction();
     forcedRay = true;
     return result;
   }
 
-  // Dock arrival: hatch opens + belt runs; every bare chocolate is credited once
-  // (docs/14 §2.4).  The tray stays docked and empty.
-  function depositDockedTray() {
-    if (!state || !trayDocked()) return false;
+  // Short-belt tray pour (docs/16 §3/§9.4): core.exportTray settles every bare
+  // chocolate on the tray once (+1 FOIL each, chocolatesExported += n, tray data
+  // position untouched); the rig plays pourTrayToWindow and returns the tray to
+  // its pre-drag table position.  The data position always stays on the table.
+  function pourTrayAtBelt(from) {
+    if (!state) return false;
     const count = trayCount();
-    let result = null;
-    if (count > 0) {
-      result = coreCall("recycleTray", state);
-      if (!okResult(result)) noteApiGap("core.recycleTray");
+    const result = coreCall("exportTray", state);
+    if (!okResult(result)) {
+      noteApiGap("core.exportTray");
+      return false;
     }
-    const credited = okResult(result) ? Math.max(1, Math.floor(numOr(result && result.count, count))) : count;
-    rigCall(["beginConveyorDeposit", "conveyorDepositVisual"], [{ count: credited }]);
+    const credited = Math.max(0, Math.floor(numOr(result && result.count, count)));
     noteAction();
     forcedRay = true;
-    return okResult(result);
+    const source = {
+      x: numOr(from && from.x, numOr(L.tray && L.tray.x, 3.35)),
+      y: numOr(from && from.y, tableTopY()),
+      z: numOr(from && from.z, numOr(L.tray && L.tray.z, 0.45)),
+    };
+    const handled = rigCall(["pourTrayToWindow"], [{ count: credited, from: source, onDone: null }]);
+    if (handled !== true) {
+      // Rig not landed yet: fall back to the authoritative data sync so the tray
+      // visual cannot stay on the belt.
+      rigCall(["setTrayPositionVisual", "setTrayPosition"], [source.x, source.z]);
+    }
+    call(rigApi(), "syncTray", state);
+    return true;
   }
 
   function startTrayDrag() {
     if (!state) return false;
     if (!trayUnlocked()) return false;
+    if (trayPouring()) return false;
     const tray = call(rigApi(), "getTrayObject");
     if (!tray) return false;
     const drag = dragApi();
@@ -1670,115 +1892,219 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Long-press unwrap (docs/14 §2.2)
+  // Generalised 700 ms hold (docs/16 §3/§9.4): unwrap | pour
   // ---------------------------------------------------------------------------
 
-  function canHoldUnwrap() {
-    return handWrappedCount() > 0;
+  function ring(ratio) {
+    if (GW.hud && typeof GW.hud.setUnwrapProgress === "function") GW.hud.setUnwrapProgress(ratio);
   }
 
-  function startUnwrapHold(fresh) {
+  function canHoldUnwrap() {
+    return handWrappedCount() > 0 && handChocolateState() === true;
+  }
+
+  // Pour identity signature: the table slot + its auto/golden flags.  If the box
+  // disappears / becomes open / the automation replaces it, the hold cancels.
+  function pourSig(slot) {
+    const box = tableBoxAt(slot);
+    if (!box) return "none";
+    return (
+      "pour:" +
+      slot +
+      ":" +
+      (box.open === true ? "open" : "closed") +
+      ":" +
+      (box.auto === true ? "auto" : "manual") +
+      ":" +
+      (box.golden === true ? "golden" : "plain")
+    );
+  }
+
+  function startHold(mode, targetType, slot) {
     if (!state || hold.active) return false;
-    if (!canHoldUnwrap()) return false;
-    if (handChocolateState() !== true) return false;
+    if (mode === "pour") {
+      if (!Number.isInteger(slot) || slot < 0 || slot >= TABLE_SLOTS) return false;
+      const box = tableBoxAt(slot);
+      if (!box || box.open === true) return false;
+      if (isSlotPouring(slot)) return false;
+      hold.sig = pourSig(slot);
+    } else {
+      if (!canHoldUnwrap()) return false;
+      hold.sig = "unwrap:" + handSignature();
+    }
     hold.active = true;
+    hold.mode = mode;
+    hold.slot = mode === "pour" ? slot : -1;
     hold.elapsedMs = 0;
     hold.ratio = 0;
-    hold.sig = handSignature();
     hold.completed = false;
-    hold.targetType = fresh && fresh.type ? fresh.type : "";
-    if (GW.hud && typeof GW.hud.setUnwrapProgress === "function") GW.hud.setUnwrapProgress(0);
+    hold.targetType = targetType || "";
+    ring(0);
     forcedRay = true;
     return true;
   }
 
-  function cancelUnwrapHold() {
+  function startUnwrapHold(fresh) {
+    if (hold.active) return false;
+    if (!canHoldUnwrap()) return false;
+    return startHold("unwrap", fresh && fresh.type ? fresh.type : "", -1);
+  }
+
+  function startPourHold(fresh) {
+    if (hold.active) return false;
+    if (!fresh || fresh.type !== "table-box" || !Number.isInteger(fresh.slot) || fresh.slot < 0) return false;
+    const ok = startHold("pour", "table-box", fresh.slot);
+    if (ok) prompt = P("holdPour");
+    return ok;
+  }
+
+  function resetHold() {
     hold.active = false;
+    hold.mode = "";
+    hold.slot = -1;
     hold.elapsedMs = 0;
     hold.ratio = 0;
     hold.sig = "";
-    if (GW.hud && typeof GW.hud.setUnwrapProgress === "function") GW.hud.setUnwrapProgress(0);
-    if (prompt === P("holdUnwrap")) prompt = "";
+    hold.completed = false;
+    ring(0);
+  }
+
+  function cancelHold() {
+    resetHold();
+    if (prompt === P("holdUnwrap") || prompt === P("holdPour")) prompt = "";
     forcedRay = true;
   }
 
-  // core.unwrapHeld owns the whole outcome (docs/14 §2.2/§4): batch unwrap,
-  // all-or-nothing auto-place on the tray, docked auto-recycle, hunt ticks.
-  // This layer only forwards audio/visual state and the ring reset.
+  // Kept as the v0.7.3 name: boot/QA cancel the ring through this alias.
+  const cancelUnwrapHold = cancelHold;
+
+  // core.unwrapHeld owns the whole v6 outcome: per-piece FOIL (1 or 2 with
+  // t2-double), manualUnwrapped/chocolatesUnwrapped counters, golden reveal,
+  // and the bare-hand/tray placement.  This layer only forwards the visual.
   function completeUnwrapHold() {
     if (!state) return false;
     const wrapped = handWrappedCount();
-    const trayUnlockedNow = trayUnlocked();
-    const docked = trayDocked();
     if (wrapped <= 0) {
-      cancelUnwrapHold();
+      cancelHold();
       return false;
     }
+    const trayUnlockedNow = trayUnlocked();
     const result = coreCall("unwrapHeld", state);
     if (!okResult(result)) {
       if (reasonOf(result) === "trayFull") toast(P("trayFull"));
-      cancelUnwrapHold();
+      cancelHold();
       return false;
     }
     noteAction();
     forcedRay = true;
     hold.active = false;
-    hold.elapsedMs = 0;
-    hold.ratio = 0;
+    hold.elapsedMs = HOLD_MS;
+    hold.ratio = 1;
     hold.completed = true;
-    if (GW.hud && typeof GW.hud.setUnwrapProgress === "function") GW.hud.setUnwrapProgress(0);
+    ring(0);
     const count = Math.max(1, Math.floor(numOr(result && result.count, wrapped)));
     const target = typeof result.target === "string" ? result.target : "hand";
-    rigCall(["unwrapHeldVisual"], [
+    rigCall(["unwrapHeldVisual", "unwrapBatchVisual"], [
       {
         count,
         wrapped: true,
-        trayUnlocked: target !== "hand" || trayUnlockedNow,
+        trayUnlocked: trayUnlockedNow,
         trayCount: Math.floor(numOr(result && result.trayCount, trayCount())),
         trayCapacity: trayCapacity(),
-        docked,
         target,
+        golden: !!(result && result.golden),
       },
     ]);
-    if (target === "conveyor" || (okResult(result) && result.docked)) {
-      rigCall(["beginConveyorDeposit", "conveyorDepositVisual"], [{ count }]);
-    }
     return true;
   }
 
-  function updateUnwrapHold(dtMs) {
+  // The 700 ms pour hold already validated the box; pourTableBox commits it.
+  function completePourHold() {
+    if (!state) return false;
+    const slot = hold.slot;
+    const box = tableBoxAt(slot);
+    if (!box || box.open === true) {
+      cancelHold();
+      return false;
+    }
+    const poured = pourTableBox(slot);
+    hold.active = false;
+    hold.elapsedMs = HOLD_MS;
+    hold.ratio = 1;
+    hold.completed = poured;
+    ring(0);
+    if (!poured) {
+      hold.mode = "";
+      hold.slot = -1;
+      hold.sig = "";
+    }
+    forcedRay = true;
+    return poured;
+  }
+
+  function completeHold() {
+    if (!hold.mode) return false;
+    if (hold.mode === "pour") return completePourHold();
+    return completeUnwrapHold();
+  }
+
+  function updateHold(dtMs) {
     if (!hold.active) return;
     if (state && state.ended) {
-      cancelUnwrapHold();
+      cancelHold();
       return;
     }
-    if (GW.input && typeof GW.input.canControl === "function" && !GW.input.canControl()) {
-      cancelUnwrapHold();
+    if (!GW.input || typeof GW.input.canControl !== "function" || !GW.input.canControl()) {
+      cancelHold();
       return;
     }
     // Physical-release fallback: if the input layer exposes button state and the
     // button is already up (some synthetic harnesses never deliver mouseup),
     // cancel instead of completing.
-    if (GW.input && typeof GW.input.isPrimaryHeld === "function") {
+    if (typeof GW.input.isPrimaryHeld === "function") {
       const held = GW.input.isPrimaryHeld();
       if (held === false) {
-        cancelUnwrapHold();
+        cancelHold();
         return;
       }
     }
-    if (handSignature() !== hold.sig || !canHoldUnwrap()) {
-      cancelUnwrapHold();
+    if (hold.mode === "pour") {
+      if (pourSig(hold.slot) !== hold.sig || isSlotPouring(hold.slot)) {
+        cancelHold();
+        return;
+      }
+    } else if (hold.mode === "unwrap") {
+      if ("unwrap:" + handSignature() !== hold.sig || !canHoldUnwrap()) {
+        cancelHold();
+        return;
+      }
+    } else {
+      cancelHold();
       return;
     }
     hold.elapsedMs += Math.max(0, Math.min(dtMs, 100));
-    hold.ratio = Math.max(0, Math.min(1, hold.elapsedMs / HOLD_UNWRAP_MS));
-    if (GW.hud && typeof GW.hud.setUnwrapProgress === "function") GW.hud.setUnwrapProgress(hold.ratio);
-    if (hold.ratio >= 1) completeUnwrapHold();
+    hold.ratio = Math.max(0, Math.min(1, hold.elapsedMs / HOLD_MS));
+    ring(hold.ratio);
+    if (hold.ratio >= 1) completeHold();
   }
 
   // ---------------------------------------------------------------------------
-  // Drag release resolution (tray only)
+  // Tray drag release resolution (docs/16 §3/§9.4)
   // ---------------------------------------------------------------------------
+
+  function trayPouring() {
+    const rig = rigApi();
+    if (typeof rig.isTrayPouring === "function") {
+      const value = call(rig, "isTrayPouring");
+      if (typeof value === "boolean") return value;
+    }
+    if (typeof rig.getTrayPourState === "function") {
+      const pour = call(rig, "getTrayPourState");
+      if (pour && pour.active === true) return true;
+      if (pour && typeof pour.phase === "string" && pour.phase && pour.phase !== "idle") return true;
+    }
+    return false;
+  }
 
   function finishDrag(cancelled) {
     if (!dragging) return;
@@ -1793,33 +2119,58 @@
     }
     const moved = !!call(drag, "isMoved");
     if (!moved) {
-      // RMB click on the tray: put the held chocolate stack on it / pick from it.
+      // RMB click on the tray (no actual movement): put the held bare chocolate
+      // stack on it / pick from it.  No tray-station/pour semantics in v0.7.4.
       call(drag, "end");
       if (handChocolateCount() > 0) placeHeldChocolates({ kind: "tray" });
       else if (handBoxCount() === 0) pickFromTray();
       return;
     }
-    // Dock first: when the tray is dragged over the conveyor dock it snaps to the
-    // dock centre (docs/14 §2.4).  Everywhere else core.setTrayPosition is the
-    // validator: on reject the drag restores the previous valid position.
+    const drop = call(drag, "getDropZone") || null;
     const plane = call(drag, "getPlanePoint") || null;
-    if (!plane) {
+    if (!drop && !plane) {
       call(drag, "cancel");
       return;
     }
-    const dockedNow = inZone(plane.x, plane.z, conveyorZone(), 0.10);
-    const destination = dockedNow ? dockCenter() : plane;
-    const result = commitTrayPosition(destination.x, destination.z);
+    const zone = drop && typeof drop.zone === "string" ? drop.zone : "table";
+    const x = numOr(drop && drop.x, numOr(plane && plane.x, 0));
+    const z = numOr(drop && drop.z, numOr(plane && plane.z, 0));
+    const start = call(drag, "getStart") || null;
+    // Release over the short belt: settle the tray's bare chocolates ONCE, play
+    // the pour/return animation, and leave the data tray position on the table
+    // (docs/16 §3: exportTray never moves data.tray).
+    if (zone === "belt") {
+      const count = trayCount();
+      if (count <= 0) {
+        // Empty tray: no pour, no settlement — just restore the visual.
+        call(drag, "cancel");
+        toast(P("trayEmpty"), 1200);
+        return;
+      }
+      const from = start
+        ? { x: start.x, y: numOr(start.y, tableTopY()), z: start.z }
+        : { x: numOr(L.tray && L.tray.x, 3.35), y: tableTopY(), z: numOr(L.tray && L.tray.z, 0.45) };
+      call(drag, "end");
+      const poured = pourTrayAtBelt(from);
+      if (!poured) {
+        // Core/rig pour API absent (integration window) or rejected: put the
+        // tray visual back on the table; the data position never left it.
+        rigCall(["setTrayPositionVisual", "setTrayPosition"], [from.x, from.z]);
+      }
+      return;
+    }
+    // Table release: core.setTrayPosition is the table-only validator; on reject
+    // the drag restores the previous valid position.
+    const result = commitTrayPosition(x, z);
     if (!result || !okResult(result)) {
       call(drag, "cancel");
       return;
     }
     call(drag, "end");
-    if (result.docked) depositDockedTray();
   }
 
   // ---------------------------------------------------------------------------
-  // Prompt table (COPY v5)
+  // Prompt table (COPY v6, docs/16 §9.4)
   // ---------------------------------------------------------------------------
 
   function cratePrompt(found) {
@@ -1834,6 +2185,12 @@
     return P("pryPanel");
   }
 
+  function eatPrompt() {
+    if (hasNode("t2-free-taste")) return P("eatFree");
+    if (sugarActive()) return P("eatBlocked");
+    return P("eat");
+  }
+
   function stackPrompt(found) {
     const sid = found.stackId;
     if (!Number.isInteger(sid) || sid < 0) return "";
@@ -1843,7 +2200,7 @@
     const free = Math.max(0, handCapacity() - handCount());
     const heldState = handChocolateState();
     if (heldState === null) {
-      if (!wrapped) return P("eat");
+      if (!wrapped) return eatPrompt();
       if (free <= 0) return P("handFull");
       return Pn("pickChocolateStack", Math.min(free, count));
     }
@@ -1853,23 +2210,25 @@
 
   function trayPrompt() {
     if (!trayUnlocked()) return P("trayLocked");
-    if (trayDocked()) return trayCount() > 0 ? P("conveyorRunning") : P("trayDocked");
+    if (trayPouring()) return P("windowRunning");
     const heldState = handChocolateState();
     if (heldState === true) return P("trayOnlyBare");
     if (heldState === false) {
       if (trayCount() + handChocolateCount() > trayCapacity()) return P("trayFull");
       return P("placeChocolate");
     }
-    if (trayCount() > 0) return P("eat");
+    if (trayCount() > 0) return eatPrompt();
     return "";
   }
 
+  // Short belt / window (docs/16 §3): only bare chocolates can be sent.
   function conveyorPrompt() {
-    if (trayDocked()) return trayCount() > 0 ? P("conveyorRunning") : P("trayDocked");
+    if (trayPouring()) return P("windowRunning");
     const heldState = handChocolateState();
     if (heldState === false) return P("depositChocolate");
     if (heldState === true) return P("unwrapFirst");
-    return P("dockTray");
+    if (trayUnlocked() && trayCount() > 0) return P("pourTray");
+    return "";
   }
 
   function tablePrompt() {
@@ -1891,33 +2250,45 @@
 
   function computePrompt() {
     if (!state) return "";
-    if (hold.active) return P("holdUnwrap");
+    if (hold.active) return hold.mode === "pour" ? P("holdPour") : P("holdUnwrap");
+    if (trayPouring()) {
+      const type = hit ? hit.type : "";
+      if (!hit || type === "tray" || type === "conveyor") return P("windowRunning");
+    }
     if (!hit) {
       if (blocked) {
         if (blockedBy === "occluder" && occluderType === "empty-box") return P("pileEmpty");
         return "";
       }
       if (pouringAtAim()) return P("boxPouring");
-      // docs/14 §2.2: holding LMB is the wrapped-hand action even on empty air.
+      // docs/16 §9.4: holding LMB is the wrapped-hand action even on empty air.
       return handWrappedCount() > 0 ? P("holdUnwrap") : "";
     }
     const type = hit.type;
     if (type === "tech-board") return boardPromptFor(hit.nodeId);
+    if (type === "detector") {
+      const hint = detectorHint();
+      if (!hint && !detectorOwned()) return "";
+      const copy = (COPY && COPY.detector) || {};
+      if (!hint) return copy.searching || DETECTOR_FALLBACKS.searching;
+      return detectorHintText(hint);
+    }
     if (type === "golden") {
       if (goldenClaimed || state.ended) return "";
-      return goldenSpawned() ? P("claim") : "";
-    }
-    // Board/golden stay immediate; every other target would start the 700 ms
-    // ring while the hand holds wrapped chocolate.
-    if (handWrappedCount() > 0) return P("holdUnwrap");
-    if (type === "crate-pile") return cratePrompt(hit);
-    if (type === "crate-box") {
-      return handCount() >= handCapacity() ? P("handFull") : P("takeBox");
+      return goldenRevealed() ? P("claim") : "";
     }
     if (type === "table-box") {
       if (!Number.isInteger(hit.slot) || hit.slot < 0) return "";
       if (isSlotPouring(hit.slot)) return P("boxPouring");
-      return tableBoxAt(hit.slot) ? P("pourBox") : "";
+      const box = tableBoxAt(hit.slot);
+      return box && box.open !== true ? P("holdPour") : "";
+    }
+    // Board/golden/detector stay immediate; every other target would start the
+    // 700 ms ring while the hand holds wrapped chocolate.
+    if (handWrappedCount() > 0) return P("holdUnwrap");
+    if (type === "crate-pile") return cratePrompt(hit);
+    if (type === "crate-box") {
+      return handCount() >= handCapacity() ? P("handFull") : P("takeBox");
     }
     if (type === "table-stack") return stackPrompt(hit);
     if (type === "tray") return trayPrompt();
@@ -1929,7 +2300,9 @@
   function computeDragPrompt() {
     if (!dragging) return "";
     if (dragKind !== "tray") return "";
-    if (hit && hit.type === "conveyor") return P("dockTray");
+    const drag = dragApi();
+    const drop = typeof drag.getDropZone === "function" ? call(drag, "getDropZone") : null;
+    if (drop && drop.zone === "belt") return trayCount() > 0 ? P("pourTray") : P("trayEmpty");
     return "";
   }
 
@@ -2005,14 +2378,12 @@
     debounceDrops = 0;
     rigStateCache = null;
     rigStateFrame = -1;
-    hold.active = false;
-    hold.completed = false;
-    hold.elapsedMs = 0;
-    hold.ratio = 0;
-    hold.sig = "";
+    lastAutoStatus = null;
+    lastDetectorHint = null;
+    resetHold();
     hold.targetType = "";
     clearHover();
-    if (GW.hud && typeof GW.hud.setUnwrapProgress === "function") GW.hud.setUnwrapProgress(0);
+    ring(0);
   }
 
   GW.interaction.init = function init(opts) {
@@ -2081,7 +2452,7 @@
     syncWorldSpeed();
     refreshRigState(true);
 
-    updateUnwrapHold(dtMs);
+    updateHold(dtMs);
     if (hold.active && phase !== "holding") phase = "holding";
     if (!hold.active && phase === "holding") phase = "idle";
 
@@ -2108,20 +2479,31 @@
     if (hold.completed) return; // latch until the physical button is released
     if (!stampDispatch()) return;
     const fresh = dispatchTarget();
-    // Wrapped chocolate in hand: board/golden stay immediate; everything else
-    // (including empty air) starts the 700 ms ring.
+    // 1) Board and revealed golden stay immediate in every hand state.
+    if (buyOrClaim(fresh)) return;
+    if (hold.active) return;
+    // 2) Aiming at a closed TABLE BOX starts the POUR hold and wins even while
+    //    the hand holds wrapped chocolate (docs/16 §3/§9.4).
+    if (fresh && fresh.type === "table-box" && Number.isInteger(fresh.slot) && fresh.slot >= 0) {
+      const box = tableBoxAt(fresh.slot);
+      if (box && box.open !== true && !isSlotPouring(fresh.slot)) {
+        startPourHold(fresh);
+        forcedRay = true;
+        return;
+      }
+    }
+    // 3) Wrapped chocolate in hand: every other target (including empty air)
+    //    starts the 700 ms unwrap hold.
     if (handWrappedCount() > 0) {
-      if (buyOrClaim(fresh)) return;
       startUnwrapHold(fresh);
       forcedRay = true;
       return;
     }
-    if (hold.active) return;
     if (!fresh) {
       forcedRay = true;
       return;
     }
-    if (buyOrClaim(fresh)) return;
+    // 4) No wrapped chocolate: pry exposed crates, eat from the tray/bare stack.
     const type = fresh.type;
     if (type === "crate-pile") {
       if (fresh.exposed && !fresh.crateOpen && fresh.crateIndex >= 0) startPry(fresh.crateIndex);
@@ -2129,7 +2511,7 @@
       return;
     }
     if (type === "tray") {
-      startEat("tray");
+      if (!trayPouring()) startEat("tray");
       forcedRay = true;
       return;
     }
@@ -2138,18 +2520,29 @@
       forcedRay = true;
       return;
     }
-    // crate-box / table-box / table / conveyor: right-click targets, no LMB act.
+    // crate-box / table / conveyor / detector: right-click targets or no action;
+    // a short press never performs any other action (docs/16 §3).
     forcedRay = true;
   };
 
-  GW.interaction.onPrimaryUp = function onPrimaryUp() {
-    if (hold.active) cancelUnwrapHold();
+  function releaseHoldState() {
     hold.completed = false;
+    hold.mode = "";
+    hold.slot = -1;
+    hold.sig = "";
+    hold.elapsedMs = 0;
+    hold.ratio = 0;
+    ring(0);
+  }
+
+  GW.interaction.onPrimaryUp = function onPrimaryUp() {
+    if (hold.active) cancelHold();
+    releaseHoldState();
   };
 
   GW.interaction.onPrimaryCancel = function onPrimaryCancel() {
-    cancelUnwrapHold();
-    hold.completed = false;
+    cancelHold();
+    releaseHoldState();
   };
 
   GW.interaction.onSecondaryDown = function onSecondaryDown() {
@@ -2165,7 +2558,8 @@
         return;
       }
       if (type === "table-box") {
-        startPourBox(fresh.slot);
+        // docs/16 §3/§9.4: right click a closed table box = take it back.
+        startTakeTableBox(fresh.slot);
         forcedRay = true;
         return;
       }
@@ -2184,11 +2578,16 @@
           toast(P("trayLocked"));
           return;
         }
+        if (trayPouring()) {
+          toast(P("windowRunning"));
+          return;
+        }
         startTrayDrag();
         forcedRay = true;
         return;
       }
       if (type === "conveyor") {
+        // Short belt / window: only bare chocolates can be sent (docs/16 §3).
         if (handChocolateCount() > 0) depositHeldChocolates();
         forcedRay = true;
         return;
@@ -2225,7 +2624,11 @@
   };
 
   GW.interaction.isBusy = function isBusy() {
-    return !!dragging || hold.active || pouring.length > 0 || prySettles.length > 0;
+    return !!dragging || hold.active || pouring.length > 0 || prySettles.length > 0 || trayPouring();
+  };
+
+  GW.interaction.isTrayPouring = function isTrayPouring() {
+    return trayPouring();
   };
 
   GW.interaction.isDragging = function isDragging() {
@@ -2252,6 +2655,7 @@
         exposed: false,
         crateOpen: false,
         nodeId: null,
+        detector: false,
         distance: -1,
         x: 0,
         y: 0,
@@ -2273,6 +2677,7 @@
       exposed: hit.exposed,
       crateOpen: hit.crateOpen,
       nodeId: hit.nodeId || null,
+      detector: !!hit.detector,
       distance: hit.distance,
       x: hit.point ? hit.point.x : 0,
       y: hit.point ? hit.point.y : 0,
@@ -2291,50 +2696,141 @@
     return rigStateCache;
   }
 
+  // docs/16 §9.4: linePaused now means "the magic automation line is paused",
+  // read from GW.core.automation.status(state).  It is informational only — it
+  // never gates player movement or actions (no global lock).
   function linePaused() {
-    const inspection = call(objectsApi(), "getInspectionState");
-    if (inspection && typeof inspection.lineScale === "number") return inspection.lineScale < 0.5;
-    const visual = GW.world && call(GW.world, "getInspectionVisual");
-    if (visual && typeof visual.lineScale === "number") return visual.lineScale < 0.5;
-    return false;
+    return automationPaused();
+  }
+
+  function autoSnapshot() {
+    const status = automationStatus();
+    if (!status) {
+      return {
+        available: false,
+        installed: false,
+        paused: false,
+        reason: "",
+        job: null,
+        oneBox: 0,
+        completedBoxes: 0,
+        text: "",
+      };
+    }
+    return {
+      available: true,
+      installed: status.installed === true,
+      paused: status.paused === true,
+      reason: typeof status.reason === "string" ? status.reason : "",
+      job: status.job || null,
+      oneBox: numOr(status.oneBox, 0),
+      completedBoxes: numOr(status.completedBoxes, 0),
+      text: "",
+    };
   }
 
   function goldenSnapshot() {
+    const info = goldenInfo();
     const status = call(rigApi(), "getGoldenState") || {};
     const d = data();
     return {
-      visible: !!status.visible,
+      visible: !!status.visible || info.visible,
       active: !!status.active,
+      revealed: info.revealed,
+      claimed: goldenClaimed || info.claimed || !!(state && state.ended),
+      state: info.state,
+      mode: info.mode,
+      source: info.source,
       spawned: goldenSpawned(),
-      claimed: goldenClaimed || !!(state && state.ended),
-      huntGolden: d ? d.huntGolden : 0,
       challenge: d ? d.challenge : 0,
       linePaused: linePaused(),
     };
   }
 
+  function detectorSnapshot() {
+    const hint = detectorHint();
+    return {
+      owned: detectorOwned(),
+      available: !!(hint && hint.available !== false),
+      arrow: hint && typeof hint.arrow === "string" ? hint.arrow : "",
+      range: hint && typeof hint.range === "string" ? hint.range : "",
+      distance: hint && typeof hint.distance === "number" ? hint.distance : -1,
+      text: detectorHintText(hint),
+      onDetector: !!(hit && hit.type === "detector"),
+    };
+  }
+
+  function tableBoxSnapshot() {
+    const out = [];
+    const d = data();
+    const table = d && Array.isArray(d.table) ? d.table : [];
+    for (let slot = 0; slot < TABLE_SLOTS; slot += 1) {
+      const box = table[slot];
+      if (!box || typeof box !== "object") continue;
+      out.push({
+        slot,
+        chocolates: Math.max(0, Math.floor(numOr(box.chocolates, 0))),
+        open: box.open === true,
+        auto: box.auto === true,
+        golden: box.golden === true,
+        pouring: isSlotPouring(slot),
+      });
+    }
+    return out;
+  }
+
   function holdSnapshot() {
     return {
       active: !!hold.active,
+      mode: hold.mode || "",
+      slot: Number.isInteger(hold.slot) ? hold.slot : -1,
+      sig: hold.sig || "",
       ratio: Math.round(hold.ratio * 1000) / 1000,
       elapsedMs: Math.round(hold.elapsedMs),
-      durationMs: HOLD_UNWRAP_MS,
+      leftMs: hold.active ? Math.max(0, Math.round(HOLD_MS - hold.elapsedMs)) : 0,
+      durationMs: HOLD_MS,
       completed: !!hold.completed,
       targetType: hold.targetType || "",
+    };
+  }
+
+  // Table-box pour QA facts: the hold plus the per-slot 1.4 s settle window.
+  function pourSnapshot() {
+    const rigState = call(rigApi(), "getPourState");
+    const slots = pouringSlots();
+    return {
+      active: slots.length > 0,
+      slots,
+      settleMs: pouring.length ? Math.max(0, Math.round(pouring[0].leftMs)) : 0,
+      hold: holdSnapshot(),
+      rig: rigState && typeof rigState === "object" ? rigState : null,
     };
   }
 
   function conveyorSnapshot() {
     const info = refreshRigState(true);
     const conveyor = info && info.conveyor && typeof info.conveyor === "object" ? info.conveyor : {};
+    const belt = shortBeltInfo();
+    const pour = beltPourPosition();
+    const rig = rigApi();
+    const beltPos = typeof rig.getConveyorBeltPosition === "function" ? call(rig, "getConveyorBeltPosition") : null;
+    const pourPos = typeof rig.getConveyorPourPosition === "function" ? call(rig, "getConveyorPourPosition") : null;
     return {
-      docked: trayDocked(),
       running: !!conveyor.running,
       hatchOpen: !!conveyor.hatchOpen,
       phase: typeof conveyor.phase === "string" ? conveyor.phase : "",
-      dock: dockCenter(),
-      zone: conveyorZone(),
-      position: { x: numOr(CONVEYOR.x, 4.6), z: numOr(CONVEYOR.z, 0.6) },
+      zone: { minX: belt.minX, maxX: belt.maxX, minZ: belt.minZ, maxZ: belt.maxZ, width: belt.width, z: belt.z },
+      position:
+        beltPos && typeof beltPos.x === "number"
+          ? { x: beltPos.x, y: numOr(beltPos.y, belt.topY), z: beltPos.z }
+          : { x: (belt.minX + belt.maxX) / 2, y: belt.topY, z: belt.z },
+      pour:
+        pourPos && typeof pourPos.x === "number"
+          ? { x: pourPos.x, y: numOr(pourPos.y, belt.topY), z: pourPos.z }
+          : { x: pour.x, y: numOr(pour.y, belt.topY), z: pour.z },
+      trayPouring: trayPouring(),
+      trayPour: call(rigApi(), "getTrayPourState") || null,
+      mask: !!(conveyor.maskVisible || (conveyor.mask && conveyor.mask.visible)),
     };
   }
 
@@ -2345,6 +2841,12 @@
       if (item.kind === "box") items.push({ kind: "box", chocolates: numOr(item.chocolates, 0) });
       else items.push({ kind: "chocolate", wrapped: item.wrapped === true });
     }
+    const rigHand = call(rigApi(), "getHandState");
+    let visibleMesh = "";
+    if (rigHand && typeof rigHand.visibleMesh === "string") visibleMesh = rigHand.visibleMesh;
+    else if (handWrappedCount() > 0) visibleMesh = "wrapped";
+    else if (handChocolateCount() > 0) visibleMesh = "bare";
+    else visibleMesh = handCount() > 0 ? "box" : "none";
     return {
       count: handCount(),
       capacity: handCapacity(),
@@ -2353,20 +2855,27 @@
       chocolates: handChocolateCount(),
       wrapped: handWrappedCount(),
       state: handChocolateState(),
+      visibleMesh,
       items,
     };
   }
 
   function traySnapshot() {
     const tray = trayInfo();
+    const belt = shortBeltInfo();
+    const x = tray ? numOr(tray.x, 0) : numOr(L.tray && L.tray.x, 3.35);
+    const z = tray ? numOr(tray.z, 0) : numOr(L.tray && L.tray.z, 0.45);
     return {
       unlocked: trayUnlocked(),
       count: trayCount(),
       capacity: trayCapacity(),
-      x: tray ? numOr(tray.x, 0) : numOr(L.tray && L.tray.x, 3.35),
-      z: tray ? numOr(tray.z, 0) : numOr(L.tray && L.tray.z, 0.45),
+      x,
+      z,
       visible: !!tray,
-      docked: trayDocked(),
+      // No permanent tray station in v0.7.4: data coordinates stay on the table.
+      onBelt: inZone(x, z, { minX: belt.minX, maxX: belt.maxX, minZ: belt.minZ, maxZ: belt.maxZ }, 0.02),
+      pouring: trayPouring(),
+      pourState: call(rigApi(), "getTrayPourState") || null,
     };
   }
 
@@ -2403,20 +2912,44 @@
     };
   }
 
-  // Compact QA snapshot for the v0.7.3 manual flow (docs/14 §2).
+  function dataCounts(d) {
+    const source = d || {};
+    return {
+      foil: Number(source.foil) || 0,
+      manualUnwrapped: Math.max(0, Math.floor(numOr(source.manualUnwrapped, 0))),
+      chocolatesUnwrapped: Math.max(0, Math.floor(numOr(source.chocolatesUnwrapped, 0))),
+      chocolatesExported: Math.max(0, Math.floor(numOr(source.chocolatesExported, 0))),
+      cratesOpened: Math.max(0, Math.floor(numOr(source.cratesOpened, 0))),
+      cratesCleared: Math.max(0, Math.floor(numOr(source.cratesCleared, 0))),
+      challenge: Math.max(0, Math.floor(numOr(source.challenge, 0))),
+    };
+  }
+
+  function busyKind() {
+    if (dragging) return "tray";
+    if (hold.active) return hold.mode || "hold";
+    if (trayPouring()) return "trayPour";
+    if (pouring.length) return "pour";
+    if (prySettles.length) return "pry";
+    return "";
+  }
+
+  // Compact QA snapshot for the v0.7.4 manual flow (docs/16 §9.4).
   GW.interaction.getManualState = function getManualState() {
     const info = derived();
     const handInfo = handSnapshot();
     const trayInfoSnap = traySnapshot();
     const stackInfo = stacksSnapshot();
     const d = data();
+    const counts = dataCounts(d);
     const pourLeft = pouring.length ? Math.max(0, Math.round(pouring[0].leftMs)) : 0;
     const pryLeft = prySettles.length ? Math.max(0, Math.round(prySettles[0].leftMs)) : 0;
-    const holdLeft = hold.active ? Math.max(0, Math.round(HOLD_UNWRAP_MS - hold.elapsedMs)) : 0;
+    const holdLeft = hold.active ? Math.max(0, Math.round(HOLD_MS - hold.elapsedMs)) : 0;
     let activePhase = "idle";
     if (state && state.ended) activePhase = "ended";
     else if (dragging) activePhase = "dragging";
     else if (hold.active) activePhase = "holding";
+    else if (trayPouring()) activePhase = "trayPouring";
     else if (pouring.length) activePhase = "pouring";
     else if (prySettles.length) activePhase = "prying";
     return {
@@ -2428,6 +2961,7 @@
       handFree: handInfo.free,
       handItems: handInfo.items,
       handState: handInfo.state,
+      handVisibleMesh: handInfo.visibleMesh,
       handInfo,
       stacks: stackInfo,
       stackCount: stackInfo.length,
@@ -2442,33 +2976,53 @@
         count: trayInfoSnap.count,
         capacity: trayInfoSnap.capacity,
         visible: trayInfoSnap.visible,
-        docked: trayInfoSnap.docked,
+        onBelt: trayInfoSnap.onBelt,
+        pouring: trayInfoSnap.pouring,
       },
-      trayDocked: trayInfoSnap.docked,
       conveyor: conveyorSnapshot(),
       hold: holdSnapshot(),
+      pour: pourSnapshot(),
+      auto: autoSnapshot(),
+      automationPaused: automationPaused(),
+      linePaused: linePaused(),
+      detector: detectorSnapshot(),
       pry: prySnapshot(),
       dragging,
-      drag: dragging ? { kind: dragKind || "tray", moved: !!call(dragApi(), "isMoved") } : null,
-      busy: !!dragging || hold.active || pouring.length > 0 || prySettles.length > 0,
+      drag: dragging
+        ? {
+            kind: dragKind || "tray",
+            moved: !!call(dragApi(), "isMoved"),
+            zone: (call(dragApi(), "getZone") || "table"),
+          }
+        : null,
+      busy: !!dragging || hold.active || pouring.length > 0 || prySettles.length > 0 || trayPouring(),
       openCrates: openCrateList(),
       openCrate: openCrateList().length ? openCrateList()[0] : -1,
       exposed: exposedCount(),
       pouring: pouringSlots(),
+      tableBoxes: tableBoxSnapshot(),
       food: {
         remainingBoxes: typeof info.pileRemainingBoxes === "number" ? info.pileRemainingBoxes : 0,
         remainingChocolates: typeof info.pileRemainingChocolates === "number" ? info.pileRemainingChocolates : 0,
       },
       sugarActive: sugarActive(),
       golden: goldenSnapshot(),
-      // docs/14 §2.3 QA: pry capability facts also exposed top-level (e2e reads
-      // manualState.canPry/crowbar directly).
+      goldenRevealed: goldenRevealed(),
+      goldenClaimed,
+      detectorOwned: detectorOwned(),
+      counts,
+      foil: counts.foil,
+      manualUnwrapped: counts.manualUnwrapped,
+      chocolatesUnwrapped: counts.chocolatesUnwrapped,
+      chocolatesExported: counts.chocolatesExported,
+      cratesOpened: counts.cratesOpened,
+      cratesCleared: counts.cratesCleared,
+      challenge: counts.challenge,
+      // QA: pry capability facts also exposed top-level (e2e reads these).
       canPry: typeof info.canPry === "boolean" ? info.canPry : true,
       crowbar: typeof info.crowbar === "boolean" ? info.crowbar : hasNode("t1-crowbar"),
       pryNeeded: typeof info.pryNeeded === "number" ? info.pryNeeded : pryNeeded(),
-      foil: d ? Math.floor(d.foil || 0) : 0,
-      challenge: d ? d.challenge : 0,
-      action: hold.active ? "hold" : pouring.length ? "pour" : prySettles.length ? "pry" : dragging ? "tray" : "",
+      action: hold.active ? "hold" : trayPouring() ? "trayPour" : pouring.length ? "pour" : prySettles.length ? "pry" : dragging ? "tray" : "",
       actionLeftMs: hold.active ? holdLeft : pouring.length ? pourLeft : pryLeft,
       blocked: !!blocked,
       blockedBy: blocked ? blockedBy : "",
@@ -2476,6 +3030,7 @@
       lastDispatchFrame,
       lastClickLatencyMs,
       debounceDrops,
+      frame,
       apiGaps: Object.keys(apiGaps),
     };
   };
@@ -2496,21 +3051,25 @@
     const rigState = refreshRigState(true);
     return {
       phase: state && state.ended ? "ENDED" : dragging ? "DRAGGING" : hold.active ? "HOLDING" : "MANUAL",
-      busy: dragging ? "tray" : hold.active ? "hold" : pouring.length ? "pour" : "",
+      busy: busyKind(),
       dragging,
       hold: holdSnapshot(),
       prompt,
       boardHover: lastBoardHover,
       linePaused: linePaused(),
+      automationPaused: automationPaused(),
+      auto: autoSnapshot(),
       sugarActive: sugarActive(),
       goldenClaimed,
+      goldenRevealed: goldenRevealed(),
       goldenSpawned: goldenSpawned(),
       goldenVisible: goldenVisible(),
+      detector: detectorSnapshot(),
       hand: handCount(),
       handCapacity: handCapacity(),
       tray: trayCount(),
       trayUnlocked: trayUnlocked(),
-      trayDocked: trayDocked(),
+      trayPouring: trayPouring(),
       openCrates: openCrateList(),
       exposed: exposedCount(),
       stacks: stacksSnapshot(),
@@ -2519,10 +3078,13 @@
   };
 
   GW.interaction.getGolden = goldenSnapshot;
+  GW.interaction.getAuto = autoSnapshot;
+  GW.interaction.getDetector = detectorSnapshot;
 
   GW.interaction.getDebug = function getDebug() {
     const handInfo = handSnapshot();
     const trayInfoSnap = traySnapshot();
+    const counts = dataCounts(data());
     return {
       frame,
       rayCount,
@@ -2533,9 +3095,10 @@
       hitStack: hit ? hit.stackId : -1,
       hitSlot: hit ? hit.slot : -1,
       hitNodeId: hit ? hit.nodeId || "" : "",
+      hitDetector: !!(hit && hit.type === "detector"),
       boardHover: lastBoardHover,
       speedMult: lastSpeedMult,
-      busy: dragging ? "tray" : hold.active ? "hold" : pouring.length ? "pour" : prySettles.length ? "pry" : "",
+      busy: busyKind(),
       dragging,
       phase,
       prompt,
@@ -2552,21 +3115,40 @@
       tray: trayInfoSnap.count,
       trayUnlocked: trayInfoSnap.unlocked,
       trayInfo: trayInfoSnap,
-      trayDocked: trayInfoSnap.docked,
       conveyor: conveyorSnapshot(),
       hold: holdSnapshot(),
+      pour: pourSnapshot(),
+      auto: autoSnapshot(),
+      automationPaused: automationPaused(),
+      linePaused: linePaused(),
+      detector: detectorSnapshot(),
       pry: prySnapshot(),
       openCrates: openCrateList(),
+      golden: goldenSnapshot(),
       goldenVisible: goldenVisible(),
+      goldenRevealed: goldenRevealed(),
       goldenSpawned: goldenSpawned(),
       goldenClaimed,
-      linePaused: linePaused(),
+      counts,
+      foil: counts.foil,
+      manualUnwrapped: counts.manualUnwrapped,
+      chocolatesUnwrapped: counts.chocolatesUnwrapped,
+      chocolatesExported: counts.chocolatesExported,
+      cratesCleared: counts.cratesCleared,
       hitOrder: hitOrder.slice(),
       blocked: !!blocked,
       blockedBy: blocked ? blockedBy : "",
       occluderType: blocked ? occluderType : "",
       pouring: pouringSlots(),
-      drag: dragging ? { kind: dragKind || "tray", moved: !!call(dragApi(), "isMoved") } : null,
+      tableBoxes: tableBoxSnapshot(),
+      trayPouring: trayPouring(),
+      drag: dragging
+        ? {
+            kind: dragKind || "tray",
+            moved: !!call(dragApi(), "isMoved"),
+            zone: (call(dragApi(), "getZone") || "table"),
+          }
+        : null,
       canPry: !!derived().canPry,
       crowbar: hasNode("t1-crowbar"),
       pryNeeded: pryNeeded(),

@@ -1,56 +1,33 @@
 {
-  "version": 5,
+  "version": 6,
   "challenge1Bars": 15,
   "challenge1UnlockChallenge": 2,
   "challenge2UnlockChallenge": 3,
   "sugarRushMs": 120000,
   "sugarActionMult": 1.6,
   "sugarAutoMult": 1.25,
-  "autoRates": {
-    "t2-conveyor": 2,
-    "t2-winder": 3,
-    "t2-chute": 5
-  },
-  "autoMultipliers": {
-    "t2-pulley": 2.0,
-    "t2-secondline": 1.5
-  },
-  "checkPiecesPerSec": 6.0,
-  "magnetCheckPiecesPerSec": 10.5,
-  "golden": {
-    "pBase": 0.000233,
-    "growthDivisor": 120,
-    "cap": 0.35,
-    "guard": 660,
-    "goldenTongsGuard": 510,
-    "xrayMult": 2,
-    "ratchetGrowthMult": 1.5
-  },
-  "challenge2Nodes": ["t2-conveyor", "t2-winder", "t2-chute"],
+  "challenge2Nodes": ["t2-auto-pry", "t2-auto-unwrap", "t2-auto-export"],
   "nodes": [
     {"id": "t1-crowbar", "column": "tools", "cost": 12, "requires": [], "unlockChallenge": 1},
     {"id": "t1-tray", "column": "tools", "cost": 12, "requires": [], "unlockChallenge": 1},
     {"id": "t1-stack1", "column": "tools", "cost": 18, "requires": [], "unlockChallenge": 2},
     {"id": "t1-stack2", "column": "tools", "cost": 45, "requires": ["t1-stack1"], "unlockChallenge": 2},
     {"id": "t1-stack3", "column": "tools", "cost": 90, "requires": ["t1-stack2"], "unlockChallenge": 2},
-    {"id": "t2-conveyor", "column": "machines", "cost": 24, "requires": ["t1-crowbar", "t1-tray", "t1-stack1"], "unlockChallenge": 2},
-    {"id": "t2-winder", "column": "machines", "cost": 36, "requires": ["t2-conveyor"], "unlockChallenge": 2},
-    {"id": "t2-chute", "column": "machines", "cost": 54, "requires": ["t2-winder"], "unlockChallenge": 2},
-    {"id": "t2-pulley", "column": "machines", "cost": 51, "requires": ["t2-chute"], "unlockChallenge": 2},
-    {"id": "t2-secondline", "column": "machines", "cost": 77, "requires": ["t2-pulley"], "unlockChallenge": 2},
-    {"id": "t3-magnet", "column": "detectors", "cost": 60, "requires": [], "unlockChallenge": 3},
-    {"id": "t3-ratchet", "column": "detectors", "cost": 100, "requires": ["t3-magnet"], "unlockChallenge": 3},
-    {"id": "t3-xray", "column": "detectors", "cost": 150, "requires": ["t3-ratchet"], "unlockChallenge": 3},
-    {"id": "t3-goldentongs", "column": "detectors", "cost": 240, "requires": ["t3-xray"], "unlockChallenge": 3}
+    {"id": "t2-auto-pry", "column": "machines", "cost": 30, "requires": [], "unlockChallenge": 2},
+    {"id": "t2-auto-unwrap", "column": "machines", "cost": 50, "requires": ["t2-auto-pry"], "unlockChallenge": 2},
+    {"id": "t2-auto-export", "column": "machines", "cost": 76, "requires": ["t2-auto-unwrap"], "unlockChallenge": 2},
+    {"id": "t2-double", "column": "machines", "cost": 40, "requires": [], "unlockChallenge": 2},
+    {"id": "t2-free-taste", "column": "machines", "cost": 60, "requires": [], "unlockChallenge": 2},
+    {"id": "t3-detector", "column": "detectors", "cost": 80, "requires": [], "unlockChallenge": 3}
   ],
   "layout": {
     "room": {"width": 15.0, "depth": 10.0, "height": 5.0},
     "table": {
-      "length": 8.4,
+      "length": 7.4,
       "width": 1.6,
       "topY": 0.95,
       "legHeight": 0.9,
-      "center": {"x": 0.9, "z": 0.6},
+      "center": {"x": 0.4, "z": 0.6},
       "boxSlots": [
         {"x": -2.65, "z": 0.95},
         {"x": -1.60, "z": 0.95},
@@ -62,12 +39,13 @@
       "tray": {"x": 3.35, "z": 0.45, "capacity": 24}
     },
     "conveyor": {
-      "x": 4.60,
-      "z": 0.60,
-      "dock": {"w": 0.90, "d": 0.56},
-      "hatch": {"wall": "east", "x": 7.49, "y": 1.45, "z": 0.60, "width": 1.2, "height": 0.95},
-      "belt": {"minX": 5.1, "maxX": 7.5, "width": 0.56, "topY": 0.98}
+      "belt": {"minX": 6.3, "maxX": 7.5, "width": 0.56, "topY": 0.98},
+      "pour": {"x": 6.9, "z": 0.6},
+      "hatch": {"wall": "east", "x": 7.49, "y": 1.45, "z": 0.60, "width": 1.2, "height": 0.95}
     },
+    "workTriangle": {"x": 1.8, "z": -0.5},
+    "detector": {"x": 2.65, "z": 0.15},
+    "goldenSpot": {"x": 2.0, "z": 0.2},
     "player": {"eyeY": 1.6, "speed": 3.0, "radius": 0.3, "boundsInset": 0.35},
     "look": {
       "fov": 70,
@@ -125,16 +103,24 @@
     "unwrapMs": 640,
     "unwrapStaggerMs": 55,
     "holdUnwrapMs": 700,
-    "trayDockMs": 180,
+    "holdPourMs": 700,
+    "trayPourMs": 1400,
     "conveyorOpenMs": 450,
     "conveyorRunMs": 900,
     "conveyorCloseMs": 350,
+    "emptyBoxFadeMs": 500,
+    "autoStage1Ms": 3000,
+    "autoUnwrapMs": 380,
+    "autoExportMs": 420,
+    "autoFlyMs": 300,
+    "goldenSlowMs": 700,
+    "goldenSlowScale": 0.35,
     "eatMs": 500,
     "buyMs": 375
   },
   "save": {
     "intervalMs": 3000,
-    "version": 5
+    "version": 6
   },
   "render": {
     "pixelRatioCap": 1.5,
@@ -145,19 +131,20 @@
   "demo": {
     "goldenAfterMs": 6000,
     "state": {
-      "version": 5,
+      "version": 6,
       "started": true,
       "foil": 80,
-      "chocolatesRecycled": 96,
+      "manualUnwrapped": 96,
+      "chocolatesUnwrapped": 96,
+      "chocolatesExported": 96,
       "cratesOpened": 3,
+      "cratesCleared": 3,
       "nodes": [
         "t1-crowbar", "t1-tray", "t1-stack1", "t1-stack2", "t1-stack3",
-        "t2-conveyor", "t2-winder", "t2-chute", "t2-pulley", "t2-secondline",
-        "t3-magnet", "t3-ratchet", "t3-xray", "t3-goldentongs"
+        "t2-auto-pry", "t2-auto-unwrap", "t2-auto-export", "t2-double", "t2-free-taste",
+        "t3-detector"
       ],
       "challenge": 3,
-      "huntPieces": 420,
-      "huntGolden": 0,
       "elapsedMs": 154000,
       "sugarRushMsLeft": 0,
       "pile": [
@@ -176,12 +163,14 @@
       "hand": [],
       "table": [null, null, null, null, null],
       "stacks": [
-        {"slot": 1, "x": -1.60, "z": 0.45, "seed": 12345, "remaining": "00003ffffffffff", "wrapped": true},
-        {"slot": 2, "x": -0.55, "z": 0.45, "seed": 67890, "remaining": "00000003fffffff", "wrapped": true},
-        {"slot": -1, "x": 2.40, "z": 0.45, "seed": 24680, "remaining": "00000000000003f", "wrapped": false}
+        {"slot": 1, "x": -1.60, "z": 0.45, "seed": 12345, "remaining": "00003ffffffffff", "wrapped": true, "auto": false},
+        {"slot": 2, "x": -0.55, "z": 0.45, "seed": 67890, "remaining": "00000003fffffff", "wrapped": true, "auto": false},
+        {"slot": -1, "x": 2.40, "z": 0.45, "seed": 24680, "remaining": "00000000000003f", "wrapped": false, "auto": false}
       ],
       "tray": {"x": 3.35, "z": 0.45, "chocolates": 18},
-      "pry": {}
+      "pry": {},
+      "golden": null,
+      "automation": {"jobs": [], "reservations": []}
     }
   },
   "sim": {
@@ -194,11 +183,15 @@
     "pryShakeMs": 280,
     "pryCrowbarNeeded": 1,
     "holdUnwrapMs": 700,
+    "holdPourMs": 700,
+    "pourMs": 1400,
     "unwrapMs": 640,
     "unwrapStaggerMs": 55,
     "trayUnlockCost": 12,
-    "conveyorDepositMs": 250,
-    "trayDockMs": 180,
+    "trayPourMs": 1400,
+    "autoStage1Ms": 3000,
+    "autoUnwrapMs": 380,
+    "autoExportMs": 420,
     "dropSettleMs": 140,
     "pourSettleMs": 1400,
     "runsPerProfile": 1000,

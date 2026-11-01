@@ -17,6 +17,9 @@
   let fpsTime = 0;
   let diagEnabled = false;
   let diagLastAt = 0;
+  let animScaleUntil = 0;
+  let lastAutoSaveAt = 0;
+  let lastAutoPauseReason = "";
 
   function setText(id, value) {
     const node = $(id);
@@ -66,7 +69,7 @@
   function updateContinueButton() {
     const button = $("btn-continue");
     if (!button) return;
-    const hasSave = !!GW.core.save.load();
+    const hasSave = !!(GW.core && GW.core.save && GW.core.save.load());
     button.hidden = !hasSave;
   }
 
@@ -85,6 +88,10 @@
     return GW.core.createState({ mode: "new" });
   }
 
+  function magic() {
+    return (GW.world && GW.world.magic) || null;
+  }
+
   function start(mode) {
     if (!renderer) return;
     const next = makeState(mode);
@@ -99,12 +106,18 @@
     paused = false;
     ended = false;
     saveAccumulator = 0;
+    animScaleUntil = 0;
+    lastAutoPauseReason = "";
     document.body.classList.remove("is-locked");
+    if (GW.world && typeof GW.world.setAnimationScale === "function") GW.world.setAnimationScale(1);
     GW.world.reset(state);
     if (GW.world.rig && typeof GW.world.rig.reset === "function") GW.world.rig.reset(state);
-    GW.interaction.reset(state);
-    if (GW.world.objects && GW.world.objects.reset) GW.world.objects.reset(state);
-    if (GW.world.objects && GW.world.objects.setAutomation) GW.world.objects.setAutomation(state);
+    if (GW.interaction && typeof GW.interaction.reset === "function") GW.interaction.reset(state);
+    const m = magic();
+    if (m) {
+      if (typeof m.init === "function") m.init(GW.world.scene);
+      if (typeof m.reset === "function") m.reset(state);
+    }
     if (GW.world.fx && GW.world.fx.init) GW.world.fx.init(GW.world.scene);
     GW.world.board.update(state);
     GW.hud.setVisible(true);
@@ -122,9 +135,19 @@
   function saveNow() {
     if (!state || state.mode === "demo" || ended) return;
     if (!state.data.started) return;
+    if (state.data.challenge >= 3 && state.data.golden && state.data.golden.state === "revealed") {
+      // Revealed golden is still claimable; persist it so CONTINUE can finish.
+    }
     GW.core.save.write(state.data);
     state.lastSaveAt = performance.now();
     updateContinueButton();
+  }
+
+  function throttledAutoSave() {
+    const now = typeof performance !== "undefined" ? performance.now() : 0;
+    if (now - lastAutoSaveAt < 500) return;
+    lastAutoSaveAt = now;
+    saveNow();
   }
 
   function formatTime(ms) {
@@ -137,19 +160,27 @@
     ended = true;
     playing = false;
     paused = false;
+    animScaleUntil = 0;
+    if (GW.world && typeof GW.world.setAnimationScale === "function") GW.world.setAnimationScale(1);
     GW.input.leaveGame();
     document.body.classList.remove("is-locked");
     GW.hud.setVisible(false);
-    $("pause-screen").hidden = true;
+    if ($("pause-screen")) $("pause-screen").hidden = true;
     $("hud").hidden = true;
     $("end-screen").hidden = false;
-    setText("end-time", formatTime(state.data.elapsedMs));
-    setText("end-chocolates", String(Math.floor(state.data.chocolatesRecycled)));
-    setText("end-crates", String(Math.floor(state.data.cratesOpened)));
+    const data = state.data;
+    setText("end-time", formatTime(data.elapsedMs));
+    setText("end-chocolates", String(Math.floor(data.chocolatesUnwrapped || 0)));
+    setText("end-crates", String(Math.floor(data.cratesOpened || 0)));
     // DEMO is a read-only slot: finishing it must never erase the player's
     // active CONTINUE save.
     if (state.mode !== "demo") GW.core.save.clear();
     updateContinueButton();
+  }
+
+  function autoReasonText(reason) {
+    const reasons = (COPY.auto && COPY.auto.reasons) || {};
+    return reasons[reason] || String(reason || "").toUpperCase();
   }
 
   function handleEvents(events) {
@@ -163,37 +194,68 @@
         GW.world.board.update(state);
         saveNow();
       } else if (event.type === "nodeBought") {
-        GW.world.objects.setAutomation(state);
+        const m = magic();
+        if (m && typeof m.setAutomation === "function") m.setAutomation(state);
+        if (m && typeof m.onNodeBought === "function") m.onNodeBought(state, event.id);
         GW.world.board.update(state);
         saveNow();
+      } else if (event.type === "detectorInstalled") {
+        const m = magic();
+        if (m && typeof m.setAutomation === "function") m.setAutomation(state);
+        GW.hud.banner(COPY.detector.installed, 1800);
+        saveNow();
       } else if (event.type === "sugarStart") {
-        if (GW.world.fx) GW.world.fx.sugarFlash();
+        if (GW.world.fx && GW.world.fx.sugarFlash) GW.world.fx.sugarFlash();
+        if (event.freeTaste) GW.hud.flash(COPY.prompt.eatFree.replace("+0.5", "+0.5"), 900);
+        saveNow();
       } else if (event.type === "goldenSpawn") {
+        if (event.state === "hidden") GW.hud.flash(COPY.prompt.goldenSearch, 1600);
+        else if (event.state === "pending") GW.hud.banner(COPY.prompt.goldenClear, 2200);
+        saveNow();
+      } else if (event.type === "goldenReveal") {
         if (GW.world.rig && typeof GW.world.rig.spawnGolden === "function") {
           GW.world.rig.spawnGolden(state);
-        } else if (GW.world.objects) {
-          GW.world.objects.spawnGolden(state);
         }
-        if (GW.world.fx) GW.world.fx.goldenBeam();
+        const position = { x: event.x, y: event.y, z: event.z };
+        if (GW.world.fx && typeof GW.world.fx.goldenReveal === "function") {
+          GW.world.fx.goldenReveal(position);
+        }
+        animScaleUntil = performance.now() + ((T.timings && T.timings.goldenSlowMs) || 700);
+        if (GW.world && typeof GW.world.setAnimationScale === "function") {
+          GW.world.setAnimationScale((T.timings && T.timings.goldenSlowScale) || 0.35);
+        }
+        GW.hud.banner(COPY.prompt.goldenClose, 2200);
+        saveNow();
       } else if (event.type === "goldenClaimed") {
         showEnd();
+      } else if (event.type === "autoPaused") {
+        const reason = event.reason || "";
+        if (reason !== lastAutoPauseReason) {
+          lastAutoPauseReason = reason;
+          GW.hud.banner(COPY.auto.paused + " · " + autoReasonText(reason), 1800);
+        }
+      } else if (event.type === "automationStarted") {
+        lastAutoPauseReason = "";
+      } else if (event.type === "autoPryDone" || event.type === "autoBoxPlaced") {
+        throttledAutoSave();
+      } else if (event.type === "autoUnwrapPiece" || event.type === "autoExportPiece") {
+        throttledAutoSave();
       } else if (
         event.type === "boxPoured" ||
-        event.type === "pileEmptied" ||
+        event.type === "boxPlaced" ||
+        event.type === "boxTaken" ||
+        event.type === "tableBoxTaken" ||
         event.type === "pry" ||
         event.type === "chocolatesPlaced" ||
         event.type === "chocolatePicked" ||
         event.type === "trayPicked" ||
         event.type === "trayMoved" ||
-        event.type === "trayDocked" ||
         event.type === "stackEmptied" ||
-        event.type === "recycle" ||
-        event.type === "conveyorDeposit" ||
         event.type === "unwrap" ||
+        event.type === "export" ||
+        event.type === "trayPour" ||
         event.type === "saveRequested"
       ) {
-        // v0.7.3 progress checkpoints: poured/place/pick/stack/tray/conveyor
-        // changes are worth a write without waiting for the 3 s interval.
         saveNow();
       }
     }
@@ -242,12 +304,29 @@
     body.textContent = lines.join("\n");
   }
 
+  function updateAnimationScale(now) {
+    if (!GW.world || typeof GW.world.setAnimationScale !== "function") return;
+    if (ended || !playing) {
+      GW.world.setAnimationScale(1);
+      return;
+    }
+    if (animScaleUntil && now >= animScaleUntil) {
+      animScaleUntil = 0;
+      GW.world.setAnimationScale(1);
+      return;
+    }
+    if (animScaleUntil) {
+      GW.world.setAnimationScale((T.timings && T.timings.goldenSlowScale) || 0.35);
+    }
+  }
+
   function loop(now) {
     requestAnimationFrame(loop);
     const dtMs = lastTime ? Math.min(now - lastTime, 100) : 16;
     lastTime = now;
 
     if (playing && !paused && !ended && state) {
+      updateAnimationScale(now);
       GW.input.update(dtMs / 1000);
       GW.core.tick(state, dtMs);
       const events = Array.isArray(state.events) ? state.events.splice(0) : [];
@@ -322,6 +401,14 @@
     }
     GW.world.resize(window.innerWidth, window.innerHeight);
     if (GW.world.board) GW.world.board.init(GW.world.scene);
+    const m = magic();
+    if (m && typeof m.init === "function") {
+      try {
+        m.init(GW.world.scene);
+      } catch (error) {
+        // magic is cosmetic; the title screen still loads.
+      }
+    }
     if (GW.world.fx) GW.world.fx.init(GW.world.scene);
     GW.hud.init();
     GW.hud.setVisible(false);
@@ -367,10 +454,6 @@
       if (!playing || ended) return;
       paused = false;
       $("pause-screen").hidden = true;
-      // In genuine keyboard fallback a click just resumes the keyboard mode;
-      // requesting the lock on every fallback click would loop.  A retry is only
-      // attempted while the input layer is waiting for a gesture (transient
-      // failure) or after a normal Esc release.
       if (GW.input.isFallback()) return;
       GW.input.enterGame(canvas);
     });
