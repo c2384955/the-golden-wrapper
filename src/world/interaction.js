@@ -1920,18 +1920,32 @@
     return call(board, "promptFor", state, nodeId) || "";
   }
 
-  function claimGolden() {
+  // v0.7.7 (docs/20 §3/§4): the revealed golden is now presented in camera space
+  // in FRONT of the player and boot auto-claims it after the goldenViewMs view.
+  // This is the SAME settlement as the crosshair click claim: economy.claimGolden
+  // + goldenBurst + the local goldenClaimed latch + a forced ray refresh.  It is
+  // idempotent (already claimed / game over -> false) so boot's timer and an
+  // early left-click can never claim twice.
+  function claimGoldenNow() {
     if (!state || goldenClaimed) return false;
     if (state.ended) return false;
     if (!goldenSpawned()) return false;
     const core = GW.core;
-    if (!core || typeof core.claimGolden !== "function") return false;
+    if (!core || typeof core.claimGolden !== "function") {
+      noteApiGap("core.claimGolden");
+      return false;
+    }
     const result = call(core, "claimGolden", state);
-    if (!result || !result.ok) return false;
+    if (!result || result.ok !== true) return false;
     goldenClaimed = true;
     rigCall(["goldenBurst"]);
     forcedRay = true;
     return true;
+  }
+
+  // Kept as the internal click-claim name; onPrimary's golden branch uses it.
+  function claimGolden() {
+    return claimGoldenNow();
   }
 
   // ---------------------------------------------------------------------------
@@ -3130,21 +3144,72 @@
     };
   }
 
+  // v0.7.7 (docs/20 §3/§4): the rig presents the revealed ticket in camera space
+  // in FRONT of the player.  Normalise its QA facts without assuming the old
+  // table safe spot: presentation.mode === "front", onTable false, the live
+  // world position, the camera-space offset and the view timings.
+  function goldenPresentationFacts(status) {
+    const raw = status && status.presentation && typeof status.presentation === "object" ? status.presentation : {};
+    const mode = typeof raw.mode === "string" && raw.mode ? raw.mode : "";
+    const rawCamera = raw.cameraSpace && typeof raw.cameraSpace === "object" ? raw.cameraSpace : null;
+    const cameraSpace = rawCamera
+      ? { x: numOr(rawCamera.x, 0), y: numOr(rawCamera.y, 0), z: numOr(rawCamera.z, 0) }
+      : null;
+    let position = null;
+    if (typeof raw.x === "number" && typeof raw.z === "number") {
+      position = { x: raw.x, y: numOr(raw.y, 0), z: raw.z };
+    } else if (raw.position && typeof raw.position === "object") {
+      position = copyPoint(raw.position);
+    } else if (status && status.position && typeof status.position === "object") {
+      position = copyPoint(status.position);
+    }
+    let onTable = false;
+    if (raw.onTable === true) onTable = true;
+    else if (raw.onTable === false) onTable = false;
+    else if (status && typeof status.onTable === "boolean") onTable = status.onTable;
+    return {
+      mode,
+      front: mode === "front",
+      riseMs: numOr(raw.riseMs, -1),
+      viewMs: numOr(raw.viewMs, numOr(TIMINGS.goldenViewMs, 1500)),
+      cameraSpace,
+      position,
+      onTable,
+      riseActive: raw.riseActive === true,
+      halo: raw.halo === true,
+      facingCamera: raw.facingCamera === true,
+      cameraDistance: numOr(raw.cameraDistance, -1),
+    };
+  }
+
   function goldenSnapshot() {
     const info = goldenInfo();
     const status = call(rigApi(), "getGoldenState") || {};
     const d = data();
+    const presentation = goldenPresentationFacts(status);
+    const claimed = goldenClaimed || info.claimed || !!(state && state.ended);
     return {
       visible: !!status.visible || info.visible,
       active: !!status.active,
       revealed: info.revealed,
-      claimed: goldenClaimed || info.claimed || !!(state && state.ended),
+      claimed,
       state: info.state,
       mode: info.mode,
       source: info.source,
       spawned: goldenSpawned(),
       challenge: d ? d.challenge : 0,
       linePaused: linePaused(),
+      // v0.7.7 (docs/20 §3): front-of-camera view facts; no table safe-spot.
+      presentation,
+      frontView: presentation.front,
+      onTable: presentation.onTable,
+      position: presentation.position,
+      cameraSpace: presentation.cameraSpace,
+      riseMs: presentation.riseMs,
+      viewMs: presentation.viewMs,
+      // Only "viewing" while something is actually on screen in front (the rig
+      // may report revealed before spawnGolden ran; false then is truthful).
+      viewing: presentation.front && info.revealed && !claimed && status.visible !== false,
     };
   }
 
@@ -3579,6 +3644,13 @@
   GW.interaction.getDetector = detectorSnapshot;
   GW.interaction.getWindowAim = windowAimInfo;
   GW.interaction.getWindow = conveyorSnapshot;
+
+  // v0.7.7 (docs/20 §3/§4): boot calls this when the goldenViewMs front-view
+  // timer expires; the crosshair click path can still claim early.  Idempotent:
+  // false when already claimed / the run has ended / no revealed ticket.
+  GW.interaction.claimGoldenNow = claimGoldenNow;
+  // docs/20 §3 keeps the historical "interaction.claimGolden" name tolerant.
+  GW.interaction.claimGolden = claimGoldenNow;
 
   // v0.7.6 public API (docs/19 §6).
   GW.interaction.getDetectorHeld = function getDetectorHeld() {

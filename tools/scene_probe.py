@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Golden Wrapper - browser-free scene probe (v0.7.6).
+"""The Golden Wrapper - browser-free scene probe (v0.7.7).
 
 Runs a Node harness that loads the REAL three.js r158 build from
 ``.tmp/vendor/three.inline.js`` plus the REAL ``src/world/materials.js``,
@@ -18,16 +18,22 @@ Two modes:
     records facts (and exits non-zero only if the harness cannot load at all).
 
 default
-    Assert the post-fix facts frozen in docs/19-v0.7.6-contract.md §7 (true
-    2x2x2 crate / crate_visibility / crate_take_animation / tray_72 /
-    detector_hand / golden_bright) on top of the still-frozen v0.7.4/v0.7.5
-    scene facts: woodCrate shell map + no white/grey faces, closed crate+label
-    hidden immediately, wrapped/bare hand meshes + ``visibleMesh``, bare stack
-    material, rattle label sync, chocolate-box hinge/liner/60 contents/no
-    separation/no table penetration, empty-box 0.4-0.6 s fade + occluder
-    removed, table 7.4 / no belt / no alley / hatch mask, golden and detector
-    models.  Writes ``.tmp/qa/scene-probe-after.txt`` and exits non-zero on any
-    failed check.
+    Assert the post-fix facts frozen in docs/20-v0.7.7-contract.md §5 on top of
+    the still-frozen docs/19 v0.7.6 section 7 facts: the v0.7.7 auto line pours
+    the box into a REAL fixed wrapped heap and unwraps from the heap top
+    (auto_unwrap_heap: the automation box contents are never visible, the heap
+    is a wrapped data stack that shrinks/deletes, magic's stage-2 carrier starts
+    at event.from and ends at the output) and the revealed golden is presented
+    in FRONT OF THE CAMERA (golden_model: presentation.mode "front", camera
+    space ~ (0,-0.02,-0.55), <=0.8 m, facing the camera, goldenViewMs=1500, no
+    table safe spot; core claim hides/clears it and emits one goldenClaimed).
+    Kept green on top: true 2x2x2 crate / crate_visibility / crate_take_animation
+    / tray_72 / detector_hand / golden_bright and all older frozen scene facts
+    (woodCrate shell map, wrapped/bare hand meshes, bare stack material, rattle
+    label sync, chocolate-box hinge/liner/60 contents/no table penetration,
+    empty-box fade + occluder, table 7.4 / no belt / no alley / hatch mask).
+    Writes ``.tmp/qa/scene-probe-after.txt`` and exits non-zero on any failed
+    check.
 
 Usage:
     python tools/scene_probe.py --audit
@@ -2858,87 +2864,281 @@ function collectAssertions() {
     ok(!!tableBoxState, "getRigState().tableBoxes[slot] reports the box slot state", { tableBoxState });
   });
 
-  group("auto_unwrap_box", () => {
-    /* docs/17 §6: the automation stage-2 box sits ON the table (no +0.13 float),
-     * lid open >40 deg, contents = data.table[slot].chocolates and reduce one
-     * visible piece per automation tick; the 0.5 s fade only starts when empty. */
-    const buildAutoState = (chocolates) => {
-      state = newState({
+  group("auto_unwrap_heap", () => {
+    /* docs/20 §2/§5: the invisible-player stage 2 no longer OPENS the box or
+     * renders its un-poured stash. It POURS the real closed box into a fixed
+     * wrapped heap (core.pourBox + boot's rig.pourBox animation) and then
+     * unwraps pieces FROM THE HEAP (core.autoUnwrapStackPiece); the magic
+     * stage-2 carrier beat starts at event.from (heap top) and flies to the
+     * output. The box contents mesh must stay hidden in EVERY auto phase. */
+    const drainEvents = () => (state && Array.isArray(state.events) ? state.events.splice(0) : []);
+    const seedAuto = () => {
+      viewReset({
         challenge: 2,
         nodes: ["t1-tray", "t2-auto-pry", "t2-auto-unwrap"],
         tray: { x: 3.35, z: 0.45, chocolates: 0 },
-        table: [{ chocolates, auto: true, open: false }, null, null, null, null],
+        table: [{ chocolates: 60, auto: true, open: false }, null, null, null, null],
       });
-      if (!state) return false;
       state.auto = {
         stage1Acc: 0, unwrapAcc: 0, exportAcc: 0,
-        job: { stage: 2, slot: 0 }, lastReason: "", completedBoxes: 0,
+        job: { stage: 2, slot: 0, phase: "pour", stackId: -1, waitMs: 0 },
+        lastReason: "", completedBoxes: 0,
       };
-      if (rig) { safe(() => rig.reset(state)); step(1); }
-      return true;
+      step(2);
+      drainEvents();
+      return state;
     };
-    ok(buildAutoState(60), "auto-unwrap table-box scenario seeds");
+    ok(!!seedAuto(), "auto-unwrap heap scenario seeds");
+    /* ---- pour phase: box CLOSED, no old auto open-box display, no stash ---- */
+    let rigState = getRigState();
+    let auto = rigState.autoUnwrap || {};
+    ok(auto.present === true && auto.stage === 2, "getRigState().autoUnwrap reports the stage-2 job", { auto });
+    eq(auto.phase, "pour", "the automation job starts in the pour phase");
+    eq(auto.slot, 0, "the automation job targets table slot 0");
+    eq(auto.stackId, -1, "no heap stackId exists before the pour");
+    eq(auto.boxMode, "closed", "the auto table box stays CLOSED (old open-box display is gone)");
+    eq(auto.boxContentsVisible, false, "the auto box stash is not visible in the pour phase");
+    eq(auto.autoBoxContentsVisible, false, "autoBoxContentsVisible is always false (no un-poured stash render)");
+    ok(auto.boxClosed === true, "the auto box reports boxClosed:true before the pour");
+    eq(auto.heapCount, 0, "heapCount is 0 before the pour");
+    ok(auto.heapVisible === false, "heapVisible is false before the pour");
+    ok(auto.pourActive === false, "pourActive is false before the pour");
+    /* docs/20 §4: flat QA aliases on getRigState() */
+    eq(rigState.autoPourPhase, "pour", "flat autoPourPhase alias is 'pour'");
+    eq(rigState.autoJobSlot, 0, "flat autoJobSlot alias is 0");
+    eq(rigState.autoStackId, -1, "flat autoStackId alias is -1 before the pour");
+    eq(rigState.autoBoxContentsVisible, false, "flat autoBoxContentsVisible alias is false");
+    eq(rigState.autoBoxMode, "closed", "flat autoBoxMode alias is 'closed'");
+    ok(rigState.autoBoxClosed === true, "flat autoBoxClosed alias is true");
+    eq(rigState.autoHeapCount, 0, "flat autoHeapCount alias is 0");
+    ok(rigState.autoHeapVisible === false, "flat autoHeapVisible alias is false");
     let qaBox = (getRigState().tableBoxes || [])[0] || null;
-    ok(!!qaBox, "the auto-unwrap box is reported in getRigState().tableBoxes");
+    ok(!!qaBox, "the auto box is reported in getRigState().tableBoxes");
     if (qaBox) {
-      eq(qaBox.mode, "auto", "the automation stage-2 box reports auto mode");
-      eq(qaBox.openTop, true, "the auto-unwrap box is the open-top tray");
-      eq(qaBox.hasRoof, false, "the auto-unwrap box has no roof");
-      eq(qaBox.floating, false, "the auto-unwrap box does not float above the table");
-      const autoRoot = qaBox.root || null;
-      ok(!!autoRoot && Math.abs(Number(autoRoot.y) - tableTopY()) <= 0.01,
-        "auto-unwrap box root stays on the table top (no +0.13 float)",
-        { root: autoRoot, tableTop: tableTopY() });
-      ok(isNum(qaBox.lidOpenDeg) && qaBox.lidOpenDeg > 40,
-        "the auto-unwrap lid is open more than 40 degrees", { lidOpenDeg: qaBox.lidOpenDeg });
-      eq(qaBox.chocolates, 60, "the auto-unwrap box reads 60 chocolates from data");
-      eq(qaBox.contents, 60, "the auto-unwrap contents mesh matches data (60)");
-      ok(qaBox.contentsVisible === true, "auto-unwrap contents are visible", { qaBox });
-      ok(!(qaBox.emptyFade && qaBox.emptyFade.active === true),
-        "no empty-box fade starts while contents remain");
+      eq(qaBox.mode, "closed", "the auto box mode is 'closed' (the v0.7.5 auto open display is gone)");
+      ok(qaBox.autoJob === true, "the table box reports the auto job");
+      eq(qaBox.autoPhase, "pour", "the table box reports the pour phase");
+      eq(qaBox.autoBoxMode, "closed", "the box QA facts report the closed auto box");
+      ok(qaBox.autoBoxClosed === true, "autoBoxClosed is true before the pour");
+      eq(qaBox.autoBoxContentsVisible, false, "autoBoxContentsVisible is false in the box QA facts");
+      eq(qaBox.contentsVisible, false, "the auto box contents mesh is NOT visible");
+      eq(qaBox.contents, 0, "the auto box does not render its un-poured stash");
+      eq(qaBox.lidOpenDeg, 0, "the auto box lid never opens for the automation");
+      ok(!(qaBox.emptyFade && qaBox.emptyFade.active === true), "no empty-box fade during the pour phase");
     }
-    const tickResults = [];
-    let previous = 60;
+    /* the old auto open-box QA path is removed from pile.js */
+    ok(!/updateAutoUnwrapBox/.test(pileSource),
+      "pile.js no longer has updateAutoUnwrapBox (auto open-box display removed)");
+    const status0 = safe(() => (core.automation && core.automation.status ? core.automation.status(state) : null), null);
+    const job0 = status0 && status0.job;
+    ok(!!job0 && job0.stage === 2 && job0.slot === 0, "core.automation.status reports the stage-2 job", { job0 });
+    eq(job0 && job0.phase, "pour", "core automation job phase is 'pour'");
+    eq(job0 && job0.stackId, -1, "core automation job stackId is -1 in the pour phase");
+    /* ---- the core pour creates the REAL fixed wrapped heap ---- */
+    const totalBeforePour = safe(() => core.totalChocolates(state), null);
+    const pourResult = safe(() => (core.pourBox ? core.pourBox(state, 0) : null), null);
+    ok(!!pourResult && pourResult.ok === true, "core.pourBox pours the auto box (same primitive as the manual pour)",
+      { pourResult });
+    eq(pourResult && pourResult.slot, 0, "pourBox reports table slot 0");
+    eq(pourResult && pourResult.count, 60, "pourBox pours all 60 chocolates");
+    ok(Number(pourResult && pourResult.stackId) >= 0, "pourBox creates a fixed heap stackId", { pourResult });
+    const stackId = Number(pourResult && pourResult.stackId);
+    step(1);
+    const pourStacks = getRigState().stacks || [];
+    const heap = pourStacks.filter((entry) => Number(entry.stackId) === stackId)[0] || null;
+    ok(!!heap && heap.wrapped === true, "the poured fixed heap is a WRAPPED stack", { heap, pourStacks });
+    if (heap) {
+      eq(heap.slot, 0, "the poured heap uses the original box slot as its data slot");
+      approx(heap.x, -2.65, 1e-6, "the poured heap sits at the box slot x (-2.65)");
+      approx(heap.z, 0.45, 1e-6, "the poured heap sits at PILE_Z (0.45)");
+      eq(heap.count, 60, "the poured heap holds 60 wrapped chocolates");
+    }
+    eq(Array.isArray(state.data.table) ? state.data.table[0] : "x", null, "the poured table box slot is empty in data");
+    const pourEvents = drainEvents();
+    const boxPoured = pourEvents.filter((event) => event && event.type === "boxPoured")[0] || null;
+    ok(!!boxPoured && boxPoured.slot === 0 && Number(boxPoured.count) === 60,
+      "core emits boxPoured {slot:0,count:60}", { boxPoured });
+    eq(safe(() => core.totalChocolates(state), null), totalBeforePour, "the pour conserves totalChocolates");
+    eq((getRigState().stacks || []).length, 1, "after the pour only the fixed wrapped heap exists");
+    /* ---- unwrap phase: the heap is the source; the box is empty/gone ---- */
+    state.auto.job = { stage: 2, slot: 0, phase: "unwrap", stackId, waitMs: 0 };
+    step(2);
+    rigState = getRigState();
+    auto = rigState.autoUnwrap || {};
+    eq(auto.phase, "unwrap", "the automation job moves to the unwrap phase");
+    eq(auto.stackId, stackId, "the job tracks the poured heap stackId");
+    ok(auto.boxMode !== "auto", "the poured box is never in the old 'auto' display mode", { boxMode: auto.boxMode });
+    eq(auto.boxContentsVisible, false, "the empty poured box does not render contents");
+    eq(auto.autoBoxContentsVisible, false, "autoBoxContentsVisible stays false in the unwrap phase");
+    eq(auto.heapCount, 60, "the heap reports 60 chocolates");
+    ok(auto.heapVisible === true, "the poured heap is visible");
+    eq(rigState.autoHeapCount, 60, "flat autoHeapCount alias is 60");
+    ok(rigState.autoHeapVisible === true, "flat autoHeapVisible alias is true");
+    qaBox = (rigState.tableBoxes || [])[0] || null;
+    ok(!!qaBox && qaBox.contentsVisible === false && qaBox.autoBoxContentsVisible === false,
+      "the automatically unwrapped box contents are NEVER visible", { qaBox });
+    const magicState0 = safe(() => (magic && magic.getState ? magic.getState() : null), null) || {};
+    const magicStage2 = magicState0.stage2 || {};
+    eq(magicStage2.phase, "unwrap", "magic reports the stage-2 unwrap phase");
+    eq(magicStage2.source, "heap", "magic's stage-2 carrier source is the heap");
+    ok(!!magicStage2.heap && Number(magicStage2.heap.count) === 60,
+      "magic exposes the heap facts (60 pieces)", { heap: magicStage2.heap });
+    eq(magicStage2.heap && magicStage2.heap.stackId, stackId, "magic heap stackId matches the poured heap");
+    eq(magicStage2.boxContentsVisible, false, "magic reports boxContentsVisible:false");
+    eq(magicState0.jobPhase, "unwrap", "magic getState().jobPhase is 'unwrap'");
+    eq(magicState0.autoCarrierSource, "heap", "magic getState().autoCarrierSource is 'heap'");
+    eq((magicState0.carriers && magicState0.carriers.stage2 && magicState0.carriers.stage2.boxContentsVisible), false,
+      "magic carriers.stage2.boxContentsVisible is false");
+    /* ---- boot's autoPourBox -> rig.pourBox animation replays the manual pour ---- */
+    const pourStarted = safe(() => rig.pourBox(0), false);
+    ok(pourStarted === true, "rig.pourBox(slot) starts the pour animation for the auto heap");
+    const pourAnim = safe(() => (rig.getPourState ? rig.getPourState(0) : null), null) || {};
+    ok(pourAnim.pouring === true && pourAnim.auto === true,
+      "the pour animation is the same manual pour, flagged auto", { pourAnim });
+    approxRange(pourAnim.duration, 1000, 2000, "the pour animation uses TIMINGS.pourMs (~1400)");
+    ok((getRigState().autoUnwrap || {}).pourActive === true,
+      "the rig reports pourActive while the pour animation runs");
+    /* docs/20 §2.3: pieces may only be visible while the POUR animation itself is
+     * driving them ("正在倒出"); every other auto phase must keep the stash hidden. */
+    let visibleOutsidePour = false;
+    let frames = 0;
+    const pourStateNow = () => safe(() => (rig.getPourState ? rig.getPourState(0) : null), null) || {};
+    while (pourStateNow().pouring === true && frames < 140) {
+      step(1);
+      frames += 1;
+      const boxNow = (getRigState().tableBoxes || [])[0] || null;
+      if (boxNow && boxNow.contentsVisible === true && pourStateNow().pouring !== true) {
+        visibleOutsidePour = true;
+      }
+    }
+    eq(visibleOutsidePour, false,
+      "outside the pour animation the automation box never renders its un-poured stash");
+    step(2);
+    const afterPourRig = getRigState();
+    const afterPourBox = (afterPourRig.tableBoxes || [])[0] || null;
+    if (afterPourBox) {
+      eq(afterPourBox.contentsVisible, false, "no box contents remain after the pour animation");
+      ok(afterPourBox.bodyVisible === false || afterPourBox.mode === "hidden" || afterPourBox.mode === "empty",
+        "the poured box is gone/emptied after the animation",
+        { mode: afterPourBox.mode, bodyVisible: afterPourBox.bodyVisible });
+    }
+    eq((afterPourRig.pouring || []).length, 0, "the pour animation completes");
+    ok(Number(afterPourRig.autoHeapCount) === 60 && afterPourRig.autoHeapVisible === true,
+      "only the fixed wrapped heap remains visible after the pour");
+    /* ---- unwrap from the heap: the real core event drives the magic carrier ---- */
+    const u1 = safe(() => (core.autoUnwrapStackPiece ? core.autoUnwrapStackPiece(state, stackId) : null), null);
+    ok(!!u1 && u1.ok === true, "core.autoUnwrapStackPiece unwraps one piece from the heap", { u1 });
+    eq(u1 && u1.remaining, 59, "the heap shrinks to 59 after one piece");
+    ok(!!u1 && u1.output, "the unwrap reports its output target", { output: u1 && u1.output });
+    const unwrapEvents = drainEvents();
+    const pieceEvent = unwrapEvents.filter((event) => event && event.type === "autoUnwrapPiece")[0] || null;
+    ok(!!pieceEvent, "core emits autoUnwrapPiece", { unwrapEvents });
+    if (pieceEvent && u1 && u1.output) {
+      eq(pieceEvent.slot, 0, "autoUnwrapPiece carries the box slot");
+      eq(pieceEvent.stackId, stackId, "autoUnwrapPiece carries the heap stackId");
+      eq(pieceEvent.remaining, 59, "autoUnwrapPiece carries the remaining count");
+      eq(pieceEvent.foil, 1, "autoUnwrapPiece carries foil:+1");
+      ok(!!pieceEvent.from && isNum(pieceEvent.from.y), "autoUnwrapPiece carries the heap-top from point",
+        { from: pieceEvent.from });
+      ok(!!pieceEvent.from && Number(pieceEvent.from.y) >= tableTopY() + 0.3,
+        "autoUnwrapPiece.from is the heap top, above the table", { from: pieceEvent.from });
+      eq(pieceEvent.output && pieceEvent.output.kind, u1.output.kind,
+        "the event output kind matches the core result");
+      magic.update(1 / 60, state, [pieceEvent]);
+      const magicState1 = safe(() => (magic.getState ? magic.getState() : null), null) || {};
+      const stage2One = magicState1.stage2 || {};
+      ok(!!stage2One.carrierFrom && vectorDistance(stage2One.carrierFrom, pieceEvent.from) <= 1e-3,
+        "magic's stage-2 carrier beat starts at event.from (the heap top)",
+        { carrierFrom: stage2One.carrierFrom, from: pieceEvent.from });
+      ok(!!stage2One.carrierTo, "magic's stage-2 carrier beat has the output destination",
+        { carrierTo: stage2One.carrierTo });
+      const outputStack = u1.output.kind === "stack"
+        ? (state.data.stacks || [])[Number(u1.output.stackId)] || null
+        : null;
+      if (outputStack) {
+        approx(stage2One.carrierTo && stage2One.carrierTo.x, outputStack.x, 0.02,
+          "the carrier beat ends at the output stack x");
+        approx(stage2One.carrierTo && stage2One.carrierTo.z, outputStack.z, 0.02,
+          "the carrier beat ends at the output stack z");
+        approx(stage2One.carrierTo && stage2One.carrierTo.y, tableTopY() + 0.12, 0.02,
+          "the carrier beat ends just above the output stack");
+      } else {
+        approx(stage2One.carrierTo && stage2One.carrierTo.x, 3.35, 0.2, "the carrier beat ends at the tray x");
+        approx(stage2One.carrierTo && stage2One.carrierTo.z, 0.45, 0.2, "the carrier beat ends at the tray z");
+      }
+      ok(!!stage2One.heap && Number(stage2One.heap.topY) > tableTopY() + 0.3,
+        "the carrier heap facts expose the heap top", { heap: stage2One.heap });
+      eq(stage2One.lastPieceSource, "heap", "magic records the piece source as the heap");
+      eq(stage2One.lastPieceStackId, stackId, "magic records the heap stackId on the piece");
+      eq(stage2One.lastPieceSlot, 0, "magic records the box slot on the piece");
+    }
+    /* ---- the heap shrinks as more autoUnwrapPiece events remove bits ---- */
+    step(2);
+    const unwrapResults = [];
     for (let tick = 0; tick < 3; tick += 1) {
-      const result = safe(() => (core.autoUnwrapPiece ? core.autoUnwrapPiece(state, 0) : null), null);
-      step(2, 0.38);
-      qaBox = (getRigState().tableBoxes || [])[0] || null;
-      const contents = qaBox ? qaBox.contents : null;
-      const data = qaBox ? qaBox.chocolates : null;
-      tickResults.push({
-        tick,
-        ok: !!(result && result.ok !== false),
-        data, contents,
-        visible: qaBox ? qaBox.contentsVisible : null,
-        fadeActive: !!(qaBox && qaBox.emptyFade && qaBox.emptyFade.active),
-        reduced: isNum(contents) && isNum(previous) && contents === previous - 1,
-      });
-      previous = contents;
+      const result = safe(() => core.autoUnwrapStackPiece(state, stackId), null);
+      unwrapResults.push(result);
+      drainEvents();
+      step(2);
     }
-    eq(tickResults.filter((entry) => entry.ok).length, 3, "three auto-unwrap core ticks succeed",
-      { tickResults });
-    eq(tickResults.filter((entry) => entry.reduced).length, 3,
-      "the visible auto-unwrap contents drop exactly one piece per tick", { tickResults });
-    ok(tickResults.every((entry) => entry.contents === entry.data),
-      "the visible contents count always matches data.table[slot].chocolates", { tickResults });
-    ok(tickResults.every((entry) => entry.visible === true),
-      "the auto-unwrap box contents stay visible while unwrapping", { tickResults });
-    ok(tickResults.every((entry) => entry.fadeActive === false),
-      "the empty-box fade never starts while the box still has chocolates", { tickResults });
-
-    /* Empty box -> the 0.5 s fade starts only then. */
-    ok(buildAutoState(1), "single-chocolate auto-unwrap box seeds");
-    safe(() => core.autoUnwrapPiece(state, 0));
-    step(2, 0.2);
-    qaBox = (getRigState().tableBoxes || [])[0] || null;
-    ok(!!qaBox && qaBox.chocolates === 0 && qaBox.contents === 0,
-      "the last auto-unwrapped chocolate leaves the box empty", { qaBox });
-    ok(!!qaBox && qaBox.emptyFade && qaBox.emptyFade.active === true,
-      "the empty-box fade starts after the last piece", { fade: qaBox && qaBox.emptyFade });
-    stepFor(0.6);
-    qaBox = (getRigState().tableBoxes || [])[0] || null;
-    ok(!!qaBox && qaBox.emptyFade && qaBox.emptyFade.removed === true,
-      "the empty auto-unwrap box is removed after the 0.5 s fade", { fade: qaBox && qaBox.emptyFade });
+    eq(unwrapResults.filter((entry) => entry && entry.ok === true).length, 3,
+      "three more heap unwraps succeed", { unwrapResults });
+    eq(unwrapResults.map((entry) => entry && entry.remaining).join(","), "58,57,56",
+      "the heap remaining count drops one per piece", { remaining: unwrapResults.map((entry) => entry && entry.remaining) });
+    const rigAfter = getRigState();
+    eq(Number(rigAfter.autoHeapCount), 56, "the rig heap facts track the shrinking heap", { heapCount: rigAfter.autoHeapCount });
+    const heapStack = (rigAfter.stacks || [])[stackId] || null;
+    ok(!!heapStack && Number(heapStack.count) === 56, "the data heap count is 56", { heapStack });
+    eq(Number(state.data.foil), 4, "each heap unwrap pays +1 FOIL (4 pieces unwrapped)");
+    eq(Number(state.data.chocolatesUnwrapped), 4, "chocolatesUnwrapped counts the 4 automatic pieces");
+    eq(Number(state.data.manualUnwrapped), 0, "the automatic heap unwrap never touches manualUnwrapped");
+    eq(safe(() => core.totalChocolates(state), null), totalBeforePour, "the heap unwraps conserve totalChocolates");
+    ok(!(state.data.golden && state.data.golden.state === "revealed"),
+      "no golden wrapper is revealed by the automatic heap unwrap");
+    /* ---- emptying the heap deletes it (and the old box stays gone) ---- */
+    let guard = 0;
+    let lastUnwrap = null;
+    while (guard < 70) {
+      guard += 1;
+      const liveIndex = (state.data.stacks || []).findIndex(
+        (entry) => entry && entry.wrapped === true && !Number.isInteger(entry.goldenBit)
+      );
+      if (liveIndex < 0) break;
+      lastUnwrap = safe(() => core.autoUnwrapStackPiece(state, liveIndex), null);
+      if (!lastUnwrap || lastUnwrap.ok !== true) break;
+      drainEvents();
+      step(1);
+    }
+    ok(!!lastUnwrap && lastUnwrap.emptied === true, "the last heap unwrap reports emptied:true", { lastUnwrap });
+    const wrappedLeft = (state.data.stacks || []).filter((entry) => entry && entry.wrapped === true).length;
+    eq(wrappedLeft, 0, "the empty wrapped heap is deleted from data.stacks");
+    /* the automation job is cleared when its heap is emptied (automation.js
+     * cancelJob on the emptied result); the rig facts then reset truthfully. */
+    state.auto.job = null;
+    step(2);
+    const rigEnd = getRigState();
+    eq(rigEnd.autoUnwrap && rigEnd.autoUnwrap.present, false,
+      "after the heap completes no stage-2 job remains, so autoUnwrap.present is false");
+    eq(Number(rigEnd.autoHeapCount), 0, "the rig heap count is 0 after the heap is emptied");
+    ok(rigEnd.autoHeapVisible === false, "the empty heap is no longer visible");
+    eq(Number(state.data.foil), 60, "all 60 heap pieces paid +1 FOIL");
+    eq(Number(state.data.chocolatesUnwrapped), 60, "chocolatesUnwrapped counts all 60 automatic pieces");
+    eq(Number(state.data.manualUnwrapped), 0, "manualUnwrapped is still untouched");
+    eq(safe(() => core.totalChocolates(state), null), totalBeforePour, "the full heap unwrap conserves totalChocolates");
+    /* ---- golden heap protection: only the player's own unwrap reveals it ---- */
+    state.data.stacks.push({
+      slot: -1, x: 1.2, z: 1.2, seed: 4242,
+      remaining: bitsHex(3), wrapped: true, goldenBit: 5,
+    });
+    const goldenStackId = state.data.stacks.length - 1;
+    const foilBeforeGolden = Number(state.data.foil);
+    const goldenRemainingBefore = state.data.stacks[goldenStackId].remaining;
+    const goldenRefusal = safe(() => core.autoUnwrapStackPiece(state, goldenStackId), null);
+    ok(!!goldenRefusal && goldenRefusal.ok === false && goldenRefusal.reason === "golden",
+      "a goldenBit heap is refused by the automatic unwrap", { goldenRefusal });
+    eq(state.data.stacks[goldenStackId].remaining, goldenRemainingBefore,
+      "the golden heap is unchanged by the refusal");
+    eq(Number(state.data.foil), foilBeforeGolden, "the refused golden heap pays no FOIL");
   });
 
   group("layout_7_4", () => {
@@ -3455,43 +3655,105 @@ function collectAssertions() {
   });
 
   group("golden_model", () => {
-    const golden = { mode: "detector", state: "revealed", source: "detector", x: 2.0, y: tableTopY() + 0.05, z: 0.2 };
-    viewReset({ challenge: 3, nodes: ["t3-detector"], huntGolden: 1, golden });
-    safe(() => rig.spawnGolden(state));
-    const spawnedObject = safe(() => (rig.getGolden ? rig.getGolden() : null), null);
-    const spawnScale = spawnedObject && spawnedObject.scale ? Number(spawnedObject.scale.x) : null;
-    step(1);
+    /* docs/20 §3/§5: the revealed wrapper is presented IN FRONT OF THE CAMERA
+     * (camera space ~ (0,-0.02,-0.55), distance <= 0.8, facing the camera) with
+     * a 380 ms rise/scale-in and a timings.goldenViewMs=1500 view; there is NO
+     * table safe-spot placement any more. Claiming (core.claimGolden — boot
+     * auto-claims after the view, the player can click early) hides/clears it
+     * and emits one goldenClaimed. */
+    const goldenSpot = { x: 2.0, z: 0.2 };
+    viewReset({ challenge: 3, nodes: ["t3-detector"], huntGolden: 1,
+      golden: { mode: "detector", state: "hidden", source: "detector" } });
+    setCameraPose(0.9, 1.6, -1.9, Math.PI, -0.06);
+    step(2);
+    ok(!(safe(() => rig.getGoldenState(), null) || {}).visible,
+      "no golden wrapper is rendered while the record is hidden");
+    if (state && state.data) {
+      state.data.golden = { mode: "detector", state: "revealed", source: "detector", x: 2.0, y: 1.0, z: 0.2 };
+    }
+    eq(safe(() => rig.spawnGolden(state), false), true, "spawnGolden starts the front-of-camera view");
+    const goldenObject = safe(() => rig.getGolden(), null);
+    const spawnScale = goldenObject && goldenObject.scale ? Number(goldenObject.scale.x) : null;
+    approx(spawnScale, 0.25, 0.02, "the golden wrapper rises in from scale ~0.25");
     const riseEarly = safe(() => rig.getGoldenState(), null) || {};
+    ok(!!riseEarly.presentation && riseEarly.presentation.riseActive === true,
+      "the 380 ms rise animation is active right after spawn");
+    step(1);
     stepFor(0.17);
-    const riseMidObject = safe(() => (rig.getGolden ? rig.getGolden() : null), null);
+    const riseMidObject = safe(() => rig.getGolden(), null);
     const riseMidScale = riseMidObject && riseMidObject.scale ? Number(riseMidObject.scale.x) : null;
-    stepFor(0.4);
-    const goldenObject = safe(() => (rig.getGolden ? rig.getGolden() : null), null);
+    stepFor(0.3);
+    const settledObject = safe(() => rig.getGolden(), null);
     const goldenState = safe(() => rig.getGoldenState(), null) || {};
-    ok(goldenState.visible === true, "golden wrapper becomes visible after spawnGolden", { goldenState });
-    eq(objectName(goldenObject), "goldenWrapper", "golden root group is named goldenWrapper");
-    ok(!!goldenState.model, "getGoldenState() exposes its model facts", { goldenState });
-    ok(typeof goldenState.state === "string" || typeof goldenState.revealed === "boolean",
-      "getGoldenState() exposes state/revealed", { goldenState });
-    const beamMeshes = findMeshes((object) => /beam/i.test(objectName(object)));
-    ok(beamMeshes.length === 0, "no golden-beam mesh remains in the scene", { names: beamMeshes.map(objectName) });
-    ok(goldenState.mode === "detector" || goldenState.mode === undefined,
-      "golden state keeps the detector mode", { mode: goldenState.mode });
-    const position = goldenState.position || safe(() => rig.getGoldenPosition(), null);
-    ok(!!position, "golden wrapper exposes its world position", { position });
-    if (position) {
-      approxRange(position.x, -3.3, 4.1, "golden position is on the table (x)");
-      approxRange(position.z, -0.2, 1.4, "golden position is on the table (z)");
-      approxRange(position.y, tableTopY(), tableTopY() + 0.3, "golden wrapper floats just above the table");
+    const finalScale = settledObject && settledObject.scale ? Number(settledObject.scale.x) : null;
+    ok(isNum(spawnScale) && isNum(riseMidScale) && isNum(finalScale)
+      && riseMidScale > spawnScale + 0.05 && Math.abs(finalScale - 1) <= 0.02,
+      "the golden wrapper rises/scales in from 0.25 to 1 over ~380 ms", { spawnScale, riseMidScale, finalScale });
+    ok(goldenState.visible === true, "the revealed golden wrapper is visible", { visible: goldenState.visible });
+    eq(goldenState.state, "revealed", "getGoldenState().state is 'revealed'");
+    eq(objectName(settledObject), "goldenWrapper", "golden root group is named goldenWrapper");
+    /* ---- presentation facts: mode front, camera space, view timing ---- */
+    const presentation = goldenState.presentation || null;
+    ok(!!presentation, "getGoldenState().presentation exposes the golden presentation facts",
+      { presentation: !!presentation });
+    if (presentation) {
+      eq(presentation.mode, "front", "presentation.mode is 'front' (in front of the camera)");
+      approx(presentation.riseMs, 380, 1e-6, "presentation.riseMs is 380");
+      eq(Number(presentation.viewMs), 1500, "presentation.viewMs is timings.goldenViewMs (1500)");
+      ok(!!presentation.cameraSpace, "presentation.cameraSpace is exposed");
+      if (presentation.cameraSpace) {
+        approx(presentation.cameraSpace.x, 0, 1e-6, "presentation camera-space x is 0");
+        approx(presentation.cameraSpace.y, -0.02, 1e-6, "presentation camera-space y is -0.02");
+        approx(presentation.cameraSpace.z, -0.55, 1e-6, "presentation camera-space z is -0.55");
+      }
+      ok(presentation.onTable === false, "presentation.onTable is false (no table safe-spot placement)");
+      ok(presentation.halo === true, "the golden presentation keeps the warm halo");
+      ok(isNum(presentation.x) && isNum(presentation.y) && isNum(presentation.z),
+        "presentation exposes the live world x/y/z", { x: presentation.x, y: presentation.y, z: presentation.z });
+      ok(presentation.facingCamera === true, "presentation reports the wrapper is facing the camera");
     }
-    const box = worldBox(goldenObject);
-    ok(!!box, "golden wrapper has a measurable 3D body", { box });
-    if (box) {
-      approxRange(box.size.x, 0.1, 0.4, "golden wrapper width is bar sized (0.1-0.4)");
-      approxRange(box.size.y, 0.02, 0.12, "golden wrapper height is bar sized (0.02-0.12)");
-      approxRange(box.size.z, 0.05, 0.25, "golden wrapper depth is bar sized (0.05-0.25)");
+    ok(goldenState.onTable === false, "the revealed golden wrapper is NOT placed on the table",
+      { onTable: goldenState.onTable });
+    ok(goldenState.insideContainer === false, "the revealed golden wrapper is NOT inside a container");
+    ok(goldenState.raycastVisible === true, "the settled golden wrapper is crosshair-visible");
+    /* ---- measured camera-space placement ---- */
+    const camera = world.camera;
+    const measuredPosition = settledObject ? settledObject.getWorldPosition(new THREE.Vector3()) : null;
+    const measuredSpace = measuredPosition
+      ? new THREE.Vector3().subVectors(measuredPosition, camera.position)
+        .applyQuaternion(new THREE.Quaternion().copy(camera.quaternion).invert())
+      : null;
+    const cameraDistance = measuredSpace ? measuredSpace.length() : null;
+    approx(measuredSpace && measuredSpace.x, 0, 0.03, "golden camera-space x ~ 0 (in front of the view centre)");
+    approx(measuredSpace && measuredSpace.y, -0.02, 0.03, "golden camera-space y ~ -0.02");
+    approx(measuredSpace && measuredSpace.z, -0.55, 0.03, "golden camera-space z ~ -0.55");
+    approx(cameraDistance, 0.55, 0.03, "the presented golden wrapper sits ~0.55 m in front of the eye");
+    ok(isNum(cameraDistance) && cameraDistance <= 0.8, "the presented golden wrapper stays inside 0.8 m",
+      { cameraDistance: round3(cameraDistance) });
+    ok(!!measuredPosition && !!camera && measuredPosition.distanceTo(camera.position) <= 0.8,
+      "the golden world position is in front of the camera",
+      { measuredPosition, camera: cloneVector(camera.position) });
+    const facingDot = settledObject ? settledObject.quaternion.dot(camera.quaternion) : null;
+    ok(isNum(facingDot) && Math.abs(facingDot) > 0.99,
+      "the golden group faces the camera (quaternion aligned)", { facingDot: round3(facingDot) });
+    const worldGoldenPosition = measuredPosition ? cloneVector(measuredPosition) : null;
+    ok(!!worldGoldenPosition
+      && Math.hypot(Number(worldGoldenPosition.x) - goldenSpot.x,
+        Number(worldGoldenPosition.z) - goldenSpot.z) > 0.5,
+      "the golden wrapper is NOT presented at the old table goldenSpot", { position: worldGoldenPosition });
+    ok(!!presentation && isNum(presentation.x) && !!measuredPosition
+      && Math.abs(Number(presentation.x) - Number(measuredPosition.x)) <= 1e-3,
+      "presentation.x is the live group world x",
+      { presentationX: presentation && presentation.x, measuredX: measuredPosition && measuredPosition.x });
+    /* ---- model composition kept ---- */
+    const worldBoxInfo = worldBox(settledObject);
+    ok(!!worldBoxInfo, "golden wrapper has a measurable 3D body", { worldBoxInfo });
+    if (worldBoxInfo) {
+      approxRange(worldBoxInfo.size.x, 0.1, 0.4, "golden world box x is bar sized (0.1-0.4)");
+      approxRange(worldBoxInfo.size.y, 0.02, 0.25, "golden world box y is bar sized (0.02-0.25)");
+      approxRange(worldBoxInfo.size.z, 0.02, 0.2, "golden world box z is bar sized (0.02-0.2)");
     }
-    const rootObjects = goldenObject ? [goldenObject].concat(descendants(goldenObject)) : [];
+    const rootObjects = settledObject ? [settledObject].concat(descendants(settledObject)) : [];
     const meshes = rootObjects.filter((object) => object.isMesh);
     const sprites = rootObjects.filter((object) => object.isSprite);
     ok(meshes.length >= 3, "golden model has a body + two twisted foil ends (>=3 meshes)",
@@ -3500,93 +3762,43 @@ function collectAssertions() {
     const goldMaterials = meshes.map((object) => materialInfo(object.material)).filter(Boolean);
     const hasGoldFoil = goldMaterials.some((info) => info.hasMap && info.mapImage
       && info.mapImage.width >= 128 && info.mapImage.height >= 64);
-    const hasWarm = goldMaterials.some((info) => info.emissive && info.emissive !== "#000000")
-      || goldMaterials.some((info) => {
-        const color = info.color || "";
-        const value = parseInt(color.slice(1), 16);
-        const r = (value >> 16) & 255;
-        const g = (value >> 8) & 255;
-        const b = value & 255;
-        return r > 150 && g > 100 && b < 120;
-      });
-    ok(hasGoldFoil || hasWarm, "golden model uses gold foil/warm emissive materials", { goldMaterials });
-    ok(typeof safe(() => rig.goldenBurst, null) === "function", "rig.goldenBurst() exported for claim flash");
-    const flash = safe(() => (fx && fx.getFlashState ? fx.getFlashState() : null), null);
-    if (fx) {
-      ok(!!flash, "fx.getFlashState() available for the golden claim/reveal effects", { flash });
-      if (flash) {
-        ok(!("beam" in flash) && !("goldenBeam" in flash), "fx flash state has no golden beam key",
-          { keys: Object.keys(flash) });
-      }
-      ok(typeof safe(() => fx.goldenReveal, null) === "function", "fx.goldenReveal() exported");
-      ok(typeof safe(() => fx.goldenClaim, null) === "function", "fx.goldenClaim() exported");
-      ok(!/goldenBeam\s*\(/.test(fxSource), "fx.js no longer defines goldenBeam()");
-    }
-    /* docs/17 §7: revealed ticket sits at the frozen goldenSpot, outside every
-     * box, with a 300-450 ms rise + scale-in and no clipping. */
-    const presentation = goldenState.presentation || null;
-    ok(!!presentation, "getGoldenState().presentation exposes the golden presentation facts", { presentation });
-    if (presentation) {
-      approx(presentation.x, 2.0, 0.05, "golden presentation x is the goldenSpot x (2.0)");
-      approx(presentation.z, 0.2, 0.05, "golden presentation z is the goldenSpot z (0.2)");
-      approxRange(presentation.riseMs, 300, 450, "golden rise duration is 300-450 ms");
-      ok(presentation.halo === true, "golden presentation keeps the warm halo");
-    }
-    ok(goldenState.insideContainer === false, "the revealed golden wrapper is NOT inside a container",
-      { insideContainer: goldenState.insideContainer });
-    ok(goldenState.onTable === true, "the revealed golden wrapper rests on the table", { onTable: goldenState.onTable });
-    ok(goldenState.raycastVisible === true, "the settled golden wrapper is crosshair-visible",
-      { raycastVisible: goldenState.raycastVisible });
-    const finalScale = goldenObject && goldenObject.scale ? Number(goldenObject.scale.x) : null;
-    ok(isNum(spawnScale) && isNum(riseMidScale) && isNum(finalScale)
-      && spawnScale >= 0.1 && spawnScale <= 0.5
-      && riseMidScale > spawnScale + 0.05
-      && Math.abs(finalScale - 1) <= 0.02,
-      "golden wrapper rises/scales in from ~0.25 to 1 over ~380 ms",
-      { spawnScale, riseMidScale, finalScale });
-    ok(!!riseEarly && riseEarly.presentation && riseEarly.presentation.riseActive === true,
-      "the golden rise animation is active right after spawn", { riseActive: riseEarly && riseEarly.presentation && riseEarly.presentation.riseActive });
-    const finalPosition = goldenState.position || null;
-    ok(!!finalPosition
-      && vectorDistance(finalPosition, { x: 2.0, y: finalPosition ? finalPosition.y : 0, z: 0.2 }) <= 0.06,
-      "the golden wrapper settles on the frozen goldenSpot (2.0, 0.2)", { finalPosition });
-    if (finalPosition) {
-      approxRange(finalPosition.y, tableTopY() + 0.02, tableTopY() + 0.2,
-        "the golden wrapper floats just above the table top");
-    }
-    const goldenBox = worldBox(goldenObject);
-    if (goldenBox) {
-      ok(goldenBox.min.y >= tableTopY() - 0.002,
-        "the golden wrapper never clips through the table", { goldenBox, tableTop: tableTopY() });
-      const detectorDistance = Math.hypot(
-        (goldenBox.min.x + goldenBox.max.x) / 2 - 2.65,
-        (goldenBox.min.z + goldenBox.max.z) / 2 - 0.15);
-      ok(detectorDistance >= 0.25, "the golden wrapper does not clip the foil detector",
-        { detectorDistance: round3(detectorDistance) });
-      const trayDistance = Math.hypot(
-        (goldenBox.min.x + goldenBox.max.x) / 2 - 3.35,
-        (goldenBox.min.z + goldenBox.max.z) / 2 - 0.45);
-      ok(trayDistance >= 0.3, "the golden wrapper does not clip the tray home",
-        { trayDistance: round3(trayDistance) });
-      let boxClips = 0;
-      const tableBoxList = getRigState().tableBoxes || [];
-      for (const qaBoxEntry of tableBoxList) {
-        if (!qaBoxEntry || !qaBoxEntry.root) continue;
-        const halfX = 0.572 / 2;
-        const halfZ = 0.222 / 2;
-        const boxMinX = Number(qaBoxEntry.root.x) - halfX;
-        const boxMaxX = Number(qaBoxEntry.root.x) + halfX;
-        const boxMinZ = Number(qaBoxEntry.root.z) - halfZ;
-        const boxMaxZ = Number(qaBoxEntry.root.z) + halfZ;
-        const boxMinY = Number(qaBoxEntry.root.y);
-        const boxMaxY = Number(qaBoxEntry.root.y) + 0.35;
-        if (goldenBox.max.x > boxMinX && goldenBox.min.x < boxMaxX
-          && goldenBox.max.y > boxMinY && goldenBox.min.y < boxMaxY
-          && goldenBox.max.z > boxMinZ && goldenBox.min.z < boxMaxZ) boxClips += 1;
-      }
-      eq(boxClips, 0, "the golden wrapper does not clip any table box AABB");
-    }
-    /* Reveal that came from a box marker: it must end up outside the box. */
+    ok(hasGoldFoil, "golden model maps the goldFoil canvas (>=128x64)", { goldMaterials });
+    ok(!!(goldenState.model && goldenState.model.rim === true),
+      "the golden model keeps its thin bright rim");
+    const beamMeshes = findMeshes((object) => /beam/i.test(objectName(object)));
+    ok(beamMeshes.length === 0, "no golden-beam mesh remains in the scene",
+      { names: beamMeshes.map(objectName) });
+    ok(!!fx && typeof safe(() => fx.goldenReveal, null) === "function",
+      "fx.goldenReveal() is exported for the reveal flash");
+    ok(!!fx && typeof safe(() => fx.goldenClaim, null) === "function",
+      "fx.goldenClaim() is exported for the claim flash");
+    /* ---- claim settles (and clears) the front view ---- */
+    const totalBeforeClaim = safe(() => core.totalChocolates(state), null);
+    if (state) state.events = [];
+    const claim = safe(() => (core.claimGolden ? core.claimGolden(state) : null), null);
+    ok(!!claim && claim.ok === true, "core.claimGolden settles the front-view golden wrapper", { claim });
+    eq(state && state.ended, true, "the claim ends the run");
+    eq(state && state.data && state.data.golden && state.data.golden.state, "claimed",
+      "the golden record becomes 'claimed'");
+    const claimEvents = (state && Array.isArray(state.events) ? state.events : [])
+      .filter((event) => event && event.type === "goldenClaimed");
+    eq(claimEvents.length, 1, "exactly one goldenClaimed event is emitted");
+    /* totalChocolates counts a REVEALED golden wrapper as one owned chocolate;
+     * settling it removes that piece, so the world total drops by exactly one. */
+    eq(totalBeforeClaim, 24001, "before the claim the total counts the revealed golden (24000 + 1)");
+    eq(safe(() => core.totalChocolates(state), null), 24000,
+      "the golden claim settles the wrapper back to the 24,000 conservation model");
+    step(2);
+    const claimedState = safe(() => rig.getGoldenState(), null) || {};
+    eq(claimedState.visible, false, "the claimed golden wrapper is hidden");
+    eq(claimedState.state, "claimed", "getGoldenState().state is 'claimed'");
+    eq(claimedState.position, null, "the claimed golden wrapper exposes no position");
+    eq(claimedState.raycastVisible, false, "the claimed golden wrapper is no longer raycast-visible");
+    ok(!!goldenObject && goldenObject.visible === false, "the golden group object is hidden after the claim");
+    const secondClaim = safe(() => (core.claimGolden ? core.claimGolden(state) : null), null);
+    ok(!!secondClaim && secondClaim.ok === false,
+      "a second golden claim is refused (idempotent settlement)", { secondClaim });
+    /* ---- a box-marker reveal is ALSO presented in front of the camera ---- */
     state = newState({
       challenge: 3, nodes: ["t3-detector"],
       table: [{ chocolates: 60, open: false, golden: true }, null, null, null, null],
@@ -3597,30 +3809,30 @@ function collectAssertions() {
     safe(() => rig.spawnGolden(state));
     stepFor(0.55);
     const fromBoxState = safe(() => rig.getGoldenState(), null) || {};
-    ok(fromBoxState.visible === true, "a golden revealed from a box marker spawns visible", { fromBoxState });
+    ok(fromBoxState.visible === true, "a golden revealed from a box marker spawns visible",
+      { visible: fromBoxState.visible });
     ok(fromBoxState.insideContainer === false,
-      "the box-sourced golden ticket is presented OUTSIDE the box (insideContainer:false)",
-      { insideContainer: fromBoxState.insideContainer });
-    const fromBoxPos = fromBoxState.position || null;
-    ok(!!fromBoxPos && Math.abs(Number(fromBoxPos.x) - 2.0) <= 0.06
-      && Math.abs(Number(fromBoxPos.z) - 0.2) <= 0.06,
-      "the box-sourced golden ticket is presented at the goldenSpot, not in the box slot",
-      { fromBoxPos });
+      "the box-sourced golden ticket is presented OUTSIDE the box (insideContainer:false)");
+    ok(!!fromBoxState.presentation && fromBoxState.presentation.mode === "front"
+      && fromBoxState.onTable === false,
+      "the box-sourced golden ticket is presented in FRONT OF THE CAMERA, not at the box slot",
+      { mode: fromBoxState.presentation && fromBoxState.presentation.mode });
   });
 
   group("golden_bright", () => {
-    /* docs/19 §5.1/§7 golden_bright: the old bug was a numeric emissive override
-     * becoming {r:undefined} -> NaN uniform -> black; every golden material must
-     * carry a THREE.Color emissive, warm gold, estimated lit luminance >= 0.35,
+    /* docs/19 §5.1/§7 + docs/20 §3 golden_bright: every golden material must
+     * carry a THREE.Color emissive (the old numeric override produced a NaN
+     * uniform -> black), warm gold 0xffc24a, estimated lit luminance >= 0.35,
      * r > g > b, map = goldFoil (>= 128x64), a thin additive rim with
-     * depthWrite:false and NO beam. */
-    const golden = { mode: "detector", state: "revealed", source: "detector", x: 2.0, y: tableTopY() + 0.05, z: 0.2 };
-    viewReset({ challenge: 3, nodes: ["t3-detector"], huntGolden: 1, golden });
-    safe(() => rig.spawnGolden(state));
+     * depthWrite:false and NO beam. The v0.7.7 front-of-camera presentation
+     * keeps the same bright materials and bar-sized model. */
+    viewReset({ challenge: 3, nodes: ["t3-detector"], huntGolden: 1,
+      golden: { mode: "detector", state: "revealed", source: "detector", x: 2.0, y: 1.0, z: 0.2 } });
     stepFor(0.6);
     const goldenObject = safe(() => rig.getGolden(), null);
     const goldenState = safe(() => rig.getGoldenState(), null) || {};
-    ok(goldenState.visible === true, "the golden wrapper is visible after the reveal", { visible: goldenState.visible });
+    ok(goldenState.visible === true, "the golden wrapper is visible after the reveal",
+      { visible: goldenState.visible });
     const material = goldenState.material || {};
     ok(material.emissiveIsColor === true,
       "getGoldenState().material.emissiveIsColor is true (THREE.Color, no NaN uniform)", material);
@@ -3632,10 +3844,12 @@ function collectAssertions() {
     ok(emissiveR > emissiveG && emissiveG > emissiveB,
       "the golden emissive is warm (r > g > b)", { r: emissiveR, g: emissiveG, b: emissiveB });
     ok(emissiveR >= 200 && emissiveG >= 120 && emissiveB <= 120,
-      "the golden emissive is bright gold (no dark/black emissive)", { r: emissiveR, g: emissiveG, b: emissiveB });
+      "the golden emissive is bright gold (no dark/black emissive)",
+      { r: emissiveR, g: emissiveG, b: emissiveB });
     ok(isNum(material.emissiveIntensity) && material.emissiveIntensity >= 0.45
       && material.emissiveIntensity <= 0.75,
-      "the revealed golden emissiveIntensity pulses inside 0.45-0.75", { intensity: material.emissiveIntensity });
+      "the revealed golden emissiveIntensity pulses inside 0.45-0.75",
+      { intensity: material.emissiveIntensity });
     ok(isNum(material.luminance) && material.luminance >= 0.35,
       "the estimated lit golden luminance is >= 0.35", { luminance: material.luminance });
     eq(material.map, "goldFoil", "the golden material maps the goldFoil canvas");
@@ -3643,7 +3857,7 @@ function collectAssertions() {
     ok(material.colorIsColor === true && material.colorHex === 0xffffff,
       "the golden base color stays white (the canvas carries the gold palette)", material);
     eq(material.transparent, false, "the golden wrapper body is opaque");
-    /* EVERY golden mesh material must carry a THREE.Color emissive + goldFoil map */
+    /* EVERY golden mesh material carries a THREE.Color emissive + goldFoil map */
     const goldenObjects = goldenObject ? [goldenObject].concat(descendants(goldenObject)) : [];
     const meshes = goldenObjects.filter((object) => object.isMesh);
     ok(meshes.length >= 3, "the golden model has a body + two twisted foil ends (>= 3 meshes)",
@@ -3658,13 +3872,13 @@ function collectAssertions() {
       if (!info) { emissiveErrors += 1; continue; }
       if (info.emissiveIsColor !== true) emissiveErrors += 1;
       if (info.emissiveHex !== 0xffc24a) emissiveErrors += 1;
-      if (!isNum(info.emissiveIntensity) || info.emissiveIntensity < 0.3 || info.emissiveIntensity > 0.8) {
-        emissiveErrors += 1;
-      }
+      if (!isNum(info.emissiveIntensity) || info.emissiveIntensity < 0.3
+        || info.emissiveIntensity > 0.8) emissiveErrors += 1;
       if (!info.hasMap || info.mapName !== "goldFoil") mapErrors += 1;
       if (!info.mapImage || info.mapImage.width < 128 || info.mapImage.height < 64) mapSizeErrors += 1;
     }
-    eq(emissiveErrors, 0, "EVERY golden mesh material has a THREE.Color 0xffc24a emissive (finite, no black)",
+    eq(emissiveErrors, 0,
+      "EVERY golden mesh material has a THREE.Color 0xffc24a emissive (finite, no black)",
       { materials });
     eq(mapErrors, 0, "every golden mesh material carries the goldFoil map", { materials });
     eq(mapSizeErrors, 0, "the goldFoil map is at least 128x64", { materials });
@@ -3679,34 +3893,31 @@ function collectAssertions() {
       "the golden rim object renders additively at renderOrder 5",
       rimObject ? { material: materialInfo(rimObject.material), renderOrder: rimObject.renderOrder } : null);
     const beamMeshes = findMeshes((object) => /beam/i.test(objectName(object)));
-    eq(beamMeshes.length, 0, "no golden-beam mesh exists in the scene", { names: beamMeshes.map(objectName) });
+    eq(beamMeshes.length, 0, "no golden-beam mesh exists in the scene",
+      { names: beamMeshes.map(objectName) });
     eq(model.beam, false, "getGoldenState().model.beam is false");
     ok(!/goldenBeam\s*\(/.test(fxSource), "fx.js defines no goldenBeam()");
-    /* the model still is a bar at the safe spot, outside every container */
+    /* the model still is a bar (0.19x0.034x0.10), presented bar-sized in front */
     const barSize = model.barSize || {};
     ok(Math.abs(Number(barSize.x) - 0.19) <= 1e-6 && Math.abs(Number(barSize.y) - 0.034) <= 1e-6
       && Math.abs(Number(barSize.z) - 0.1) <= 1e-6,
       "the golden body is the frozen 0.19x0.034x0.10 bar", { barSize });
     const goldenWorldBox = worldBox(goldenObject);
     ok(!!goldenWorldBox && goldenWorldBox.size.x >= 0.1 && goldenWorldBox.size.x <= 0.4
-      && goldenWorldBox.size.y >= 0.02 && goldenWorldBox.size.y <= 0.12
-      && goldenWorldBox.size.z >= 0.05 && goldenWorldBox.size.z <= 0.25,
-      "the golden world box stays bar sized", { goldenWorldBox });
-    if (goldenWorldBox) {
-      ok(goldenWorldBox.min.y >= tableTopY() - 0.002, "the golden wrapper never clips through the table",
-        { goldenWorldBox, tableTop: tableTopY() });
-    }
+      && goldenWorldBox.size.y >= 0.02 && goldenWorldBox.size.y <= 0.25
+      && goldenWorldBox.size.z >= 0.02 && goldenWorldBox.size.z <= 0.2,
+      "the golden world box stays bar sized (front view, not stretched)",
+      { goldenWorldBox });
+    /* v0.7.7 front presentation (detailed in golden_model): materials stay bright */
     const presentation = goldenState.presentation || {};
-    approx(presentation.x, 2.0, 0.05, "the golden presentation x is the goldenSpot x (2.0)");
-    approx(presentation.z, 0.2, 0.05, "the golden presentation z is the goldenSpot z (0.2)");
-    approxRange(presentation.riseMs, 300, 450, "the golden rise duration is 300-450 ms");
-    ok(presentation.halo === true, "the golden presentation keeps its warm halo");
-    const position = goldenState.position || null;
-    ok(!!position && Math.abs(Number(position.x) - 2.0) <= 0.06
-      && Math.abs(Number(position.z) - 0.2) <= 0.06,
-      "the bright golden wrapper rests on the frozen goldenSpot (2.0, 0.2)", { position });
+    eq(presentation.mode, "front", "the bright wrapper is presented in front of the camera");
+    eq(Number(presentation.viewMs), 1500, "the bright wrapper keeps the 1500 ms view window");
+    ok(presentation.onTable === false, "the bright wrapper is not on the table");
     eq(goldenState.insideContainer, false, "the revealed golden wrapper is NOT inside a container");
-    ok(goldenState.raycastVisible === true, "the settled golden wrapper is crosshair-visible");
+    ok(goldenState.raycastVisible === true, "the presented golden wrapper is crosshair-visible");
+    ok(isNum(presentation.cameraDistance) && presentation.cameraDistance <= 0.8,
+      "the presented golden wrapper stays within 0.8 m of the camera",
+      { cameraDistance: presentation.cameraDistance });
     const glowSprites = goldenObjects.filter((object) => object.isSprite);
     ok(glowSprites.length >= 1, "the golden model keeps its soft additive glow sprite(s)",
       { count: glowSprites.length, names: glowSprites.map(objectName) });
@@ -4234,9 +4445,9 @@ if (MODE === "audit") {
     const failedChecks = checks.filter((entry) => !entry.ok);
     const summary = [
       "",
-      "The Golden Wrapper v0.7.6 - scene probe (post-fix assertions, browser-free)",
+      "The Golden Wrapper v0.7.7 - scene probe (post-fix assertions, browser-free)",
       "generated: " + STARTED_AT,
-      "contract: docs/19-v0.7.6-contract.md section 7",
+      "contract: docs/20-v0.7.7-contract.md section 5",
       "",
     ];
     for (const entry of groupResults) {

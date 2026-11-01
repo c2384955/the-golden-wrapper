@@ -1,6 +1,6 @@
 # 规范文档 — 写作 / 代码 / 交互 / 素材 / Prompt / Git / 测试
 
-版本 v0.7.6 · 2026-11-01 · 状态：真实 2×2×2 板条箱/开箱重建/托盘 72/裸糖自动进托盘/手持探测器/明亮金券完成；代码/静态门禁全绿；已保存检查点 `v0.7.6-checkpoint`（非 release/acceptance）；Chrome/Edge 运行验收 HELD
+版本 v0.7.7 · 2026-11-01 · 状态：自动线倒箱→堆上拆糖 / 金券面前查看→金光→结算完成；代码/静态门禁全绿；已保存检查点 `v0.7.7-checkpoint`（非 release/acceptance）；Chrome/Edge 运行验收 HELD
 
 本文件是所有产出的"写法规矩"。它只服务一个目的：**让交付物满足课程要求、不踩评分表的坑，并且不会因为技术选择而返工。**
 
@@ -248,7 +248,7 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
   ```
 
 - 一次提交只做一件事；提交前 `git status`；不提交临时文件与构建中间物。
-- 里程碑打 tag：`v0.3-prep`（设计文档）、`v0.4-vertical-slice`、`v0.5-tech-tree`、`v0.6-inspection`、`v0.7.1-checkpoint`、`v0.7.3-checkpoint`、`v0.7.5-checkpoint`（已有）。`v0.7.5-checkpoint` 是用户要求的阶段性检查点，**不是** release/acceptance tag；release tag 仍等用户手动/授权浏览器验收后再决定。
+- 里程碑打 tag：`v0.3-prep`（设计文档）、`v0.4-vertical-slice`、`v0.5-tech-tree`、`v0.6-inspection`、`v0.7.1-checkpoint`、`v0.7.3-checkpoint`、`v0.7.5-checkpoint`、`v0.7.6-checkpoint`、`v0.7.7-checkpoint`（已有）。`v0.7.7-checkpoint` 是阶段性检查点，**不是** release/acceptance tag；release tag 仍等用户手动/授权浏览器验收后再决定。
 - 不重写历史；旧 tag 保留；未通过浏览器验收前不把任何检查点当最终验收。
 - 仓库在 OneDrive 同步目录：大改前先 commit。
 
@@ -273,26 +273,27 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 
 | 日期 | 环境 | 结果 | 备注 |
 |---|---|---|---|
-| 2026-11-01 | 浏览器无关（build/check_copy/core_test/select_test/automation_test/interaction_test/scene_probe/e2e_v07 --static-only） | check_copy **OK**；core **655/0（27 groups）**；select **163/0（9 groups）**；automation **339/0（13 groups）**；interaction **300/300（25/25 groups）**；scene_probe **728/728（26/26 groups）**；static **49/0/0**；balance 1000×3 **band PASS（下界）**：normal 4:24.5/4:25.9、slow 5:50.3/5:52.5、fast 3:30.7/3:31.6、100% 完成；全清 2.90–2.94 h | build **1,502,397 B / 25,910 lines / sha256 `2f32f94c15da33ddc6aef7d4e01909b005a3328dde4bc9b2b3101fca756a9dfc`**；v0.7.6；`node --check`/`py_compile` 干净；**不是 Chrome/Edge 运行验收** |
+| 2026-11-01 | 浏览器无关（build/check_copy/core_test/select_test/automation_test/interaction_test/scene_probe/e2e_v07 --static-only） | check_copy **OK**；core **685/0（28 groups）**；select **163/0（9 groups）**；automation **369/0（13 groups）**；interaction **335/335（25/25 groups）**；scene_probe **837/837（26/26 groups）**；static **51/0/0**；balance 1000×3 **band PASS（下界）**：normal 4:25.2/4:26.6、slow 5:50.0/5:52.2、fast 3:32.0/3:32.9、100% 完成；全清 3.06–3.10 h | build **1,533,285 B / 26,833 lines / sha256 `373fd0851b1592f66e968bece048e291fc39347288c2cee14d0dfe32d75c8b21`**；v0.7.7；`node --check`/`py_compile` 干净；**不是 Chrome/Edge 运行验收** |
+| 2026-11-01 | 浏览器无关（v0.7.6） | check_copy **OK**；core **655/0（27 groups）**；select **163/0（9 groups）**；automation **339/0（13 groups）**；interaction **300/300（25/25 groups）**；scene_probe **728/728（26/26 groups）**；static **49/0/0**；balance 1000×3 **band PASS（下界）**：normal 4:24.5/4:25.9、slow 5:50.3/5:52.5、fast 3:30.7/3:31.6、100% 完成；全清 2.90–2.94 h | build **1,502,397 B / 25,910 lines / sha256 `2f32f94c15da33ddc6aef7d4e01909b005a3328dde4bc9b2b3101fca756a9dfc`**；历史记录 |
 | 2026-11-01 | 浏览器无关（v0.7.5） | check_copy **OK**；core **634/0**；select **134/0**；automation **339/0**；interaction **186/186（23/23 groups）**；scene_probe **469/469（21/21 groups）**；static **45/0/0**；balance **band FAIL**：normal 3:46.1、fast 3:03.0 | build **1,446,840 B / `13f538cc…`**；历史记录 |
 | 2026-11-01 | 浏览器无关（v0.7.4） | check_copy **OK**；core **634/0**；select **134/0**；automation **339/0**；interaction **132/132（17/17 groups）**；scene_probe **232/232（17/17 groups）**；static **37/0/0** | build **1,396,815 B / sha256 `d48e52b9…`**；历史记录 |
 | 2026-10-31 | 浏览器无关（旧 v0.7.3） | core 523/0；select 113/0；interaction 69/69；static 32/0/0；balance PASS（normal 5:15.6） | build **1,234,597 B / `bf41db00…`**；历史 |
-| HELD | Chrome/Edge 运行 | 未跑 | 用户手动或明确授权后进行；1280×720/1920×1080、console、断网、FPS、C1–C3、v0.7.6 真实 2×2×2/托盘 72/手持探测器/金券亮度由用户验证 |
+| HELD | Chrome/Edge 运行 | 未跑 | 用户手动或明确授权后进行；1280×720/1920×1080、console、断网、FPS、C1–C3、v0.7.7 自动线倒箱/堆上拆糖、金券面前查看/临时结算、v0.7.6 真实 2×2×2/托盘 72/手持探测器/金券亮度由用户验证 |
 | 历史 | M1–M3 Chrome/Edge、v0.7.1/v0.7.2 静态/Node | 归档 | 见 [docs/13-history.md](13-history.md) §4 |
 
-### 11.1 当前检查点补充（v0.7.6）
+### 11.1 当前检查点补充（v0.7.7）
 
-- **代码/静态完成**：v0.7.6 门禁结果见上表；浏览器运行验收仍 HELD，人工项未做。
-- **真实 2×2×2**：crate 1.20×0.82×0.50、内部 1.156×0.768×0.456、8 个全尺寸箱（0.572×0.378×0.222）；开箱完整框架 + 前板/盖实体在堆脚；winding 根因修复 418 三角形。
-- **托盘 72 / 裸糖自动进托盘 / 手持探测器 / 明亮金券**：见 docs/19 §5。
-- **预算**：5,000,000 B（2026-11-01 批准；不压缩/不 gzip）；最终 1,502,397 B。
-- **平衡**：下界模型 band PASS（normal 4:24.5、fast 3:30.7，fast 余量 0.68 s）；**不是真人 5 局证据**；未改冻结成本。
-- **浏览器运行验收 HELD**：不启动/新建浏览器 profile；不把自动/静态通过写成最终验收；无 release tag。`v0.7.6-checkpoint` 只是检查点。
+- **代码/静态完成**：v0.7.7 门禁结果见上表；浏览器运行验收仍 HELD，人工项未做。
+- **自动线“隐身玩家”**：阶段 2 先倒箱成真实固定堆（手动倒箱动画），再从堆上逐块拆（`autoUnwrapStackPiece`）；不再开箱展示箱内 60 块未拆封巧克力；带金箱/堆永不倒/拆，玩家可抢；旧 job 兼容、堆按 slot 每 tick 重新解析。
+- **金券面前查看/结算**：手动拆出后放到相机空间 (0,−0.02,−0.55) 查看约 1.5 s，到点自动 `claimGolden` → 金光闪 → 结算；不再放桌面安全点/准星夺取；CONTINUE 可恢复；save v6 不变。
+- **预算**：5,000,000 B（不压缩/不 gzip）；最终 1,533,285 B。
+- **平衡**：下界模型 band PASS（normal 4:25.2、fast 3:32.0，fast 余量 2.0 s）；**不是真人 5 局证据**；未改冻结成本。
+- **浏览器运行验收 HELD**：不启动/新建浏览器 profile；不把自动/静态通过写成最终验收；无 release tag。`v0.7.7-checkpoint` 只是检查点。
 - **人工项未完成**：真人 5 局、教室 fps、M4、M1/M2 手工修改；不得代填/伪造。
 - **鼠标**：工程加固 + `?diag=1`；用户真实环境**未验证**；不得写“已修复”。
-- **自动化**：真实库存/按块事务；不再保留旧 autoRates/被动产出；失败/抢占必须安全取消。
+- **自动化**：真实库存/按块事务；失败/抢占必须安全取消；倒箱/拆堆/输出空间边界见 docs/20 §7。
 
-### 11.2 v0.7.6 浏览器冒烟清单（HELD；只用于用户手动/授权）
+### 11.2 v0.7.7 浏览器冒烟清单（HELD；只用于用户手动/授权）
 
 > 不新建浏览器 profile、不登录任何账号；用平时那个 Chrome/Edge 窗口直接打开 `game/the-golden-wrapper.html`。只算冒烟，不是真人 5 局/教室 fps。
 
@@ -302,10 +303,11 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 4. PLAY：WASD 不穿墙/桌/箱堆；18 暴露；无撬棍 4 下/有撬棍 1 下；**开箱是完整框架、前板/盖实体落在堆脚、8 个全尺寸箱（正 4 + 顶视 4）无缺面/穿透**。
 5. 取箱：正面 4 个可拿；取走前排后后排可见可拿；箱内箱完整体（含盖）无缺面；无“透视/少面”。
 6. 倒箱/拆糖：左键长按倒箱；右键拿回桌箱；**手上裸巧克力自动进托盘**；托盘满/未解锁留手提示。
-7. 托盘：容量 **/72**；右键拿手上；瞄铁窗倾倒 72 块并回位；瞄桌面放回；空托盘不结算。
-8. 探测器：买 C3 后**空手右键拿起**，右下完整表盘+指针实时指向金券；HUD 常显 `DETECTOR · 箭头 · NEAR/FAR`；再右键放回；手持时右键其它目标先收起；暂停/CONTINUE 回桌面。
-9. 金券：明亮金色（不是黑褐）、有细亮边/柔光，不穿箱；揭示慢动作/夺取；结局 F1–F5/credits/PLAY AGAIN；CONTINUE/DEMO 各一次；记录 console error/warning、截图/录屏、FPS。
-10. **不要填真人 5 局/教室 fps**；结果发给 Lead 后再决定是否可写“Chrome/Edge 冒烟通过”与 tag。
+7. 自动线（C2 买齐后）：阶段 2 **先把桌面箱倒成真实巧克力堆**（手动倒箱动画），再**从堆上拿糖拆开**（拆糖动画）；**不再打开箱子展示箱内 60 块未拆封巧克力**；拆出的裸糖按块进堆/托盘；带金箱时自动线暂停等待玩家。
+8. 托盘：容量 **/72**；右键拿手上；瞄铁窗倾倒 72 块并回位；瞄桌面放回；空托盘不结算。
+9. 探测器：买 C3 后**空手右键拿起**，右下完整表盘+指针实时指向金券；HUD 常显 `DETECTOR · 箭头 · NEAR/FAR`；再右键放回；手持时右键其它目标先收起；暂停/CONTINUE 回桌面。
+10. 金券：明亮金色（不是黑褐）、有细亮边/柔光，不穿箱/不穿堆；**玩家手动拆出后金券出现在相机面前查看**（约 1.5 s，跟随视角），随后**金光一闪进入结算画面**；查看期间左键可提前结算；结局 F1–F5/credits/PLAY AGAIN；CONTINUE/DEMO 各一次；记录 console error/warning、截图/录屏、FPS。
+11. **不要填真人 5 局/教室 fps**；结果发给 Lead 后再决定是否可写“Chrome/Edge 冒烟通过”与 tag。
 
 **当前状态**：未执行（HELD）。任何自动化浏览器运行需用户明确授权；不得用新的 `--user-data-dir` 反复启动。
 
@@ -313,6 +315,7 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.7.7 | 2026-11-01 | 自动线阶段 2 改为“隐身玩家”：真实倒箱成堆（手动倒箱动画）→ 从堆上逐块拆（autoUnwrapStackPiece/拆糖动画），不再开箱展示箱内 60 块未拆封巧克力；金券保持遇金暂停/手动拆，拆出后放到相机面前查看（goldenViewMs=1500）→ 金光一闪 → 结算；不再桌面安全点/准星夺取；build 1,533,285 B / `373fd085…`；core 685/0、select 163/0、automation 369/0、interaction 335/335、scene_probe 837/837、static 51/0/0；balance 下界 PASS；检查点 `v0.7.7-checkpoint`；浏览器 HELD |
 | v0.7.6 | 2026-11-01 | 真实 2×2×2（crate 1.20×0.82×0.50 / 8 全尺寸箱 / 完整开箱框架 + 前板顶盖实体）；winding 反向根因修复（418 三角形）；托盘 72（6×4×3）；裸糖自动进托盘；手持探测器（右键拿起/再右键收起/HUD 指针）；金券 emissive NaN 修复 + 提亮 + 细亮边；build 1,502,397 B / `2f32f94c…`；core 655/0、select 163/0、automation 339/0、interaction 300/300、scene_probe 728/728、static 49/0/0；balance 下界 PASS；检查点 `v0.7.6-checkpoint`；浏览器 HELD |
 | v0.7.5 | 2026-11-01 | 视觉/交互相位：删短传送带，东墙铁窗本体直选；右键托盘拿在手上/铁窗或桌面释放；8 箱可见；开顶巧克力箱；金券箱外安全位；魔法光点+巧克力/箱模型载体，无魔法手；穿模清理；build 1,446,840 B / `13f538cc…`；浏览器无关门禁全绿；保存检查点 `v0.7.5-checkpoint`；浏览器 HELD |
 | v0.7.4 | 2026-11-01 | 2 FOIL/块；11 节点（3 自动 + double/free-taste + detector）；真实库存魔法自动线；save v6；探测器/最后一箱 C3；7.4 m 桌 + 短传送带窗口 + 托盘倾倒回位；手/壳/label/巧克力箱/空箱/倒箱操作修复；build 1,396,815 B / `d48e52b9…`；浏览器无关门禁全绿；balance lower-bound normal 3:46/fast 3:03（band 未达成）；浏览器 HELD，不 tag |

@@ -1,24 +1,34 @@
-/* OWNER: auto-rules - the v0.7.4 magic automatic line (docs/16 §6, save v6).
+/* OWNER: auto-rules - the v0.7.7 magic automatic line (docs/16 §6, docs/20 §2,
+ * save v6).
  *
  * Three stages against the SAME real inventory as the player:
  *   1 auto-pry   (t2-auto-pry,   3000 ms): open an exposed crate + move one box
  *                to a free table slot (state.autoTakeBoxToTable).
- *   2 auto-unwrap(t2-auto-unwrap,  380 ms/piece): lift a closed table box and
- *                commit one chocolate at a time to a bare stack/tray
- *                (state.autoUnwrapPiece, +1 FOIL + chocolatesUnwrapped).
+ *   2 auto-unwrap(t2-auto-unwrap,  380 ms/piece): the v0.7.7 "invisible player"
+ *                flow - POUR the selected normal closed table box with the real
+ *                manual primitive (state.pourBox -> fixed wrapped heap), then
+ *                take one chocolate at a time from that heap top
+ *                (state.autoUnwrapStackPiece, +1 FOIL + chocolatesUnwrapped).
+ *                The box is never opened to show its contents; a golden
+ *                box/heap is never poured or unwrapped (docs/20 §3 protection).
  *   3 auto-export(t2-auto-export,  420 ms/piece): send one bare chocolate from a
  *                bare stack/tray to the window (state.autoExportPiece, +1 FOIL).
  * Only ONE box is on the line at a time; stages 2 and 3 run concurrently.
  * Everything is committed atomically at tick decision points, so the player
- * can steal any box/stack between ticks: the next tick revalidates and cancels
+ * can steal any box/heap between ticks: the next tick revalidates and cancels
  * (no duplicated or swallowed chocolate, no FOIL lost or double-paid).
  *
  * Runtime (never serialized): state.auto = {stage1Acc, unwrapAcc, exportAcc,
  * job, lastReason, completedBoxes}. data.automation = {jobs, reservations}
- * persists only committed targets (stage 2 slot) and expected stage 1 targets.
+ * persists only committed targets: the stage-2 job is
+ * {stage:2, slot, phase:"pour"|"unwrap", stackId} (nested shape evolved in
+ * v0.7.7 while save v6 stays v6; an old v0.7.4/v0.7.6 {stage:2,slot} job is
+ * read as a "pour" for the box at that slot, otherwise dropped and reselected).
  *
- * Events emitted here: automationStarted, autoPryDone, autoBoxPlaced, autoPaused.
- * State primitives emit autoUnwrapPiece / autoExportPiece + inventory events.
+ * Events emitted here: automationStarted, autoPryDone, autoBoxPlaced, autoPaused,
+ * autoPourBox (boot plays the rig pour animation; core already committed the
+ * data). State primitives emit autoUnwrapPiece / autoExportPiece + inventory
+ * events.
  *
  * No THREE / DOM / browser globals. Attaches to globalThis.GW.
  */
@@ -36,7 +46,11 @@
   const STAGE1_MS = nonNegative(TIMINGS.autoStage1Ms, 3000);
   const UNWRAP_MS = nonNegative(TIMINGS.autoUnwrapMs, 380);
   const EXPORT_MS = nonNegative(TIMINGS.autoExportMs, 420);
+  const POUR_MS = nonNegative(TIMINGS.pourMs, 1400);
   const SUGAR_AUTO_MULT = nonNegative(T.sugarAutoMult, 1.25);
+  // docs/20 §2.2: the pour wait scales with the MANUAL sugar multiplier (the
+  // rig pour animation is the player's own pour), not the automation one.
+  const SUGAR_ACTION_MULT = nonNegative(T.sugarActionMult, 1.6);
   const MAX_STEPS_PER_TICK = 3;
 
   function nonNegative(value, fallback) {
@@ -79,6 +93,13 @@
 
   function stacksOf(data) {
     return data && Array.isArray(data.stacks) ? data.stacks : [];
+  }
+
+  function stackAt(data, stackId) {
+    const stacks = stacksOf(data);
+    const index = Math.floor(finiteNumber(stackId, -1));
+    if (!Number.isInteger(index) || index < 0 || index >= stacks.length) return null;
+    return stacks[index] || null;
   }
 
   function pileOf(data) {
@@ -204,24 +225,41 @@
     return -1;
   }
 
-  function outputSpot(slot) {
+  function boxSlotSpot(slot) {
     let slots = null;
     if (typeof GW.core.boxSlots === "function") slots = GW.core.boxSlots();
     const entry = Array.isArray(slots) ? slots[slot] : null;
     const x = entry && Number.isFinite(Number(entry.x)) ? Number(entry.x) : 0;
-    let z = 0.45;
-    if (typeof GW.core.pileZ === "function") z = finiteNumber(GW.core.pileZ(), 0.45);
-    return { x, z };
+    const z = entry && Number.isFinite(Number(entry.z)) ? Number(entry.z) : 0.95;
+    const index = entry && Number.isFinite(Number(entry.index)) ? Math.floor(Number(entry.index)) : -1;
+    return { x, z, slot: index };
   }
 
-  // Mirrors the frozen state.autoUnwrapPiece output priority (docs/16 §6.1):
-  // existing BARE FREE stack within merge radius -> new free stack at the pour
-  // point if a free slot exists and the point is clear -> tray -> outputFull.
-  function hasUnwrapOutputSpace(state, data, slot) {
+  // docs/20 §2.1: a fixed poured heap (slot 0..4) feeds a bare stack at the
+  // ORIGINAL table-box slot position; a free heap feeds its own position.
+  function stackOutputSpotOf(stack) {
+    const slot = Math.floor(finiteNumber(stack && stack.slot, -1));
+    if (slot >= 0 && slot < TABLE_SLOTS) {
+      const spot = boxSlotSpot(slot);
+      spot.slot = slot;
+      return spot;
+    }
+    return {
+      x: finiteNumber(stack && stack.x, 0.45),
+      z: finiteNumber(stack && stack.z, 0.45),
+      slot: -1,
+    };
+  }
+
+  // Mirrors the v0.7.7 core output priority (docs/20 §2.1, state.js
+  // findStackOutputTarget): BARE FREE heap merge within merge radius -> new free
+  // heap at the spot (free-slot count/table rect/tray/box-slot allowing) ->
+  // tray -> no space. Automation only peeks to choose targets and pause reasons;
+  // state.autoUnwrapStackPiece stays authoritative.
+  function hasBareOutputSpace(data, spot, ignoreBoxAtSpot) {
     const mergeRadius = GW.core.stacks && Number.isFinite(Number(GW.core.stacks.mergeRadius))
       ? Number(GW.core.stacks.mergeRadius)
       : 0.4;
-    const spot = outputSpot(slot);
     const capacity = stackCapacity();
     const stacks = stacksOf(data);
     for (const stack of stacks) {
@@ -230,7 +268,10 @@
       if (popcount(stack.remaining) >= capacity) continue;
       if (Math.hypot(finiteNumber(stack.x, 1e9) - spot.x, finiteNumber(stack.z, 1e9) - spot.z) <= mergeRadius + 1e-9) return true;
     }
-    if (freeStackCount(data) < maxFreeStacks()) {
+    // Before the pour the selected box still occupies its slot; after the pour
+    // (the real primitive) the slot is free, so selection must look past it.
+    const slotOccupied = !ignoreBoxAtSpot && spot.slot >= 0 && tableOf(data)[spot.slot];
+    if (!slotOccupied && freeStackCount(data) < maxFreeStacks()) {
       let inside = true;
       if (typeof GW.core.tableRect === "function") {
         const rect = GW.core.tableRect();
@@ -258,13 +299,19 @@
     return false;
   }
 
+  function hasStackOutputSpace(data, stack) {
+    return hasBareOutputSpace(data, stackOutputSpotOf(stack), false);
+  }
+
+  function hasUnwrapOutputSpaceForSlot(state, data, slot) {
+    return hasBareOutputSpace(data, boxSlotSpot(slot), true);
+  }
+
   function hasUnwrapOutputSpaceAny(state, data) {
     for (const entry of closedTableBoxes(data)) {
       if (entry.box.golden === true) continue;
-      if (hasUnwrapOutputSpace(state, data, entry.slot)) return true;
+      if (hasUnwrapOutputSpaceForSlot(state, data, entry.slot)) return true;
     }
-    const tray = trayInfo(data);
-    if (tray.unlocked && tray.count < tray.capacity) return true;
     return false;
   }
 
@@ -336,9 +383,7 @@
     const automation = ensureAutomationData(data);
     const next = Array.isArray(jobs) ? jobs.slice(0, 1) : [];
     const current = automation.jobs;
-    const same =
-      current.length === next.length &&
-      current.every((job, index) => isObject(job) && isObject(next[index]) && job.stage === next[index].stage && job.slot === next[index].slot);
+    const same = current.length === next.length && current.every((job, index) => samePersistedJob(job, next[index]));
     if (!same) automation.jobs = next;
   }
 
@@ -347,12 +392,62 @@
     automation.reservations = Array.isArray(reservations) ? reservations.slice(0, 2) : [];
   }
 
+  // Persist only {stage,slot,phase,stackId}; waitMs/unwrapAcc stay runtime-only.
+  function persistStage2Job(data, job) {
+    if (!job || job.stage !== 2) {
+      setJobs(data, []);
+      return;
+    }
+    const persisted = { stage: 2, slot: job.slot, phase: job.phase === "unwrap" ? "unwrap" : "pour" };
+    if (persisted.phase === "unwrap" && Number.isInteger(job.stackId) && job.stackId >= 0) persisted.stackId = job.stackId;
+    setJobs(data, [persisted]);
+  }
+
+  function samePersistedJob(left, right) {
+    if (!isObject(left) || !isObject(right)) return false;
+    const leftPhase = left.phase === "unwrap" ? "unwrap" : "pour";
+    const rightPhase = right.phase === "unwrap" ? "unwrap" : "pour";
+    if (left.stage !== right.stage || left.slot !== right.slot || leftPhase !== rightPhase) return false;
+    return Math.floor(finiteNumber(left.stackId, -1)) === Math.floor(finiteNumber(right.stackId, -1));
+  }
+
+  // v0.7.7: the stage-2 heap is always the FIXED wrapped stack owned by the job
+  // slot. Stack array indices shift when the player adds/removes other stacks,
+  // so resolve the heap by slot every tick instead of trusting a stale id.
+  function heapStackIdForSlot(data, slot) {
+    const stacks = stacksOf(data);
+    for (let index = 0; index < stacks.length; index += 1) {
+      const record = stacks[index];
+      if (!record || record.wrapped !== true) continue;
+      if (Math.floor(finiteNumber(record.slot, -1)) !== slot) continue;
+      return index;
+    }
+    return -1;
+  }
+
   function jobIsValid(state, data, rt) {
     if (!rt.job || rt.job.stage !== 2) return false;
     const slot = Math.floor(finiteNumber(rt.job.slot, -1));
-    const box = tableOf(data)[slot];
-    if (!box || box.open === true || box.golden === true) return false;
+    if (slot < 0 || slot >= TABLE_SLOTS) return false;
     rt.job.slot = slot;
+    if (rt.job.phase !== "unwrap") {
+      // Pour phase: the selected normal closed table box must still be there.
+      const box = tableOf(data)[slot];
+      if (!box || box.open === true || box.golden === true) return false;
+      rt.job.phase = "pour";
+      rt.job.stackId = -1;
+      rt.job.waitMs = 0;
+      return true;
+    }
+    // Unwrap phase: the poured fixed wrapped heap must still exist and never be
+    // golden. Resolve by slot (indices shift) and refresh the runtime stackId.
+    const stackId = heapStackIdForSlot(data, slot);
+    if (stackId < 0) return false;
+    const stack = stackAt(data, stackId);
+    if (!stack || stack.wrapped !== true) return false;
+    if (Number.isInteger(stack.goldenBit)) return false; // player-only reveal
+    rt.job.stackId = stackId;
+    if (!Number.isFinite(Number(rt.job.waitMs))) rt.job.waitMs = 0;
     return true;
   }
 
@@ -370,9 +465,23 @@
     for (const job of automation.jobs) {
       if (!isObject(job) || Math.floor(finiteNumber(job.stage, -1)) !== 2) continue;
       const slot = Math.floor(finiteNumber(job.slot, -1));
-      const box = tableOf(data)[slot];
-      if (slot >= 0 && slot < TABLE_SLOTS && box && box.open !== true && box.golden !== true) {
-        rt.job = { stage: 2, slot };
+      if (slot < 0 || slot >= TABLE_SLOTS) continue;
+      const phase = job.phase === "unwrap" ? "unwrap" : "pour";
+      if (phase === "pour") {
+        // Old v0.7.4/v0.7.6 jobs have no phase -> treat as "pour" (docs/20 §2.2):
+        // re-pour the box if it is still present, otherwise drop and reselect.
+        const box = tableOf(data)[slot];
+        if (box && box.open !== true && box.golden !== true) {
+          rt.job = { stage: 2, slot, phase: "pour", stackId: -1, waitMs: 0 };
+          return;
+        }
+        continue;
+      }
+      const stackId = heapStackIdForSlot(data, slot);
+      const stack = stackId >= 0 ? stackAt(data, stackId) : null;
+      if (stack && stack.wrapped === true && !Number.isInteger(stack.goldenBit)) {
+        // The pour already committed before the save; skip the animation wait.
+        rt.job = { stage: 2, slot, phase: "unwrap", stackId, waitMs: 0 };
         return;
       }
     }
@@ -426,12 +535,126 @@
   }
 
   // --------------------------------------------------------------------- //
-  // stage 2: per-piece auto unwrap                                        //
+  // stage 2: invisible-player pour -> unwrap-from-heap                     //
   // --------------------------------------------------------------------- //
   function stage2CanWork(state, data, rt, flags) {
     if (!flags.unwrap) return false;
     if (goldenRevealed(data)) return false;
     return true;
+  }
+
+  // docs/20 §2.2: pour wait = pourMs / sugarActionMult during Sugar Rush (the
+  // animation is the player's own pour), otherwise the full pour animation.
+  function pourWaitMs(data) {
+    const mult = data && data.sugarRushMsLeft > 0 ? SUGAR_ACTION_MULT : 1;
+    return Math.max(1, POUR_MS / mult);
+  }
+
+  function startStage2Job(state, data, rt) {
+    const target = selectUnwrapTarget(state, data, rt);
+    if (!target) return false;
+    // Do not pour a box whose heap could not be unwrapped anywhere: keeps the
+    // data unchanged while the table/tray output is full (pause "outputFull").
+    if (!hasUnwrapOutputSpaceForSlot(state, data, target.slot)) return false;
+    rt.job = { stage: 2, slot: target.slot, phase: "pour", stackId: -1, waitMs: 0 };
+    rt.unwrapAcc = 0;
+    persistStage2Job(data, rt.job);
+    return true;
+  }
+
+  function stage2Pour(state, data, rt) {
+    const slot = Math.floor(finiteNumber(rt.job.slot, -1));
+    const box = tableOf(data)[slot];
+    if (!box || box.open === true || box.golden === true) {
+      // A golden box is never poured by the line (docs/20 §3 protection).
+      cancelJob(data, rt);
+      return false;
+    }
+    if (typeof GW.core.pourBox !== "function") return false;
+    // The player's own pour primitive: the data commits here as a fixed wrapped
+    // heap. autoPourBox lets boot replay the same pour animation on the rig.
+    const result = GW.core.pourBox(state, slot);
+    if (!result || result.ok !== true) {
+      // trayOverlap/occupied: pourBox is atomic; keep the box, retry later.
+      cancelJob(data, rt);
+      return false;
+    }
+    const stackId = Math.floor(finiteNumber(result.stackId, -1));
+    const waitMs = pourWaitMs(data);
+    rt.job = { stage: 2, slot, phase: "unwrap", stackId, waitMs };
+    rt.unwrapAcc = 0;
+    persistStage2Job(data, rt.job);
+    emit(state, {
+      type: "autoPourBox",
+      slot,
+      stackId,
+      count: Math.floor(finiteNumber(result.count, 0)),
+      waitMs,
+    });
+    return true;
+  }
+
+  function stage2Unwrap(state, data, rt, dt) {
+    let stackId = heapStackIdForSlot(data, rt.job.slot);
+    let stack = stackId >= 0 ? stackAt(data, stackId) : null;
+    if (!stack) {
+      // The player stole/emptied the heap between ticks: reselect safely.
+      cancelJob(data, rt);
+      return false;
+    }
+    rt.job.stackId = stackId;
+    // The rig pour animation must finish before the first piece is taken.
+    let remainingDt = dt;
+    const wait = Math.max(0, finiteNumber(rt.job.waitMs, 0));
+    if (wait > 0) {
+      const used = Math.min(wait, remainingDt);
+      rt.job.waitMs = wait - used;
+      remainingDt -= used;
+      if (rt.job.waitMs > 0) {
+        rt.unwrapAcc = 0;
+        return false;
+      }
+    }
+    if (!hasStackOutputSpace(data, stack)) {
+      rt.unwrapAcc = 0;
+      return false;
+    }
+    rt.unwrapAcc += remainingDt;
+    const interval = intervalOf(UNWRAP_MS, data);
+    let acted = false;
+    let steps = 0;
+    while (rt.unwrapAcc >= interval && steps < MAX_STEPS_PER_TICK) {
+      steps += 1;
+      if (typeof GW.core.autoUnwrapStackPiece !== "function") break;
+      // Re-resolve by slot: the output stack may have shifted array indices.
+      stackId = heapStackIdForSlot(data, rt.job.slot);
+      if (stackId < 0) {
+        cancelJob(data, rt);
+        break;
+      }
+      rt.job.stackId = stackId;
+      const result = GW.core.autoUnwrapStackPiece(state, stackId);
+      if (!result || result.ok !== true) {
+        const reason = result && result.reason;
+        if (reason === "golden") {
+          // Defensive: only the player unwraps a golden heap.
+          cancelJob(data, rt);
+        } else if (reason === "outputFull") {
+          rt.unwrapAcc = 0;
+        } else {
+          cancelJob(data, rt);
+        }
+        break;
+      }
+      rt.unwrapAcc -= interval;
+      acted = true;
+      if (result.emptied === true || Number(result.remaining) <= 0) {
+        rt.completedBoxes += 1;
+        cancelJob(data, rt);
+        break;
+      }
+    }
+    return acted;
   }
 
   function tickStage2(state, data, rt, dt, flags) {
@@ -440,52 +663,11 @@
       return false;
     }
     if (rt.job && !jobIsValid(state, data, rt)) cancelJob(data, rt);
-    if (!rt.job) {
-      const target = selectUnwrapTarget(state, data, rt);
-      if (!target) {
-        rt.unwrapAcc = 0;
-        return false;
-      }
-      rt.job = { stage: 2, slot: target.slot };
-      rt.unwrapAcc = 0;
-      setJobs(data, [{ stage: 2, slot: target.slot }]);
-    }
-    const slot = rt.job.slot;
-    const box = tableOf(data)[slot];
-    if (!box) {
-      cancelJob(data, rt);
-      return false;
-    }
-    if (!hasUnwrapOutputSpaceAny(state, data)) {
+    if (!rt.job && !startStage2Job(state, data, rt)) {
       rt.unwrapAcc = 0;
       return false;
     }
-    rt.unwrapAcc += dt;
-    const interval = intervalOf(UNWRAP_MS, data);
-    let acted = false;
-    let steps = 0;
-    while (rt.unwrapAcc >= interval && steps < MAX_STEPS_PER_TICK) {
-      steps += 1;
-      if (typeof GW.core.autoUnwrapPiece !== "function") break;
-      const result = GW.core.autoUnwrapPiece(state, slot);
-      if (!result || result.ok !== true) {
-        if (result && result.reason === "golden") {
-          // Defensive: a golden box must never be auto-unwrapped.
-          cancelJob(data, rt);
-        }
-        rt.unwrapAcc = 0;
-        break;
-      }
-      rt.unwrapAcc -= interval;
-      acted = true;
-      const remaining = Number.isFinite(Number(result.remaining)) ? Number(result.remaining) : Math.max(0, finiteNumber(box.chocolates, 0));
-      if (remaining <= 0) {
-        rt.completedBoxes += 1;
-        cancelJob(data, rt);
-        break;
-      }
-    }
-    return acted;
+    return rt.job.phase === "pour" ? stage2Pour(state, data, rt) : stage2Unwrap(state, data, rt, dt);
   }
 
   // --------------------------------------------------------------------- //
@@ -542,8 +724,18 @@
       const boxes = closedTableBoxes(data);
       const goldenBoxes = boxes.filter((entry) => entry.box.golden === true);
       const normalBoxes = boxes.filter((entry) => entry.box.golden !== true);
-      if (boxes.length && !normalBoxes.length && goldenBoxes.length) return "golden";
-      if (normalBoxes.length && !hasUnwrapOutputSpaceAny(state, data)) return "outputFull";
+      const goldenHeaps = stacksOf(data).filter(
+        (stack) => stack && stack.wrapped === true && Number.isInteger(stack.goldenBit)
+      );
+      // docs/20 §2.2/§3: pause when only golden work is left (a golden box or a
+      // golden wrapped heap) and the line has no normal job to finish.
+      if (!rt.job && normalBoxes.length === 0 && (goldenBoxes.length > 0 || goldenHeaps.length > 0)) return "golden";
+      if (rt.job && rt.job.phase === "unwrap") {
+        const stack = stackAt(data, rt.job.stackId);
+        if (stack && !hasStackOutputSpace(data, stack)) return "outputFull";
+      } else if (normalBoxes.length && !hasUnwrapOutputSpaceAny(state, data)) {
+        return "outputFull";
+      }
     }
     if (flags.pry && !rt.job && autoBoxCount(data) === 0 && !goldenRevealed(data)) {
       const crate = findCrateForAuto(state);
@@ -571,7 +763,13 @@
       return false;
     }
     const automation = ensureAutomationData(data);
-    restoreJob(state, data, rt);
+    if (flags.unwrap) {
+      restoreJob(state, data, rt);
+    } else if (rt.job) {
+      // A persisted stage-2 job without the unwrap node installed (corrupt or
+      // edited save) must not block stage 1 forever.
+      cancelJob(data, rt);
+    }
     let acted = false;
     if (flags.pry) acted = tickStage1(state, data, rt, dt, flags) || acted;
     if (flags.unwrap) acted = tickStage2(state, data, rt, dt, flags) || acted;
@@ -597,7 +795,15 @@
       installed,
       stages: { pry: flags.pry, unwrap: flags.unwrap, export: flags.export },
       allInstalled: flags.pry && flags.unwrap && flags.export,
-      job: rt && rt.job ? { stage: 2, slot: rt.job.slot } : null,
+      job: rt && rt.job
+        ? {
+          stage: 2,
+          slot: rt.job.slot,
+          phase: rt.job.phase === "unwrap" ? "unwrap" : "pour",
+          stackId: rt.job.phase === "unwrap" ? Math.floor(finiteNumber(rt.job.stackId, -1)) : -1,
+          waitMs: Math.max(0, finiteNumber(rt.job.waitMs, 0)),
+        }
+        : null,
       paused: !!reason,
       reason,
       oneBox: isObject(data) ? autoBoxCount(data) <= 1 : true,
@@ -623,7 +829,9 @@
   }
 
   // Save deserialization: jobs are only committed targets; keep at most one
-  // stage-2 slot and a couple of advisory reservations.
+  // nested stage-2 job ({stage,slot,phase,stackId}) and a couple of advisory
+  // reservations. An old v0.7.4/v0.7.6 {stage:2,slot} job becomes "pour"
+  // (docs/20 §2.2) and is revalidated/dropped by restoreJob on load.
   function normalize(raw) {
     const result = { jobs: [], reservations: [] };
     if (!isObject(raw)) return result;
@@ -632,10 +840,15 @@
       if (!isObject(job)) continue;
       const stage = Math.floor(finiteNumber(job.stage, -1));
       const slot = Math.floor(finiteNumber(job.slot, -1));
-      if (stage === 2 && slot >= 0 && slot < TABLE_SLOTS) {
-        result.jobs.push({ stage: 2, slot });
-        break;
+      if (stage !== 2 || slot < 0 || slot >= TABLE_SLOTS) continue;
+      const persisted = { stage: 2, slot, phase: job.phase === "unwrap" ? "unwrap" : "pour" };
+      if (persisted.phase === "unwrap") {
+        const stackId = Math.floor(finiteNumber(job.stackId, -1));
+        if (stackId >= 0) persisted.stackId = stackId;
+        else persisted.phase = "pour";
       }
+      result.jobs.push(persisted);
+      break;
     }
     const reservations = Array.isArray(raw.reservations) ? raw.reservations : [];
     for (const entry of reservations) {
@@ -688,6 +901,6 @@
     stageFlags,
     // frozen node ids for tests/board copy
     nodes: { pry: PRY_NODE, unwrap: UNWRAP_NODE, export: EXPORT_NODE },
-    timings: { stage1Ms: STAGE1_MS, unwrapMs: UNWRAP_MS, exportMs: EXPORT_MS },
+    timings: { stage1Ms: STAGE1_MS, unwrapMs: UNWRAP_MS, exportMs: EXPORT_MS, pourMs: POUR_MS },
   };
 })();

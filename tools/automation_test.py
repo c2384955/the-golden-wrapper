@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Automation / golden test runner for THE GOLDEN WRAPPER v0.7.4 (save v6).
+"""Automation / golden test runner for THE GOLDEN WRAPPER v0.7.7 (save v6).
 
-Standard library only on the Python side. It checks the frozen v0.7.4 tuning /
+Standard library only on the Python side. It checks the frozen v0.7.7 tuning /
 source contract, then writes a browser-free Node harness to
 `.tmp/automation_test/run.js`, executes it against the real
 `src/core/*.js` sources and parses the assertion report.
 
-Coverage (docs/16 §4/§6/§7/§8/§9.1, complementary to core_test.py):
+Coverage (docs/16 §4/§6/§7/§8/§9.1 + docs/20 §2, complementary to core_test.py):
   * modules/API: golden.js hooks (normalize/ensureDetector/onChallengeThree/
     onCrateOpened/onTakeBox/onTakeTableBox/onPlaceBox/onPourBox/onPick/
     onPlaceChocolates/onUnwrapHeld/reveal/claim/positionOf/hint) and
@@ -19,18 +19,23 @@ Coverage (docs/16 §4/§6/§7/§8/§9.1, complementary to core_test.py):
     (null without detector, NEAR/FAR + 8-way arrow with detector).
   * automation stage 1: 3000 ms auto-pry + atomic box to a free table slot,
     one box at a time, no cratesOpened (cratesCleared only), tableFull/noCrate.
-  * stage 2: 380 ms per piece, +1 FOIL / +1 chocolatesUnwrapped, output
-    priority bare stack -> new free stack -> tray -> outputFull, pause on a
-    golden box, box completion, Sugar Rush interval x1.25, committed jobs.
+  * stage 2 v0.7.7 "invisible player": first POURS the selected normal closed
+    table box with the real core.pourBox primitive (fixed wrapped heap,
+    autoPourBox event with the pour wait = pourMs / sugarActionMult), then
+    unwraps that heap piece by piece with core.autoUnwrapStackPiece (380 ms per
+    piece, +1 FOIL / +1 chocolatesUnwrapped, output merge / new bare stack at
+    the original table-box slot / tray / outputFull pause, golden box and golden
+    heap never poured or unwrapped, pour -> unwrap job persistence and old
+    {stage:2,slot} job tolerance, CONTINUE resume).
   * stage 3: 420 ms per piece from bare stacks/tray, +1 FOIL and +1
     chocolatesExported, never wrapped/goldenBit stacks, rest without a source,
     concurrent with stage 2.
-  * save transaction: mid-animation snapshot -> CONTINUE restarts from the last
+  * save transaction: mid-heap snapshot -> CONTINUE restarts from the last
     committed piece without duplicate FOIL/chocolate; automation.normalize
     drops >1/invalid jobs; golden hidden markers survive normalization.
-  * player steal: take a box mid-unwrap / pick a stack mid-export -> the next
-    tick cancels and revalidates, committed pieces kept, no duplication; the
-    golden pause never locks player actions.
+  * player steal: pick from the live heap / take the last piece during the pour
+    wait -> the job revalidates or cancels, committed pieces kept, no
+    duplication; the golden pause never locks player actions.
   * 24,000 conservation: continuous pipeline checkpoints, detector-route reveal,
     and the full-clear last-box route (400 boxes -> cratesCleared 50 -> golden
     reveal -> claim -> 23,999 + exported).
@@ -199,8 +204,11 @@ def build_source_checks() -> list[tuple[str, bool, str]]:
     add("automation.js uses no RNG", "Math.random" not in automation_text)
     add("automation.js emits no autoUnwrapPiece", 'type: "autoUnwrapPiece"' not in automation_text)
     add("automation.js emits no autoExportPiece", 'type: "autoExportPiece"' not in automation_text)
-    for event in ("autoPryDone", "autoBoxPlaced", "autoPaused", "automationStarted"):
+    for event in ("autoPryDone", "autoBoxPlaced", "autoPaused", "automationStarted", "autoPourBox"):
         add(f"automation.js emits {event}", event in automation_text)
+    add("automation.js uses the real pour primitive", "GW.core.pourBox" in automation_text)
+    add("automation.js uses autoUnwrapStackPiece", "autoUnwrapStackPiece" in automation_text)
+    add("state.js defines autoUnwrapStackPiece", "GW.core.autoUnwrapStackPiece = autoUnwrapStackPiece" in state_text)
     for legacy in ("produceBars", "producePieces", "spawnGoldenIfSafe", "huntTick", "autoRates"):
         add(f"economy.js no legacy {legacy}", legacy not in economy_text)
     add("state.js calls golden hooks", "goldenHook(" in state_text)
@@ -365,6 +373,8 @@ startGroup("api-contract");
   check("automation.onNodeBought", typeof A.onNodeBought === "function");
   check("automation.pauseReason", typeof A.pauseReason === "function");
   check("automation intervals frozen", A.timings.stage1Ms === 3000 && A.timings.unwrapMs === 380 && A.timings.exportMs === 420, A.timings);
+  check("automation pour timing frozen", A.timings.pourMs === 1400, A.timings);
+  check("core autoUnwrapStackPiece primitive", typeof core.autoUnwrapStackPiece === "function");
   check("automation node ids frozen", A.nodes.pry === "t2-auto-pry" && A.nodes.unwrap === "t2-auto-unwrap" && A.nodes.export === "t2-auto-export", A.nodes);
   check("economy.tick", typeof core.tick === "function");
   check("economy.buyNode", typeof core.buyNode === "function");
@@ -566,10 +576,11 @@ startGroup("save-transaction");
   });
   const crate = firstExposedCrate(state);
   core.openCrate(state, crate);
-  // Stage 1 places a box, stage 2 commits a few pieces.
-  let placed = tickUntil(state, () => autoBoxesOf(state) === 1, 100, 100);
+  // v0.7.7 docs/20 §2.1: stage 1 places a box, stage 2 POURS it into a heap and
+  // then unwraps the heap (no table box remains during the unwrap).
+  let placed = tickUntil(state, () => countEvents(state, "autoBoxPlaced") >= 1, 100, 100);
   check("transaction: stage 1 placed a box", placed > 0, placed);
-  tickFor(state, 1200);
+  tickFor(state, 3000);
   const before = {
     foil: state.data.foil,
     unwrapped: state.data.chocolatesUnwrapped,
@@ -582,6 +593,9 @@ startGroup("save-transaction");
   check("transaction: foil round-trips", near(snapshot.foil, before.foil), { saved: snapshot.foil, live: before.foil });
   check("transaction: committed counters round-trip", snapshot.chocolatesUnwrapped === before.unwrapped, snapshot.chocolatesUnwrapped);
   check("transaction: jobs persisted only as committed targets", Array.isArray(snapshot.automation.jobs), snapshot.automation);
+  check("transaction: stage-2 job persists phase/stackId", snapshot.automation.jobs.length <= 1
+    && (!snapshot.automation.jobs.length
+      || (snapshot.automation.jobs[0].stage === 2 && ["pour", "unwrap"].indexOf(snapshot.automation.jobs[0].phase) >= 0)), snapshot.automation);
   const resumed = core.createState({ data: JSON.parse(serialized) });
   check("transaction: CONTINUE loads the same foil", near(resumed.data.foil, before.foil), { resumed: resumed.data.foil });
   const totalBefore = core.totalChocolates(resumed) + resumed.data.chocolatesExported;
@@ -593,6 +607,12 @@ startGroup("save-transaction");
     exported: resumed.data.chocolatesExported,
   });
   check("transaction: conservation after CONTINUE", totalAfter === totalBefore, { totalBefore, totalAfter });
+  check("transaction: CONTINUE resumes the heap unwrap", resumed.data.chocolatesUnwrapped > before.unwrapped
+    && resumed.data.foil === resumed.data.chocolatesUnwrapped, {
+    unwrappedBefore: before.unwrapped,
+    unwrapped: resumed.data.chocolatesUnwrapped,
+    foil: resumed.data.foil,
+  });
   check(
     "transaction: automation.normalize drops >1 jobs",
     A.normalize({ jobs: [{ stage: 2, slot: 0 }, { stage: 2, slot: 1 }], reservations: [] }).jobs.length === 1,
@@ -607,6 +627,16 @@ startGroup("save-transaction");
   core.tick(invalid, 100);
   const statusInvalid = A.status(invalid);
   check("transaction: invalid stored job is dropped/reselected", statusInvalid.job && statusInvalid.job.slot === 3, statusInvalid.job);
+
+  // Old v0.7.6 job {stage:2,slot} (no phase): read as "pour" for the box there.
+  const oldJob = fresh({ started: true, challenge: 2, foil: 0, nodes: ["t2-auto-unwrap"] });
+  oldJob.data.table[2] = { chocolates: 60, open: false, auto: true };
+  oldJob.data.automation = { jobs: [{ stage: 2, slot: 2 }], reservations: [] };
+  core.tick(oldJob, 100);
+  check("transaction: old {stage:2,slot} job is read as pour", countEvents(oldJob, "autoPourBox") === 1 && oldJob.data.table[2] === null, oldJob.events);
+  check("transaction: old job upgrades to the nested unwrap job", !!oldJob.data.automation.jobs[0]
+    && oldJob.data.automation.jobs[0].phase === "unwrap"
+    && Number.isInteger(oldJob.data.automation.jobs[0].stackId), oldJob.data.automation.jobs);
 
   // Save file round trip through save.js (localStorage stub).
   const savedState = fresh({ started: true, challenge: 3, foil: 400 });
@@ -624,22 +654,47 @@ startGroup("save-transaction");
 startGroup("player-steal");
 // ------------------------------------------------------------------------ //
 {
-  // Steal a box from a running stage-2 job before the next piece commits.
-  const state = fresh({ started: true, challenge: 2, foil: 0, nodes: ["t2-auto-pry", "t2-auto-unwrap"] });
-  state.data.table[0] = { chocolates: 60, open: false, auto: true };
-  tickFor(state, 500);
+  // Steal from the live heap while stage 2 unwraps it: committed pieces stay,
+  // the job revalidates the real remaining heap and keeps working (no
+  // duplication, no swallowed chocolate).
+  const state = fresh({ started: true, challenge: 2, foil: 0, nodes: ["t2-auto-unwrap"] });
+  state.data.table[0] = { chocolates: 10, open: false, auto: true };
+  tickFor(state, 2600);
   const committed = state.data.chocolatesUnwrapped;
+  check("steal: stage 2 poured the box into a heap", state.data.table[0] === null
+    && state.data.stacks.some((stack) => stack.slot === 0 && stack.wrapped === true), state.data.stacks);
   check("steal: stage 2 committed a piece", committed > 0, committed);
-  const stolen = core.takeTableBox(state, 0);
-  check("steal: takeTableBox ok", stolen.ok === true, stolen.reason);
+  const heapJob = A.status(state).job;
+  const heapStackId = heapJob && heapJob.phase === "unwrap" ? heapJob.stackId : -1;
+  const heapPick = core.pickChocolate(state, heapStackId);
+  check("steal: player picks from the live heap", heapPick.ok === true, heapPick.reason);
   const beforeConservation = core.totalChocolates(state) + state.data.chocolatesExported;
-  tickFor(state, 1000);
-  check("steal: job cancelled within one tick", A.status(state).job === null, A.status(state).job);
-  check("steal: taken box keeps its remaining chocolates", state.data.hand.some((item) => item.kind === "box" && item.chocolates === 60 - committed), state.data.hand);
+  tickFor(state, 2000);
+  check("steal: the line revalidates the heap and keeps unwrapping", state.data.chocolatesUnwrapped > committed, {
+    committed,
+    now: state.data.chocolatesUnwrapped,
+  });
   check("steal: committed FOIL kept exactly", near(state.data.foil, state.data.chocolatesUnwrapped + state.data.chocolatesExported), state.data.foil);
-  check("steal: conservation after box steal", core.totalChocolates(state) + state.data.chocolatesExported === beforeConservation, {
+  check("steal: conservation after heap steal", core.totalChocolates(state) + state.data.chocolatesExported === beforeConservation, {
     total: core.totalChocolates(state),
     exported: state.data.chocolatesExported,
+  });
+
+  // Player removes the whole heap during the pour wait: the job is cancelled,
+  // nothing is duplicated.
+  const removeState = fresh({ started: true, challenge: 2, foil: 0, nodes: ["t2-auto-unwrap"] });
+  removeState.data.table[0] = { chocolates: 1, open: false, auto: true };
+  tickFor(removeState, 1400);
+  const smallJob = A.status(removeState).job;
+  check("steal: one-piece heap is waiting for the pour animation", smallJob && smallJob.phase === "unwrap" && smallJob.waitMs > 0, smallJob);
+  const smallPick = core.pickChocolate(removeState, smallJob.stackId);
+  check("steal: player takes the last heap piece during the pour wait", smallPick.ok === true && smallPick.count === 1, smallPick);
+  const removeConservation = core.totalChocolates(removeState) + removeState.data.chocolatesExported;
+  tickFor(removeState, 1000);
+  check("steal: missing heap cancels the job safely", A.status(removeState).job === null, A.status(removeState).job);
+  check("steal: no duplicate chocolate after heap removal", core.totalChocolates(removeState) + removeState.data.chocolatesExported === removeConservation, {
+    total: core.totalChocolates(removeState),
+    foil: removeState.data.foil,
   });
 
   // Steal a bare stack while stage 3 exports from it.
@@ -725,51 +780,90 @@ startGroup("stage1-autopry");
 startGroup("stage2-unwrap");
 // ------------------------------------------------------------------------ //
 {
+  // docs/20 §2.1: stage 2 first POURS the normal closed table box into a fixed
+  // wrapped heap via core.pourBox, then unwraps that heap piece by piece.
+  const BOX0 = T.layout.table.boxSlots[0];
+  const BOX4 = T.layout.table.boxSlots[4];
   const state = fresh({ started: true, challenge: 2, foil: 0, nodes: ["t2-auto-unwrap"] });
   state.data.table[0] = { chocolates: 60, open: false, auto: false };
   clearEvents(state);
-  tickFor(state, 3800);
-  check("stage2: 380 ms/piece (10 pieces in 3.8 s)", state.data.chocolatesUnwrapped === 10, state.data.chocolatesUnwrapped);
+  core.tick(state, 100);
+  check("stage2: first tick pours the box", countEvents(state, "autoPourBox") === 1 && state.data.table[0] === null, state.events);
+  const pourEvent = state.events.find((e) => e.type === "autoPourBox");
+  check("stage2: autoPourBox event shape", !!pourEvent && pourEvent.slot === 0 && Number.isInteger(pourEvent.stackId)
+    && pourEvent.count === 60 && pourEvent.waitMs === 1400, pourEvent);
+  check("stage2: pour creates a real fixed wrapped heap", state.data.stacks.some((stack) => stack.slot === 0
+    && stack.wrapped === true && near(stack.x, BOX0.x) && near(stack.z, 0.45)), state.data.stacks);
+  const pourJob = A.status(state).job;
+  check("stage2: job is unwrap after the pour", !!pourJob && pourJob.phase === "unwrap" && pourJob.slot === 0
+    && pourJob.stackId === pourEvent.stackId, pourJob);
+  check("stage2: persisted job nests phase+stackId", state.data.automation.jobs.length === 1
+    && state.data.automation.jobs[0].stage === 2 && state.data.automation.jobs[0].slot === 0
+    && state.data.automation.jobs[0].phase === "unwrap"
+    && state.data.automation.jobs[0].stackId === pourEvent.stackId, state.data.automation.jobs);
+  tickFor(state, 1300);
+  check("stage2: no piece during the pour animation", state.data.chocolatesUnwrapped === 0, state.data.chocolatesUnwrapped);
+  tickFor(state, 4000);
+  check("stage2: 380 ms/piece after the pour wait (10 pieces in 5.4 s)", state.data.chocolatesUnwrapped === 10, state.data.chocolatesUnwrapped);
   check("stage2: +1 FOIL per piece", near(state.data.foil, 10), state.data.foil);
   check("stage2: chocolatesUnwrapped only (no manual)", state.data.manualUnwrapped === 0, state.data.manualUnwrapped);
   check("stage2: autoUnwrapPiece events count pieces", countEvents(state, "autoUnwrapPiece") === 10, countEvents(state, "autoUnwrapPiece"));
   const lastEvent = state.events.filter((e) => e.type === "autoUnwrapPiece").pop();
   check("stage2: committed output is a bare stack/tray", lastEvent && lastEvent.output && (lastEvent.output.kind === "stack" || lastEvent.output.kind === "tray"), lastEvent && lastEvent.output);
-  check("stage2: output bare stack is real bare inventory", state.data.stacks.some((stack) => stack.wrapped === false && stack.slot < 0), state.data.stacks);
-  check("stage2: job committed to save data", state.data.automation.jobs.length === 1 && state.data.automation.jobs[0].stage === 2 && state.data.automation.jobs[0].slot === 0, state.data.automation.jobs);
+  check("stage2: heap event carries the heap-top from point", !!lastEvent && !!lastEvent.from && lastEvent.from.y > T.layout.table.topY
+    && near(lastEvent.from.x, BOX0.x) && near(lastEvent.from.z, 0.45), lastEvent && lastEvent.from);
+  check("stage2: output bare stack at the original table-box slot", state.data.stacks.some((stack) => stack.wrapped === false
+    && near(stack.x, BOX0.x) && near(stack.z, BOX0.z)), state.data.stacks);
+  check("stage2: no box content is left on the table", state.data.table[0] === null, state.data.table[0]);
 
-  // Sugar Rush: automatic interval x1.25.
+  // Sugar Rush: the pour wait scales with sugarActionMult (1400 / 1.6 = 875 ms)
+  // while the unwrap interval keeps the automation multiplier.
   const sugar = fresh({ started: true, challenge: 2, foil: 0, nodes: ["t2-auto-unwrap"], sugarRushMsLeft: 120000 });
   sugar.data.table[0] = { chocolates: 60, open: false, auto: false };
-  tickFor(sugar, 3800);
-  check("stage2: Sugar Rush slows the interval x1.25", sugar.data.chocolatesUnwrapped < 10 && sugar.data.chocolatesUnwrapped >= 6, sugar.data.chocolatesUnwrapped);
+  clearEvents(sugar);
+  core.tick(sugar, 100);
+  const sugarPour = sugar.events.find((e) => e.type === "autoPourBox");
+  check("stage2: Sugar Rush scales the pour wait by sugarActionMult", !!sugarPour && sugarPour.waitMs === 875, sugarPour);
+  const plainFirst = (function () {
+    const plain = fresh({ started: true, challenge: 2, foil: 0, nodes: ["t2-auto-unwrap"] });
+    plain.data.table[0] = { chocolates: 60, open: false, auto: false };
+    return tickUntil(plain, () => plain.data.chocolatesUnwrapped >= 1, 100, 100);
+  })();
+  const sugarFirst = tickUntil(sugar, () => sugar.data.chocolatesUnwrapped >= 1, 100, 100);
+  check("stage2: Sugar Rush starts unwrapping sooner (shorter pour wait)", sugarFirst > 0 && plainFirst > 0 && sugarFirst < plainFirst, { sugarFirst, plainFirst });
 
-  // Box completion removes the table box and counts the completed box.
+  // Heap completion removes the heap and counts the completed box.
   const tiny = fresh({ started: true, challenge: 2, foil: 0, nodes: ["t2-auto-unwrap"] });
   tiny.data.table[1] = { chocolates: 2, open: false, auto: true };
-  tickFor(tiny, 1200);
-  check("stage2: box removed at 0", tiny.data.table[1] === null, tiny.data.table[1]);
+  tickFor(tiny, 3200);
+  check("stage2: heap removed at 0 and the table box is gone", tiny.data.table[1] === null
+    && !tiny.data.stacks.some((stack) => stack.wrapped === true && stack.slot === 1), tiny.data.stacks);
   check("stage2: completedBoxes counter", A.status(tiny).completedBoxes === 1, A.status(tiny));
-  check("stage2: jobs cleared after box completion", tiny.data.automation.jobs.length === 0, tiny.data.automation.jobs);
+  check("stage2: jobs cleared after heap completion", tiny.data.automation.jobs.length === 0, tiny.data.automation.jobs);
 
-  // Output priority: existing bare free stack within 0.4 m first.
+  // Output priority: an existing bare free stack at the original table-box slot
+  // position merges before a new stack (docs/20 §2.1).
   const stackFirst = fresh({ started: true, challenge: 2, foil: 0, nodes: ["t2-auto-unwrap", "t1-tray"] });
   stackFirst.data.tray = { x: 3.35, z: 0.45, chocolates: 0 };
   stackFirst.data.table[0] = { chocolates: 10, open: false, auto: false };
-  stackFirst.data.stacks = [stackRecord(5, false, -2.65, 0.45)];
-  tickFor(stackFirst, 500);
+  stackFirst.data.stacks = [stackRecord(5, false, BOX0.x, BOX0.z)];
+  tickFor(stackFirst, 2600);
   const stackEvent = stackFirst.events.filter((e) => e.type === "autoUnwrapPiece").pop();
-  check("stage2: merges into an existing bare free stack before the tray", stackEvent && stackEvent.output.kind === "stack" && stackEvent.output.stackId === 0, stackEvent && stackEvent.output);
+  check("stage2: merges into an existing bare stack at the box slot", stackEvent && stackEvent.output.kind === "stack"
+    && stackFirst.data.stacks[stackEvent.output.stackId] && stackFirst.data.stacks[stackEvent.output.stackId].wrapped === false
+    && core.stacks.stackCount(stackFirst, stackEvent.output.stackId) >= 6, stackEvent && stackEvent.output);
   check("stage2: tray stays empty while the stack merges", stackFirst.data.tray.chocolates === 0, stackFirst.data.tray.chocolates);
 
   // New bare free stack before the tray when no merge stack exists.
   const newStack = fresh({ started: true, challenge: 2, foil: 0, nodes: ["t2-auto-unwrap", "t1-tray"] });
   newStack.data.tray = { x: 3.35, z: 0.45, chocolates: 0 };
   newStack.data.table[4] = { chocolates: 10, open: false, auto: false };
-  tickFor(newStack, 500);
+  tickFor(newStack, 2600);
   const newStackEvent = newStack.events.filter((e) => e.type === "autoUnwrapPiece").pop();
   check("stage2: creates a bare free stack before using the tray", newStackEvent && newStackEvent.output.kind === "stack", newStackEvent && newStackEvent.output);
-  check("stage2: new free stack at the frozen pour point", newStack.data.stacks.some((stack) => near(stack.x, 1.55) && near(stack.z, 0.45)), newStack.data.stacks);
+  check("stage2: new free stack at the original box slot position", newStack.data.stacks.some((stack) => stack.wrapped === false
+    && near(stack.x, BOX4.x) && near(stack.z, BOX4.z)), newStack.data.stacks);
+  check("stage2: tray stays empty while the new stack exists", newStack.data.tray.chocolates === 0, newStack.data.tray.chocolates);
 
   // Tray fallback when the 8 free stack slots are exhausted.
   const trayOnly = fresh({ started: true, challenge: 2, foil: 0, nodes: ["t2-auto-unwrap", "t1-tray"] });
@@ -777,11 +871,12 @@ startGroup("stage2-unwrap");
   trayOnly.data.table[4] = { chocolates: 5, open: false, auto: true };
   trayOnly.data.stacks = [];
   for (let i = 0; i < 8; i += 1) trayOnly.data.stacks.push(stackRecord(60, false, -3.0 + i * 0.3, -0.1));
-  tickFor(trayOnly, 500);
+  tickFor(trayOnly, 2600);
   const trayEvent = trayOnly.events.filter((e) => e.type === "autoUnwrapPiece").pop();
   check("stage2: falls back to the tray when free stacks are full", trayEvent && trayEvent.output.kind === "tray", trayEvent && trayEvent.output);
+  check("stage2: tray receives the heap piece", trayOnly.data.tray.chocolates >= 1, trayOnly.data.tray.chocolates);
 
-  // Output full pause (tray capacity is the frozen 72 in v0.7.6).
+  // Pre-pour outputFull: no output space at all -> the box is never poured.
   const outputFull = fresh({ started: true, challenge: 2, foil: 0, nodes: ["t2-auto-unwrap", "t1-tray"] });
   outputFull.data.tray = { x: 3.35, z: 0.45, chocolates: 72 };
   outputFull.data.table[0] = { chocolates: 60, open: false, auto: true };
@@ -789,19 +884,45 @@ startGroup("stage2-unwrap");
   clearEvents(outputFull);
   tickFor(outputFull, 1200);
   check("stage2: outputFull pause reason", A.pauseReason(outputFull) === "outputFull", A.pauseReason(outputFull));
+  check("stage2: outputFull never pours the box", countEvents(outputFull, "autoPourBox") === 0 && outputFull.data.table[0] !== null, outputFull.events);
   check("stage2: outputFull commits no piece", outputFull.data.chocolatesUnwrapped === 0, outputFull.data.chocolatesUnwrapped);
   check("stage2: outputFull autoPaused event", countEvents(outputFull, "autoPaused") === 1);
 
-  // Golden box protection: the line pauses instead of unwrapping it.
+  // Unwrap-phase outputFull: the pour committed while the output was clear, then
+  // the player fills the table/tray during the animation -> pause, no piece.
+  const midFull = fresh({ started: true, challenge: 2, foil: 0, nodes: ["t2-auto-unwrap", "t1-tray"] });
+  midFull.data.tray = { x: 3.35, z: 0.45, chocolates: 0 };
+  midFull.data.table[0] = { chocolates: 60, open: false, auto: true };
+  clearEvents(midFull);
+  core.tick(midFull, 100);
+  check("stage2: mid-unwrap pour already committed", countEvents(midFull, "autoPourBox") === 1);
+  midFull.data.tray.chocolates = 72;
+  for (let i = 0; i < 8; i += 1) midFull.data.stacks.push(stackRecord(60, false, 2.0 + i * 0.28, 0.0));
+  tickFor(midFull, 4000);
+  check("stage2: unwrap-phase outputFull pause reason", A.pauseReason(midFull) === "outputFull", A.pauseReason(midFull));
+  check("stage2: unwrap-phase outputFull commits no piece", midFull.data.chocolatesUnwrapped === 0, midFull.data.chocolatesUnwrapped);
+
+  // Golden box protection: the line pauses instead of pouring/unwrapping it.
   const goldenBox = fresh({ started: true, challenge: 2, foil: 0, nodes: ["t2-auto-unwrap"] });
   goldenBox.data.golden = { mode: "detector", state: "hidden", source: "detector", slot: 0 };
   goldenBox.data.table[0] = { chocolates: 60, open: false, auto: true, golden: true };
   clearEvents(goldenBox);
-  tickFor(goldenBox, 2000);
+  tickFor(goldenBox, 3000);
   check("stage2: golden box pauses the line", A.pauseReason(goldenBox) === "golden", A.pauseReason(goldenBox));
+  check("stage2: golden box is never poured", countEvents(goldenBox, "autoPourBox") === 0
+    && goldenBox.data.table[0] && goldenBox.data.table[0].golden === true, goldenBox.events);
   check("stage2: golden box never auto-unwrapped", goldenBox.data.chocolatesUnwrapped === 0, goldenBox.data.chocolatesUnwrapped);
-  check("stage2: golden box stays on the table", goldenBox.data.table[0] && goldenBox.data.table[0].golden === true, goldenBox.data.table[0]);
   check("stage2: golden box autoPaused golden event", countEvents(goldenBox, "autoPaused") === 1, goldenBox.events.filter((e) => e.type === "autoPaused"));
+
+  // Golden wrapped heap protection: the line never unwraps a golden heap.
+  const goldenHeap = fresh({ started: true, challenge: 2, foil: 0, nodes: ["t2-auto-unwrap"] });
+  goldenHeap.data.golden = { mode: "detector", state: "hidden", source: "detector", stackId: 0, bit: 59 };
+  goldenHeap.data.stacks = [{ slot: 0, x: BOX0.x, z: 0.45, seed: 5, remaining: core.stacks.fullBits(60), wrapped: true, auto: true, goldenBit: 59 }];
+  clearEvents(goldenHeap);
+  tickFor(goldenHeap, 2000);
+  check("stage2: golden heap pauses the line", A.pauseReason(goldenHeap) === "golden", A.pauseReason(goldenHeap));
+  check("stage2: golden heap never auto-unwrapped", goldenHeap.data.chocolatesUnwrapped === 0
+    && core.stacks.stackCount(goldenHeap, 0) === 60, goldenHeap.data.chocolatesUnwrapped);
 }
 
 // ------------------------------------------------------------------------ //
@@ -1096,7 +1217,7 @@ def print_checks(title: str, checks: list[tuple], verbose: bool) -> tuple[int, i
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run the v0.7.4 automation/golden suite (Python + Node).")
+    parser = argparse.ArgumentParser(description="Run the v0.7.7 automation/golden suite (Python + Node).")
     parser.add_argument("--node", default=None, help="path to the Node executable (default: found on PATH)")
     parser.add_argument("--verbose", action="store_true", help="print every passing check")
     args = parser.parse_args(argv)
@@ -1174,7 +1295,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[automation_test] node behaviour: {js_pass} pass / {js_fail} fail across {len(groups)} groups")
     print(f"[automation_test] TOTAL: {total_pass} pass / {total_fail} fail")
     if total_fail == 0:
-        print("[automation_test] PASS - v0.7.4 automation/golden rules match docs/16")
+        print("[automation_test] PASS - v0.7.7 automation/golden rules match docs/16 + docs/20 §2")
         return 0
     print("[automation_test] FAIL - see failing checks above", file=sys.stderr)
     return 1

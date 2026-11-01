@@ -53,13 +53,16 @@ poses: pile (open crate), crate-front, crate-corner, crate-top, table (closed
 chocolate box), table-pour (pour animation), tray (tray + bare chocolates),
 tray-72 (full 72 tray), tray-pour (tray pour animation), magic (automation
 motes/carriers + detector), detector-hand (handheld detector at the camera),
-golden (revealed golden ticket), window (east cargo window/hatch), overview
-(player-eye room frame).
+auto-pour (automation pours its box into the fixed heap), auto-heap (automation
+unwraps from the poured heap), golden-front/golden (revealed golden viewed in
+front of the camera), window (east cargo window/hatch), overview (player-eye
+room frame).
 ``--all`` renders pile, crate-front, crate-corner, crate-top, table, tray,
-tray-72, magic, detector-hand, golden, window.
+tray-72, magic, detector-hand, auto-pour, auto-heap, golden-front, window.
 qa states: default, open-crate, crate-2x2x2, crate-top, table-box, table-pour,
-tray, tray-72, tray-pour, magic, detector-hand, golden, window (each pose has a
-default QA state; ``--qa`` overrides it).
+tray, tray-72, tray-pour, magic, detector-hand, auto-pour, auto-unwrap-heap,
+golden-front, golden, window (each pose has a default QA state; ``--qa``
+overrides it).
 
 Exit code: 0 when every requested pose rendered and the manifest is complete,
 1 otherwise. Requires only Node.js (stdlib) on the Python side.
@@ -124,16 +127,23 @@ POSE_ALIASES = {
     "automation": "magic",
     "magic-automation": "magic",
     "detector-hand": "detector-hand",
+    "auto-pour": "auto-pour",
+    "auto-pour-box": "auto-pour",
+    "auto-heap": "auto-heap",
+    "auto-unwrap-heap": "auto-heap",
+    "golden-front": "golden-front",
+    "golden-view": "golden-front",
     "detector": "detector-hand",
     "golden": "golden",
     "window": "window",
     "east-window": "window",
     "overview": "overview",
 }
-ALL_POSES = ("pile", "crate-front", "crate-corner", "crate-top", "table", "tray", "tray-72", "magic", "detector-hand", "golden", "window")
+ALL_POSES = ("pile", "crate-front", "crate-corner", "crate-top", "table", "tray", "tray-72", "magic", "detector-hand", "auto-pour", "auto-heap", "golden-front", "golden", "window")
 QA_STATES = (
     "default", "open-crate", "crate-2x2x2", "crate-top", "table-box", "table-pour",
-    "tray", "tray-72", "tray-pour", "magic", "detector-hand", "golden", "window",
+    "tray", "tray-72", "tray-pour", "magic", "detector-hand", "auto-pour",
+    "auto-unwrap-heap", "golden-front", "golden", "window",
 )
 
 

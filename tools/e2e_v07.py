@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Golden Wrapper - independent v0.7.6 browser acceptance harness (static v0.7.6 gate; browser suites HELD).
+"""The Golden Wrapper - independent v0.7.7 browser acceptance harness (static v0.7.7 gate; browser suites HELD).
 
 Runs the single-file build in headless Chrome / Edge through the same minimal
 standard-library Chrome DevTools Protocol client used by the historical M1-M3
@@ -81,7 +81,8 @@ missing.
 ``--static-only`` runs only the browser-free static build gate (single file /
 one inline script / no external resources / size / F1-F5 / credits / ?qa=1
 gate / v0.7.2 copy+tuning+API markers / v0.7.6 crate-true-2x2x2, tray-72,
-auto-tray-deposit, handheld-detector and golden-bright markers) and never
+auto-tray-deposit, handheld-detector and golden-bright markers / v0.7.7 frozen
+artifact hash + auto-unwrap-heap and front-of-camera golden markers) and never
 launches a browser.
 
 SAFETY: every non-static suite launches Chrome/Edge with a fresh temporary
@@ -154,6 +155,16 @@ DEFAULT_BUILD = ROOT / "game" / "the-golden-wrapper.html"
 DEFAULT_OUT = ROOT / ".tmp" / "qa"
 # docs/18 + user sign-off 2026-11-01: project budget raised to 5,000,000 B (no compression).
 SIZE_BUDGET = 5_000_000
+# docs/20 v0.7.7 FINAL frozen checkpoint artifact (Lead build, 2026-11-01;
+# includes the heap-unwrap + golden front-view changes and the defensive
+# stage-2 slot resolution fix). A rebuilt artifact must update these numbers.
+EXPECTED_BUILD = {
+    "bytes": 1_533_285,
+    "lines": 26_833,
+    "sha256": "373fd0851b1592f66e968bece048e291fc39347288c2cee14d0dfe32d75c8b21",
+    "scripts": 1,
+    "external": 0,
+}
 
 # ---------------------------------------------------------------------------
 # Frozen v0.7.4 numbers (docs/16 §2/§3/§4/§5/§7) plus the v0.7.5 docs/17
@@ -306,6 +317,7 @@ EXPECTED_TIMINGS = {
     "goldenSlowMs": 700,
     "goldenSlowScale": 0.35,
     "goldenRevealMs": 380,
+    "goldenViewMs": 1500,
     "openCrateSettleMs": 320,
     "detectorCarryMs": 240,
     "detectorStowMs": 220,
@@ -414,6 +426,8 @@ EXPECTED_COPY_MARKERS = (
     "TO THE TRAY",
     "DETECTOR IN HAND",
     "DETECTOR BACK ON THE TABLE",
+    # docs/20 §3 v0.7.7 copy: the front-of-camera golden settlement banner.
+    "THE GOLDEN WRAPPER",
     "WASD walk · Mouse look · Left click work / hold to unwrap or pour · "
     "Right click pick up / put down / take box · Right click the detector "
     "to carry it · Right-drag tray to carry it "
@@ -1935,6 +1949,19 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
     lower = text.lower()
     add("static.build_meta", "pass",
         f"{info['bytes']:,} bytes, {info['lines']:,} lines, sha256 {info['sha256']}")
+    # docs/20 v0.7.7: the frozen checkpoint artifact must be exactly the Lead's
+    # final build (adds the heap unwrap + golden front-view behaviour). If the
+    # build is intentionally rebuilt, update EXPECTED_BUILD with the new numbers.
+    build_matches = (info["bytes"] == EXPECTED_BUILD["bytes"]
+                     and info["lines"] == EXPECTED_BUILD["lines"]
+                     and info["sha256"] == EXPECTED_BUILD["sha256"])
+    mark("static.v077_build_meta", build_matches,
+         f"frozen v0.7.7 artifact matches: {EXPECTED_BUILD['bytes']:,} bytes / "
+         f"{EXPECTED_BUILD['lines']:,} lines / sha256 {EXPECTED_BUILD['sha256']}",
+         f"build does not match the frozen v0.7.7 artifact: "
+         f"{info['bytes']:,} bytes / {info['lines']:,} lines / sha256 {info['sha256']} "
+         f"(expected {EXPECTED_BUILD['bytes']:,} / {EXPECTED_BUILD['lines']:,} / "
+         f"{EXPECTED_BUILD['sha256']})")
     mark("static.v075_size_budget", len(data) <= SIZE_BUDGET,
          f"{len(data):,} bytes <= {SIZE_BUDGET:,} single-file budget (user-approved 5 MB)",
          f"{len(data):,} bytes exceeds {SIZE_BUDGET:,} single-file budget")
@@ -2160,6 +2187,8 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
         "shortBeltProxy", "buildHands", "drawMagicHand", "composeHands", "handSprites",
         # docs/19 §5.1: the fake 4x2 display scale/grid constants are removed.
         "OPEN_BOX_SCALE", "OPEN_BOX_GRID",
+        # docs/20 §2.3: the old automation open-box contents display is removed.
+        "updateAutoUnwrapBox",
     )
     still_present = [marker for marker in removed_markers if marker in text]
     mark("static.v074_removed_systems", not still_present,
@@ -2268,6 +2297,16 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
         "tray layers": "TRAY_LAYERS",
         "golden emissive color": "emissiveIsColor",
         "golden additive rim": "goldenBarRim",
+        # docs/20 §2/§3/§4 (v0.7.7 frozen API surface).
+        "core autoUnwrapStackPiece": "autoUnwrapStackPiece",
+        "event autoPourBox": "autoPourBox",
+        "rig auto unwrap facts": "autoUnwrap",
+        "rig auto heap facts": "autoHeapCount",
+        "interaction claimGoldenNow": "claimGoldenNow",
+        "golden front mode": 'mode: "front"',
+        "golden view timing": "goldenViewMs",
+        "golden front offset": "GOLDEN_FRONT_OFFSET",
+        "copy goldenFound": "goldenFound",
     }
     missing_surface = [name for name, marker in surface_v074.items() if marker not in text]
     if not select_api_ok:
@@ -2275,15 +2314,17 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
     if "proxy" not in text:
         missing_surface.append("invisible pick proxies")
     mark("static.v074_api_surface", not missing_surface,
-         "v0.7.4/v0.7.5/v0.7.6 data/core/select/rig/magic/target/input markers present "
+         "v0.7.4/v0.7.5/v0.7.6/v0.7.7 data/core/select/rig/magic/target/input markers present "
          "(manual/exported/cratesCleared/golden/automation, takeTableBox + magic automation "
          "primitives + exportTray + golden spots, rig takeTableBoxVisual/pourTrayToWindow/"
          "window target/crate-open/pour facts, drag hand carry/window aim/return, magic "
          "detector hint/state + box/wrapped/bare carrier models, detector target, "
          "onPrimaryUp/onPrimaryCancel, holdPour/holdUnwrap, setAnimationScale; v0.7.6 "
          "crate 2x2x2 slots/panels/lids + tray 72 + autoDepositHeldBare + handheld "
-         "detector carry API + #hud-detector + golden emissive Color/rim)",
-         "missing v0.7.4/v0.7.5/v0.7.6 markers: " + ", ".join(missing_surface))
+         "detector carry API + #hud-detector + golden emissive Color/rim; v0.7.7 "
+         "autoUnwrapStackPiece/autoPourBox heap unwrap + rig auto heap facts + "
+         "claimGoldenNow front-of-camera golden settlement)",
+         "missing v0.7.4/v0.7.5/v0.7.6/v0.7.7 markers: " + ", ".join(missing_surface))
 
     # docs/16 §6: the old mechanical automation visuals are gone; only tolerant
     # no-op compat stubs may keep legacy method names. Assert the mechanical
@@ -2437,12 +2478,35 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
     mark("static.v075_open_top_box", not missing_box,
          "table chocolate box is an open-top tray with contents below the lid",
          "missing open-top box markers: " + ", ".join(missing_box))
-    golden_markers = ("insideContainer", "presentation", "goldenRevealMs", "getGoldenState")
+    # docs/20 §3/§5 (v0.7.7): the revealed golden is presented IN FRONT of the
+    # camera (camera-space offset, mode "front") and auto-claimed into the
+    # settlement screen after timings.goldenViewMs (1500 ms) via
+    # GW.interaction.claimGoldenNow(); the old table safe-spot placement is gone.
+    golden_markers = ("insideContainer", "presentation", "goldenViewMs",
+                      'mode: "front"', "goldenFound", "claimGoldenNow",
+                      "GOLDEN_FRONT_OFFSET")
     missing_golden = [marker for marker in golden_markers if marker not in text]
-    mark("static.v075_golden_outside", not missing_golden,
-         "revealed golden wrapper is presented outside containers at the goldenSpot "
-         "(presentation/insideContainer + goldenRevealMs rise)",
-         "missing golden-presentation markers: " + ", ".join(missing_golden))
+    golden_view_ms = ((tuning or {}).get("timings") or {}).get("goldenViewMs") \
+        if isinstance(tuning, dict) else None
+    golden_view_ok = isinstance(golden_view_ms, (int, float)) and int(golden_view_ms) == 1500
+    mark("static.v077_golden_front", not missing_golden and golden_view_ok,
+         "v0.7.7 golden front view: presentation mode 'front', camera-space offset, "
+         "goldenViewMs=1500 auto-claim via GW.interaction.claimGoldenNow, "
+         "COPY.prompt.goldenFound settlement banner (no table safe spot)",
+         "missing golden front-view markers: " + ", ".join(missing_golden)
+         + ("" if golden_view_ok else f"; goldenViewMs={golden_view_ms!r} (expected 1500)"))
+    # docs/20 §2/§5 (v0.7.7): the auto line POURS the box into a real wrapped
+    # heap and unwraps from the heap; the old auto open-box display is removed.
+    heap_markers = ("autoUnwrapStackPiece", "autoPourBox", 'phase: "pour"',
+                    'phase: "unwrap"', "boxContentsVisible: false", "autoHeapCount")
+    missing_heap = [marker for marker in heap_markers if marker not in text]
+    stale_heap = [marker for marker in ("updateAutoUnwrapBox",) if marker in text]
+    mark("static.v077_auto_unwrap_heap", not missing_heap and not stale_heap,
+         "v0.7.7 invisible-player stage 2: core.autoUnwrapStackPiece + autoPourBox, "
+         "pour/unwrap job phases, rig auto heap facts, boxContentsVisible:false; "
+         "the old auto open-box display is gone",
+         "missing auto heap-unwrap markers: " + ", ".join(missing_heap)
+         + ("; stale auto open-box markers: " + ", ".join(stale_heap) if stale_heap else ""))
     polish_timings = (tuning or {}).get("timings") if isinstance(tuning, dict) else None
     rise_ms = (polish_timings or {}).get("goldenRevealMs")
     settle_ms = (polish_timings or {}).get("openCrateSettleMs")

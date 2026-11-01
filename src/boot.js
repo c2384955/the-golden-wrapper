@@ -20,6 +20,12 @@
   let animScaleUntil = 0;
   let lastAutoSaveAt = 0;
   let lastAutoPauseReason = "";
+  /* v0.7.7 (docs/20 §3): once the golden is manually unwrapped the rig presents
+   * it in front of the camera and the game auto-claims it into the settlement
+   * screen after goldenViewMs. The timer only advances while actually playing
+   * (pause/lock loss freeze it); an early left-click claim ends it immediately. */
+  const GOLDEN_VIEW_FALLBACK_MS = 1500;
+  let goldenView = { active: false, elapsed: 0, duration: GOLDEN_VIEW_FALLBACK_MS, done: false };
 
   function setText(id, value) {
     const node = $(id);
@@ -108,6 +114,7 @@
     saveAccumulator = 0;
     animScaleUntil = 0;
     lastAutoPauseReason = "";
+    goldenView = { active: false, elapsed: 0, duration: goldenViewDuration(), done: false };
     document.body.classList.remove("is-locked");
     if (GW.world && typeof GW.world.setAnimationScale === "function") GW.world.setAnimationScale(1);
     GW.world.reset(state);
@@ -135,6 +142,9 @@
     const canvas = $("game-canvas");
     GW.input.enterGame(canvas);
     state.lastSaveAt = performance.now();
+    /* v0.7.7 (docs/20 §3): a CONTINUE that saved a revealed golden resumes the
+     * in-front view and auto-settles instead of leaving the player stuck. */
+    if (goldenRevealedNow()) armGoldenView();
   }
 
   function saveNow() {
@@ -160,12 +170,66 @@
     return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
   }
 
+  function goldenViewDuration() {
+    const ms = Number(T.timings && T.timings.goldenViewMs);
+    return Number.isFinite(ms) && ms > 0 ? ms : GOLDEN_VIEW_FALLBACK_MS;
+  }
+
+  // v0.7.7 (docs/20 §3): the revealed golden lives in front of the camera; this
+  // is the world point the reveal glow / claim burst should use.
+  function frontOfCamera(distance) {
+    const cam = GW.world && GW.world.camera;
+    if (!cam || !cam.position || !cam.quaternion) return { x: 0, y: 1.5, z: 0 };
+    const d = Number.isFinite(distance) ? distance : 0.6;
+    try {
+      const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+      return { x: cam.position.x + dir.x * d, y: cam.position.y + dir.y * d, z: cam.position.z + dir.z * d };
+    } catch (error) {
+      return { x: cam.position.x, y: cam.position.y, z: cam.position.z };
+    }
+  }
+
+  function goldenRevealedNow() {
+    const golden = state && state.data ? state.data.golden : null;
+    return !!(golden && typeof golden === "object" && golden.state === "revealed");
+  }
+
+  function armGoldenView() {
+    goldenView = { active: true, elapsed: 0, duration: goldenViewDuration(), done: false };
+  }
+
+  function stopGoldenView() {
+    goldenView.active = false;
+    goldenView.done = true;
+  }
+
+  // Called once per playing frame; after the view window claim the golden so the
+  // gold flash + settlement screen play (docs/20 §3 "放到面前查看，金光一闪，结算画面").
+  function tickGoldenView(dtMs) {
+    if (!goldenView.active || goldenView.done || !state || state.ended) return;
+    goldenView.elapsed += Math.max(0, Number(dtMs) || 0);
+    if (goldenView.elapsed < goldenView.duration) return;
+    stopGoldenView();
+    if (GW.interaction && typeof GW.interaction.claimGoldenNow === "function") {
+      try {
+        if (GW.interaction.claimGoldenNow()) return;
+      } catch (error) { /* fall through to the core claim */ }
+    }
+    if (GW.core && typeof GW.core.claimGolden === "function") {
+      try { GW.core.claimGolden(state); } catch (error) { /* ended/claimed guard inside */ }
+      if (GW.world && GW.world.rig && typeof GW.world.rig.goldenBurst === "function") {
+        try { GW.world.rig.goldenBurst(frontOfCamera(0.55)); } catch (error) { /* cosmetic */ }
+      }
+    }
+  }
+
   function showEnd() {
     if (ended) return;
     ended = true;
     playing = false;
     paused = false;
     animScaleUntil = 0;
+    stopGoldenView();
     if (GW.interaction && typeof GW.interaction.onPause === "function") {
       try { GW.interaction.onPause(); } catch (error) { /* presentation only */ }
     }
@@ -217,6 +281,14 @@
         if (m && typeof m.setAutomation === "function") m.setAutomation(state);
         GW.hud.banner(COPY.detector.installed, 1800);
         saveNow();
+      } else if (event.type === "autoPourBox") {
+        /* v0.7.7 (docs/20 §2.3): the automation now pours its table box into a
+         * fixed wrapped heap (the manual pour animation), then unwraps from the
+         * heap. The core pour already committed the data; this only plays the
+         * "invisible player" pour visual. */
+        if (GW.world && GW.world.rig && typeof GW.world.rig.pourBox === "function") {
+          try { GW.world.rig.pourBox(event.slot); } catch (error) { /* presentation only */ }
+        }
       } else if (event.type === "sugarStart") {
         if (GW.world.fx && GW.world.fx.sugarFlash) GW.world.fx.sugarFlash();
         if (event.freeTaste) GW.hud.flash(COPY.prompt.eatFree.replace("+0.5", "+0.5"), 900);
@@ -229,17 +301,26 @@
         if (GW.world.rig && typeof GW.world.rig.spawnGolden === "function") {
           GW.world.rig.spawnGolden(state);
         }
-        const position = { x: event.x, y: event.y, z: event.z };
+        /* docs/20 §3: the revealed wrapper is presented in front of the camera;
+         * the reveal glow / claim burst use that front point, not a table spot. */
+        let front = null;
+        if (GW.world.rig && typeof GW.world.rig.getGoldenPosition === "function") {
+          try { front = GW.world.rig.getGoldenPosition(); } catch (error) { front = null; }
+        }
+        if (!front || !Number.isFinite(Number(front.x)) || !Number.isFinite(Number(front.z))) front = frontOfCamera(0.55);
         if (GW.world.fx && typeof GW.world.fx.goldenReveal === "function") {
-          GW.world.fx.goldenReveal(position);
+          GW.world.fx.goldenReveal({ x: Number(front.x), y: Number(front.y), z: Number(front.z) });
         }
         animScaleUntil = performance.now() + ((T.timings && T.timings.goldenSlowMs) || 700);
         if (GW.world && typeof GW.world.setAnimationScale === "function") {
           GW.world.setAnimationScale((T.timings && T.timings.goldenSlowScale) || 0.35);
         }
-        GW.hud.banner(COPY.prompt.goldenClose, 2200);
+        const banner = (COPY.prompt && (COPY.prompt.goldenFound || COPY.prompt.goldenRevealed)) || "THE GOLDEN WRAPPER";
+        GW.hud.banner(banner, 2200);
+        armGoldenView();
         saveNow();
       } else if (event.type === "goldenClaimed") {
+        stopGoldenView();
         showEnd();
       } else if (event.type === "autoPaused") {
         const reason = event.reason || "";
@@ -348,6 +429,7 @@
       GW.hud.update(state, GW.interaction.getPrompt(), events);
       if (GW.world.board && GW.world.board.update) GW.world.board.update(state);
       handleEvents(events);
+      tickGoldenView(dtMs);
       saveAccumulator += dtMs;
       if (saveAccumulator >= T.save.intervalMs) {
         saveAccumulator = 0;

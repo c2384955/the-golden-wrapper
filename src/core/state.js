@@ -28,6 +28,15 @@
  * from tuning (1.20 x 0.82 x 0.50) for the pile layout, save v6 is unchanged
  * and every earlier API keeps its semantics.
  *
+ * v0.7.7 (contract docs/20 §2.1/§2.3): the automatic line pours a normal closed
+ * table box into a real fixed wrapped heap (the manual pourBox primitive) and
+ * then unwraps that heap with autoUnwrapStackPiece(): the invisible-player flow
+ * no longer opens a box to show its 60 unwrapped chocolates. The new primitive
+ * is wrapped-only, refuses a goldenBit heap (only the player reveals the golden
+ * wrapper), reports the heap-top world point in its autoUnwrapPiece event and
+ * keeps the old accounting/conservation. The old box-based autoUnwrapPiece stays
+ * exported for tolerant readers/tests but the line does not call it.
+ *
  * Events emitted (for boot/rig/interaction/HUD; automation.js adds
  * autoPryDone/autoBoxPlaced/autoPaused/automationStarted and golden.js adds the
  * golden events):
@@ -1668,6 +1677,23 @@
     return null;
   }
 
+  // v0.7.7 (docs/20 §2.1): the heap unwrap writes BARE free stacks at the
+  // ORIGINAL table-box slot point. A box must never be placed on top of one;
+  // a free stack whose footprint overlaps the slot occupies it for placement.
+  function bareStackAtBoxSlot(data, slot) {
+    const box = BOX_SLOTS[slot];
+    if (!box) return false;
+    const stacks = stacksOf(data);
+    for (let index = 0; index < stacks.length; index += 1) {
+      const record = stacks[index];
+      if (!record || Number(record.slot) >= 0) continue;
+      const dx = Math.abs(finiteNumber(record.x, 1e9) - box.x);
+      const dz = Math.abs(finiteNumber(record.z, 1e9) - box.z);
+      if (dx <= BOX_FOOT_HALF_X + STACK_FOOT_HALF_X && dz <= BOX_FOOT_HALF_Z + STACK_FOOT_HALF_Z) return true;
+    }
+    return false;
+  }
+
   function freeSlot(stateOrData) {
     const data = asData(stateOrData);
     if (!data) return null;
@@ -1676,6 +1702,7 @@
     for (let slot = 0; slot < TABLE_SLOTS; slot += 1) {
       if (data.table[slot]) continue;
       if (fixedStackAtSlot(data, slot)) continue;
+      if (bareStackAtBoxSlot(data, slot)) continue;
       return slot;
     }
     return null;
@@ -1693,7 +1720,9 @@
     if (target < 0) return failure("slot");
     ensureTable(data);
     ensureStacks(data);
-    if (data.table[target] || fixedStackAtSlot(data, target)) return failure("occupied", { slot: target });
+    if (data.table[target] || fixedStackAtSlot(data, target) || bareStackAtBoxSlot(data, target)) {
+      return failure("occupied", { slot: target });
+    }
     if (trayOverlapsFootprint(data, BOX_SLOTS[target].x, BOX_SLOTS[target].z, BOX_FOOT_HALF_X, BOX_FOOT_HALF_Z)) {
       return failure("trayOverlap", { slot: target });
     }
@@ -1840,6 +1869,7 @@
       for (let slot = 0; slot < TABLE_SLOTS; slot += 1) {
         if (data.table[slot]) continue;
         if (fixedStackAtSlot(data, slot)) continue;
+        if (bareStackAtBoxSlot(data, slot)) continue;
         if (trayOverlapsFootprint(data, BOX_SLOTS[slot].x, BOX_SLOTS[slot].z, BOX_FOOT_HALF_X, BOX_FOOT_HALF_Z)) continue;
         target = slot;
         break;
@@ -1848,7 +1878,9 @@
     } else {
       target = slotIndexOf(slotArg);
       if (target < 0) return failure("noSlot", { slot: slotArg });
-      if (data.table[target] || fixedStackAtSlot(data, target)) return failure("occupied", { slot: target });
+      if (data.table[target] || fixedStackAtSlot(data, target) || bareStackAtBoxSlot(data, target)) {
+        return failure("occupied", { slot: target });
+      }
       if (trayOverlapsFootprint(data, BOX_SLOTS[target].x, BOX_SLOTS[target].z, BOX_FOOT_HALF_X, BOX_FOOT_HALF_Z)) {
         return failure("occupied", { slot: target });
       }
@@ -1920,6 +1952,172 @@
       if (trayCountOf(data) < TRAY_CAPACITY) return { kind: "tray" };
     }
     return null;
+  }
+
+  // --------------------------------------------------------------------- //
+  // v0.7.7 heap unwrap helpers (docs/20 §2.1/§2.3)                        //
+  // --------------------------------------------------------------------- //
+  // Output position: a fixed poured heap (slot 0..4) feeds a bare stack at the
+  // ORIGINAL table-box slot position; a free heap feeds its own position.
+  function stackOutputSpot(record) {
+    const slot = Math.floor(finiteNumber(record && record.slot, -1));
+    if (slot >= 0 && slot < TABLE_SLOTS) return { x: BOX_SLOTS[slot].x, z: BOX_SLOTS[slot].z, slot };
+    return {
+      x: finiteNumber(record && record.x, TRAY_HOME.x),
+      z: finiteNumber(record && record.z, TRAY_HOME.z),
+      slot: -1,
+    };
+  }
+
+  // World point of the heap top for the rig carrier (pile.js geometry: 3x2
+  // pieces per layer, one wrapped-chocolate height + 2 mm per layer above the
+  // table top, +0.03 pad as frozen in docs/20 §2.3).
+  const HEAP_PER_LAYER = Math.max(1, Math.floor(finiteNumber(HEAP_LAYERS[0], 6)));
+  const HEAP_PIECE_H = (() => {
+    const cfg = T.wrappedChocolate || {};
+    return Math.max(0.001, finiteNumber(cfg.h, 0.034));
+  })();
+  const HEAP_STEP_Y = HEAP_PIECE_H + 0.002;
+  const HEAP_TOP_PAD = 0.03;
+
+  function heapTopPosition(record) {
+    const count = Math.max(1, popcountBits(record && record.remaining));
+    const layers = Math.max(1, Math.ceil(count / HEAP_PER_LAYER));
+    return {
+      x: finiteNumber(record && record.x, TRAY_HOME.x),
+      y: TABLE_TOP_Y + layers * HEAP_STEP_Y + HEAP_TOP_PAD,
+      z: finiteNumber(record && record.z, TRAY_HOME.z),
+    };
+  }
+
+  // docs/20 §2.1 output priority: merge a bare free stack within MERGE_RADIUS ->
+  // new bare free stack at the output spot (free-stack count, table rect, tray
+  // and box-slot occupancy allowing) -> tray (unlocked + space) -> null.
+  function findStackOutputTarget(data, spot, fixedSlot) {
+    const x = spot.x;
+    const z = spot.z;
+    const stacks = stacksOf(data);
+    let best = -1;
+    let bestDistance = Infinity;
+    for (let index = 0; index < stacks.length; index += 1) {
+      const record = stacks[index];
+      if (record.slot >= 0) continue;
+      if (record.wrapped === true) continue;
+      if (popcountBits(record.remaining) >= STACK_CAPACITY) continue;
+      const distance = Math.hypot(record.x - x, record.z - z);
+      if (distance <= MERGE_RADIUS + 1e-9 && distance < bestDistance) {
+        best = index;
+        bestDistance = distance;
+      }
+    }
+    if (best >= 0) return { kind: "stack", stackId: best, existing: true };
+    // The poured box left its slot, but a player may have parked a closed box
+    // back there while the heap unwraps; keep that point clear in that case.
+    const slotOccupied = fixedSlot >= 0 && Array.isArray(data.table) && !!data.table[fixedSlot];
+    if (!slotOccupied && freeStackCount(data) < MAX_FREE_STACKS) {
+      let blocked = !spotInsideTable(x, z, STACK_INSET);
+      if (!blocked && trayOverlapsFootprint(data, x, z, STACK_FOOT_HALF_X, STACK_FOOT_HALF_Z)) blocked = true;
+      if (!blocked) {
+        for (const record of stacks) {
+          if (Math.hypot(record.x - x, record.z - z) <= MERGE_RADIUS) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (!blocked) return { kind: "stack", existing: false, x, z };
+    }
+    if (trayUnlocked(data)) {
+      ensureTrayForData(data);
+      if (trayCountOf(data) < TRAY_CAPACITY) return { kind: "tray" };
+    }
+    return null;
+  }
+
+  // v0.7.7 (docs/20 §2.1): unwrap ONE piece from a real wrapped heap (the
+  // automatic line poured a normal table box first). Wrapped-only; a goldenBit
+  // heap is refused because only the player's own manual unwrap may reveal the
+  // golden wrapper. Success commits the same transaction as the old box-based
+  // autoUnwrapPiece: +1 FOIL, +1 chocolatesUnwrapped, no manual counter change,
+  // totalChocolates conserved; a missing output target fails with ZERO mutation.
+  function autoUnwrapStackPiece(stateOrData, stackId) {
+    const state = asState(stateOrData);
+    const data = state.data;
+    if (!data) return failure("noState");
+    if (state.ended) return failure("ended");
+    ensureStacks(data);
+    const found = stackAt(data, stackId);
+    if (!found) return failure("stack", { stackId });
+    const record = found.stack;
+    if (record.wrapped !== true) return failure("notWrapped", { stackId: found.stackId });
+    const count = popcountBits(record.remaining);
+    if (count <= 0) return failure("empty", { stackId: found.stackId });
+    if (Number.isInteger(record.goldenBit)) return failure("golden", { stackId: found.stackId });
+    const spot = stackOutputSpot(record);
+    const destination = findStackOutputTarget(data, spot, spot.slot);
+    if (!destination) return failure("outputFull", { slot: spot.slot, stackId: found.stackId });
+    // Snapshot the heap top BEFORE the mutation: the event source for the rig.
+    const from = heapTopPosition(record);
+    let output;
+    if (destination.kind === "tray") {
+      ensureTrayForData(data);
+      data.tray.chocolates = trayCountOf(data) + 1;
+      output = { kind: "tray" };
+    } else if (destination.existing) {
+      const target = stacksOf(data)[destination.stackId];
+      const filled = freeBits(target.remaining, 1);
+      if (!filled) return failure("outputFull", { slot: spot.slot, stackId: found.stackId });
+      target.remaining = filled.remaining;
+      output = { kind: "stack", stackId: destination.stackId };
+    } else {
+      data.stacks.push({
+        slot: -1,
+        x: destination.x,
+        z: destination.z,
+        seed: nextSeed(state),
+        remaining: fullBitsText(1),
+        wrapped: false,
+        auto: true,
+      });
+      sortStacks(data);
+      output = { kind: "stack", stackId: stackIndexOfFree(data, destination.x, destination.z) };
+    }
+    const bits = topBits(record.remaining, 1);
+    record.remaining = writeHeapBit(record.remaining, bits[0], false);
+    const remaining = count - 1;
+    const emptied = remaining <= 0;
+    if (emptied) {
+      data.stacks.splice(found.stackId, 1);
+      // Keep the reported output address stable across the splice.
+      if (typeof output.stackId === "number" && output.stackId > found.stackId) output.stackId -= 1;
+    }
+    data.foil += 1;
+    data.chocolatesUnwrapped += 1;
+    markStarted(data);
+    // docs/20 §2.1: NO onUnwrapHeld hook here — the golden wrapper is only ever
+    // revealed by the player's own manual unwrap.
+    emit(state, {
+      type: "autoUnwrapPiece",
+      slot: spot.slot,
+      stackId: found.stackId,
+      from,
+      remaining,
+      output,
+      foil: 1,
+      completed: emptied,
+    });
+    const completedChallenges = evaluate(state);
+    return {
+      ok: true,
+      stackId: found.stackId,
+      slot: spot.slot,
+      remaining,
+      output,
+      foil: 1,
+      emptied,
+      totalFoil: data.foil,
+      completedChallenges,
+    };
   }
 
   function autoUnwrapPiece(stateOrData, slot) {
@@ -2760,6 +2958,7 @@
   GW.core.takeTableBox = takeTableBox;
   GW.core.autoTakeBoxToTable = autoTakeBoxToTable;
   GW.core.autoUnwrapPiece = autoUnwrapPiece;
+  GW.core.autoUnwrapStackPiece = autoUnwrapStackPiece;
   GW.core.autoExportPiece = autoExportPiece;
   GW.core.exportTray = exportTray;
   GW.core.boxesRemainingInWorld = boxesRemainingInWorld;
@@ -2850,6 +3049,7 @@
     takeTableBox,
     autoTakeBoxToTable,
     autoUnwrapPiece,
+    autoUnwrapStackPiece,
     autoExportPiece,
     exportTray,
     boxesRemainingInWorld,

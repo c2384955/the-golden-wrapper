@@ -1,6 +1,6 @@
 # Prompt Log — The Golden Wrapper
 
-版本：v0.7.5 视觉/交互相位完成 · 2026-11-01 · 手工修改/真人测试待办
+版本：v0.7.7 自动线倒箱→堆上拆糖 + 金券面前查看→结算完成 · 2026-11-01 · 手工修改/真人测试待办
 
 作业要求：至少 **8 条** prompt，含至少 **2 次**改进示例。评分表 Excellent 档要求 **3+ 次迭代**，所以我们按 **10–12 条、3 条迭代（R1–R3）** 准备，另记 **≥2 条手工修改（M1–M2）**。
 
@@ -66,8 +66,13 @@
 | 41 | 分工/实施 | 11-01 | DeepSeek Harness Lead → core-rules / world-rig / world-scene / interaction-dev / qa-dev | 六个共享任务 task-1..task-6（完整 description 在 task board；均指向 docs/19）：tuning/state 容量与 autoDepositHeldBare；pile 真实 2×2×2/完整开箱框架/前板盖/托盘 72/金券；magic 手持探测器；interaction 拿起放下/HUD/自动进托盘；QA 更新 scene_probe/interaction/e2e。写作用域不重叠、组员不 commit/不写 game/docs。 | 五个 teammate 真实交付；中途发现并修复：crate-box 取箱 `count > boxIndex` 破坏后方槽（select/interaction presence API）；**自定义 quad winding 反向（418 三角形）**——软件渲染不剔除所以此前漏检，qa-dev 用真实 three FrontSide 复现；detector 手持姿态按 NDC 从 (0.34,−0.30,−0.62) 调到 (0.28,−0.12,−0.73) 使完整表盘入画。 | 接受组员交付与两处 Lead 集成修正（桌面 putDetectorDown 提示、24→72 兜底注释）；不把 probe 当浏览器验收。 | 全量门禁 + 平衡 + 文档 + 检查点。 |
 | 42 | 测试/平衡 | 11-01 | DeepSeek Harness Lead（无浏览器） | 用户要求"详细调试、逐项对齐、真实验证、不伪造"；本轮不启动浏览器。 | Lead 独立复跑最终 build（`2f32f94c…`，1,502,397 B）：check_copy OK；core **655/0**（27）；select **163/0**（9）；automation **339/0**（13）；interaction **300/300（25）**；scene_probe **728/728（26）**；e2e static **49/0/0**；`node --check`/`py_compile` 干净。balance 1000×3 REAL：normal p50 4:24.5/p95 4:25.9、slow 5:50.3/5:52.5、fast 3:30.7/3:31.6、100%、全清 2.90–2.94 h；band 在下界模型 PASS（fast 余量 0.68 s），但**不是真人**。 | 接受门禁/平衡数据；不把下界当真人 band 证明；不声称浏览器/人工项。 | 保存检查点 v0.7.6-checkpoint；用户手动验收。 |
 | 43 | 检查点/下一轮 | 11-01 | 用户 → DeepSeek Harness Lead | 用户在 v0.7.6 任务中要求"v0.7.6 完成后保存阶段性检查点；不宣布最终完成、不打 release tag。" | Lead 提交 v0.7.6 源码/工具/构建/文档并保存 annotated **`v0.7.6-checkpoint`**（非 release/acceptance）；Chrome/Edge 验收、真人 5 局、教室 fps、M4、M1/M2 手工修改继续留白。 | 接受"阶段检查点、不最终验收"；不伪造未做项。 | 用户手动打开 build 验收；通过后再决定 release tag。 |
+| 44 | 需求变更 | 11-01 | 用户 → DeepSeek Harness Lead | "优化一下自动化从箱子里拆巧克力时，能透视箱子看见未拆封巧克力的问题。另外金券从哪里开出来就放在哪里，自动化开出来就放在巧克力堆上面，手动开出来就做个动画放到桌上。" | Lead 只读复现两个问题：自动线阶段 2 的 `updateAutoUnwrapBox` 会开盖 1.16 rad 并 `setBoxContents(60)` 展示箱内未拆封巧克力（用户“透视”）；金券揭示后 rig 固定放桌面安全点、需准星点击。追问 3 个可执行选择（自动箱透视怎么改/自动金券规则/手动金券落点）。 | 不启动浏览器、不改冻结成本；先确认行为再实现。 | 用户回答后冻结 docs/20。 |
+| 45 | 需求确认/决策 | 11-01 | 用户 → DeepSeek Harness Lead | 自动箱透视："直接像手动操作一样自动倒出巧克力堆，然后从堆上拿巧克力拆开，播放拆的动画。类似于一个隐身的玩家，但站在桌子上。"；自动金券：选"保持暂停保护，只改手动金券动画"；手动金券："那就改成手动拆出来，放到面前查看，金光一闪，结算画面。反正必定是手动拆除来，加上这些动画。" | Lead 冻结 [docs/20](20-v0.7.7-contract.md)：① 阶段 2 = `core.pourBox` 倒箱成真实 wrapped 堆（手动倒箱动画）→ 新 `autoUnwrapStackPiece` 从堆顶逐块拆（拆糖动画），自动箱不再开盖展示箱内存货；② 金券保持遇金暂停/手动拆，拆出后 rig 相机空间面前查看、boot `goldenViewMs=1500` 自动 claim → 金光闪 → 结算；save v6 不变。 | 接受用户 2 点 + 3 个回答；不启动浏览器、不 tag release；金券保护不变。 | 建 docs/20，分配 task-7..task-11。 |
+| 46 | 分工/实施 | 11-01 | DeepSeek Harness Lead → core-rules / world-rig / world-scene / interaction-dev / qa-dev | 五个共享任务 task-7..task-11（description 在 task board；指向 docs/20）：core 新原语+阶段 2 状态机+tests/balance；rig 去掉自动开箱展示+金券面前查看；magic 拆堆载体/环境载体；interaction claimGoldenNow/快照；QA scene_probe/interaction/e2e。写作用域不重叠、组员不 commit/不写 game/docs。 | 五个 teammate 真实交付；Lead 集成时额外修：① 新裸输出堆在原箱位可能与箱重叠 → `freeSlot`/`placeBox`/`autoTakeBoxToTable` 加裸堆占位判定；② 自动 job 的 stackId 数组索引会被玩家增删堆移位 → unwrap 每 tick 按 slot 重解析；③ pile.js 一个 v0.7.6 潜在 `heldChocoMesh` 未声明崩溃。 | 接受组员交付与 3 处集成修正；不把 probe/soft_render 当浏览器验收。 | 全量门禁 + 平衡 + 文档 + 检查点。 |
+| 47 | 测试/平衡 | 11-01 | DeepSeek Harness Lead（无浏览器） | 用户要求真实验证、不伪造；本轮不启动浏览器。 | Lead 独立复跑最终 build（`373fd085…`，1,533,285 B）：check_copy OK；core **685/0**（28）；select **163/0**（9）；automation **369/0**（13）；interaction **335/335（25）**；scene_probe **837/837（26）**；e2e static **51/0/0**；`node --check`/`py_compile` 干净。balance 1000×3 REAL：normal p50 4:25.2/p95 4:26.6、slow 5:50.0/5:52.2、fast 3:32.0/3:32.9、100%、全清 3.06–3.10 h；band 下界 PASS（fast 余量 2.0 s），**不是真人**。soft_render 新增 auto-pour/auto-heap/golden-front 审查帧。 | 接受门禁/平衡数据；不把下界当真人 band 证明；不声称浏览器/人工项。 | 保存检查点 v0.7.7-checkpoint；用户手动验收。 |
+| 48 | 检查点 | 11-01 | DeepSeek Harness Lead | 本轮用户要求的两点优化完成后，按既定流程提交并保存阶段性检查点（不宣称最终完成、不打 release tag）。 | Lead 提交 v0.7.7 源码/工具/构建/文档并保存 annotated **`v0.7.7-checkpoint`**（非 release/acceptance）；Chrome/Edge 验收、真人 5 局、教室 fps、M4、M1/M2 手工修改继续留白。 | 接受"阶段检查点、不最终验收"；不伪造未做项。 | 用户手动打开 build 验收；通过后再决定 release tag。 |
 
-**v0.7.6 状态说明**：第 40–43 条为本轮真实记录；最终 build 1,502,397 B / `2f32f94c…`；浏览器无关门禁全绿；balance 下界 1000×3 PASS（normal 4:24.5、fast 3:30.7，fast 余量 0.68 s，**非真人 5 局**）；**Chrome/Edge 运行验收 HELD**，M1/M2 手工修改仍未发生（保持"待用户手改"）。检查点 tag `v0.7.6-checkpoint`（非 release/acceptance）。
+**v0.7.7 状态说明**：第 44–48 条为本轮真实记录；最终 build 1,533,285 B / `373fd085…`；浏览器无关门禁全绿（core 685/0、select 163/0、automation 369/0、interaction 335/335、scene_probe 837/837、e2e static 51/0/0、check_copy OK）；balance 下界 1000×3 PASS（normal 4:25.2、fast 3:32.0，fast 余量 2.0 s，**非真人 5 局**）；**Chrome/Edge 运行验收 HELD**，M1/M2 手工修改仍未发生（保持"待用户手改"）。检查点 tag `v0.7.7-checkpoint`（非 release/acceptance）。
 
 阶段取值建议：`垂直切片` / `交互` / `手感` / `数值` / `内容` / `修复` / `测试` / `需求变更` / `需求确认` / `设计/决策` / `诊断` / `分工`。
 
@@ -83,6 +88,8 @@
 | 20 + 23 | R4（v0.7，用户已要求停止排查） | 直接按猜测改鼠标/直接调灵敏度：M3 使用默认 pointer lock + `ignoreNextMove`，未验证 Windows 鼠标加速与首事件尖峰，用户环境仍报“闪烁/受限”。 | 先做 headed Chrome/Edge + Win32 物理输入复现；改为单一 canvas、raw `unadjustedMovement` 优先、raw 灵敏度、400ms 忽略 + settle + 启动视角预算 + 尖峰/噪声过滤、CSS 隐藏光标、瞬态失败 CLICK TO LOOK 重试、Q/E/R/F 仅真实失败；用户已明确“不用继续排查这个”，只保留工程加固与“不主动移动/夹取光标”的静态守卫。 | 本机 headed 数据：raw 40→40、默认 40→106；首尖峰 410；曾见 22 个小事件/334° 锁定后跳变；Chrome/Edge 锁 canvas/隐藏光标；用户可视症状未复现；不声称修复；`check_copy` 12 cursor-control guards PASS。 |
 | 40 + 42 | R5（v0.7.6 winding） | 软件审查渲染不做背面剔除，v0.7.5 的 crate/桌箱/内衬自定义面在 PNG 里“看起来正常”，但真实浏览器 FrontSide 会剔除所有反向 winding 的外表面；此前只按 6 面法线/包围盒断言，漏检。 | 用真实 three r158 以三角形叉积·法线 > 0 + 从外侧的 raycast 正面命中做严格断言；发现 `addQuad` 三角形顺序与法线反向 → 改为 `[a,c,b,a,d,c]`（418 三角形），并在 `scene_probe` 永久断言；明确“软件渲染不能证明 winding”。 | 修复后 openShell 132/132、crateBoxProp 120/120、crateTrim 96/96、tableBoxTray 60/60、tableBoxLiner 10/10 全部 CCW；外侧 raycast 命中近面；这正是用户“少面/透视”根因。 |
 | 40 + 42 | R6（v0.7.6 手持姿态） | 第一版 detector 手持偏移 (0.34,−0.30,−0.62) 在 fov 70/16:9 下把表盘中心压在画面底边，只有上半可见；NDC 全模型检查还发现底部越界 0.206 NDC。 | 用 soft_render 渲染 + scene_probe 的 NDC 投影反复校准：先抬到 −0.12，再移到 (0.28,−0.12,−0.73)（0.793 m），完整 bezel/dial/needle 入画且仍在右下；QA 增加“完整模型在画面内 + 表盘法线对相机 + 指针与 HUD 箭头一致”断言。 | 手持探测器完整可见、指针实时指向；`detector_hand` 73/73 通过。 |
+| 44 + 47 | R7（v0.7.7 自动箱透视） | v0.7.6 阶段 2 的自动箱视觉会开盖并展示箱内 60 块未拆封巧克力，用户描述为“能透视箱子看见未拆封巧克力”。 | 改为“隐身玩家”数据流：先 `core.pourBox` 倒成真实堆（复用手动倒箱动画），再从堆顶逐块 `autoUnwrapStackPiece`（拆糖动画）；自动箱在倒箱前保持闭合、`chocoMesh.visible=false`；QA 断言任何 auto 阶段箱内容不可见、堆是真实 wrapped 数据、带金箱/堆永不倒/拆。 | scene_probe `auto_unwrap_heap` 48 checks、automation 369/0、core 685/0；soft_render auto-pour/auto-heap 审查帧显示倒糖成堆/从堆顶拿糖，无箱内透视。 |
+| 45 + 47 | R8（v0.7.7 金券结算） | 旧流程把金券放桌面安全点、要求准星瞄准左键夺取；用户要求“手动拆出来，放到面前查看，金光一闪，结算画面”。 | 金券保持手动揭示；rig 相机空间面前查看（380 ms 升起/跟随视角），boot `goldenViewMs=1500` 到点自动 `claimGolden` → 金光闪 → showEnd；查看期间左键可提前结算；CONTINUE 恢复；QA 断言 presentation.mode="front"、≤0.8 m、朝向相机、自动 claim 恰一次、不再有桌面安全点。 | scene_probe golden_model 58 checks、interaction 335/335、e2e static 51/0/0；soft_render golden-front 审查帧金券明亮居中。 |
 
 ## 3. 手工修改记录（必须 ≥ 2 条）
 
@@ -93,8 +100,8 @@
 
 ## 4. 提交前自检
 
-- [x] 主表 ≥ 8 条（当前 43 条；v0.7.4 条目 32–34、v0.7.5 条目 35–39、v0.7.6 条目 40–43 为真实记录）
-- [x] 迭代记录 ≥ 3 条（R1–R6；R4 为用户环境未验证的工程迭代，R5 为 winding 根因迭代，R6 为手持姿态迭代）
+- [x] 主表 ≥ 8 条（当前 48 条；v0.7.4 条目 32–34、v0.7.5 条目 35–39、v0.7.6 条目 40–43、v0.7.7 条目 44–48 为真实记录）
+- [x] 迭代记录 ≥ 3 条（R1–R8；R4 为用户环境未验证的工程迭代，R5 为 winding 根因迭代，R6 为手持姿态迭代，R7 为自动箱透视迭代，R8 为金券结算迭代）
 - [ ] 手工修改 ≥ 2 条（M1–M2）——**待用户亲手做**，当前未完成
 - [x] 所有 prompt 均为原文，没有事后补写（节选处标注原文节选/任务板 description 引用）
-- [x] 与最终代码对得上（v0.7.6：真实 2×2×2/开箱/托盘 72/手持探测器/明亮金券；build `2f32f94c…`；检查点 `v0.7.6-checkpoint`；浏览器验收 HELD）
+- [x] 与最终代码对得上（v0.7.7：自动线倒箱→堆上拆糖/金券面前查看→金光→结算；build `373fd085…`；检查点 `v0.7.7-checkpoint`；浏览器验收 HELD）

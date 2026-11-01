@@ -1,21 +1,24 @@
-/* OWNER: world-scene — v0.7.5 magic automation visuals + fixed foil detector.
+/* OWNER: world-scene — v0.7.7 magic automation visuals + fixed foil detector.
  *
  * docs/17 §8 polish: all magic is refined light motes carrying readable
  * models (no hand props, no mechanical arms):
  *   stage 1  mini chocolate-box carrier hovers at the reserved crate, then
  *            arcs to the table slot on autoBoxPlaced;
- *   stage 2  carrier lifts a wrapped chocolate out of the open table box,
- *            peels the wrapper away (foil scraps + warm sparks), and flies the
- *            bare chocolate to the output stack / tray;
+ *   stage 2  v0.7.7 "invisible player" line (docs/20 §2.3): the table box is
+ *            POURED into a real fixed wrapped heap by the rig (autoPourBox ->
+ *            rig.pourBox) and the carrier then lifts ONE wrapped chocolate from
+ *            the heap top (event.from), hovers, peels the wrapper away (foil
+ *            scraps + warm sparks) and flies the bare chocolate to the output
+ *            stack / tray. No box contents are exposed by magic;
  *   stage 3  bare-chocolate carrier flies from stack/tray to the iron window
  *            mouth and vanishes into the hatch.
  * Stage 2 and 3 run concurrently on a small carrier pool.
  *
- * v0.7.6 (docs/19 §5.3): the SAME foil-detector group is now hand-held. On the
+ * v0.7.6 (docs/19 §5.3): the SAME foil-detector group is hand-held. On the
  * table it keeps the frozen brass/glass/Canvas-dial prop at (2.65, 0.15) with
  * exactly ONE raycast target (invisible proxy, userData.type="detector");
  * setDetectorCarry(state, true) reuses that group as a held prop in the lower
- * right of the view (camera-space (0.34,-0.30,-0.62), dial facing the camera,
+ * right of the view (camera-space (0.28,-0.12,-0.73), dial facing the camera,
  * screen-relative needle from the core golden hint), hides the table proxy and
  * removes it from getInteractables(); stowing eases it back in 220 ms and
  * restores the proxy. No duplicate model, no extra draw call, no save fields.
@@ -24,6 +27,9 @@
  * getInteractables / getDetectorHint / getDetectorState / setAutomation /
  * onNodeBought / setActionTimeScale / isInitialized / isBuilt / NODES.
  * v0.7.6 additions: setDetectorCarry(state, carried) / isDetectorCarried().
+ * v0.7.7: getState() gains stage2 facts (jobPhase/jobStackId/
+ * autoCarrierSource/carrierFrom) for scene_probe; the stage-2 carrier source
+ * is event.from (heap top) with a fixed-stack fallback.
  */
 (() => {
   const GW = window.GW;
@@ -78,6 +84,20 @@
   const CARRY_MS = num(TIMINGS.detectorCarryMs, 240);
   const STOW_MS = num(TIMINGS.detectorStowMs, 220);
   const IDENTITY_QUAT = { x: 0, y: 0, z: 0, w: 1 };
+  /* v0.7.7 (docs/20 §2.3): stage 2 no longer opens the table box contents.
+   * The core pours the box into a REAL fixed wrapped heap and the carrier lifts
+   * one piece from the heap top. event.from (heap top world point) is the
+   * authoritative source; the fallback re-derives the heap top from the data
+   * stack (slot match + wrapped) using pile.js' heap pitch (WRAP.h + 0.002,
+   * 3x2 per layer) so the magic never depends on the hidden box contents. */
+  const HEAP_GRID_X = Math.max(1, Math.floor(num(TUNING.pile && TUNING.pile.grid && TUNING.pile.grid[0], 3)));
+  const HEAP_GRID_Z = Math.max(1, Math.floor(num(TUNING.pile && TUNING.pile.grid && TUNING.pile.grid[1], 2)));
+  const HEAP_PER_LAYER = HEAP_GRID_X * HEAP_GRID_Z;
+  const HEAP_STEP_Y = WRAP.h + 0.002; /* matches pile.js HEAP_STEP_Y */
+  const HEAP_TOP_EPS = 0.03; /* pile.js stackHeight() adds 0.03 above the last layer */
+  const STAGE2_HOVER_LIFT = 0.12; /* carrier hover above the heap top */
+  const STAGE2_AMBIENT_LIFT = 0.4; /* ambient stage-2 carrier above the heap */
+  const STAGE2_BOX_HOVER_LIFT = 0.42; /* ambient stage-2 carrier above the box slot */
 
   const M = {
     built: false, scene: null, elapsed: 0,
@@ -88,6 +108,8 @@
     boxCarrier: null, cocoaCarriers: [], sparks: [], sparkSerial: 0,
     stackCache: Object.create(null), counts: { motes: 0, trails: 0 },
     lastInfo: null,
+    /* v0.7.7 QA facts for the stage-2 heap workflow (never saved). */
+    stage2Facts: { phase: "", stackId: null, slot: null, source: "", heap: null, lastFrom: null, lastTo: null, lastSource: "", ambient: null },
     detector: {
       group: null, proxy: null, glassMesh: null, dialMesh: null, needlePivot: null, dialQuat: null, dialQuatInv: null,
       needleMesh: null, needleMaterial: null, needleAngle: 0, needleScreenAngle: 0,
@@ -277,17 +299,107 @@
     }
     return count;
   }
+  /* -------------------- v0.7.7 stage-2 heap geometry ------------------------- */
+  /* The fixed wrapped heap is a REAL data stack (core pourBox writes it); magic
+   * only reads its x/z and derives a visual height from the remaining bits so
+   * the carrier starts at the heap top. pile.js floors the pieces on the table
+   * top at WRAP.h/2, then HEAP_STEP_Y per layer with HEAP_PER_LAYER per layer. */
+  function heapLayerCount(count) {
+    const clamped = clamp(Math.floor(num(count, 0)), 1, 60);
+    return Math.max(1, Math.ceil(clamped / HEAP_PER_LAYER));
+  }
+  function heapHeightOf(count) {
+    return heapLayerCount(count) * HEAP_STEP_Y + HEAP_TOP_EPS;
+  }
+  function heapTopYOf(count) {
+    /* docs/20 §2.3: heap-top world point = stack position + layer height + 0.03;
+     * identical to core.state heapTopPosition(), so a missing event.from still
+     * yields the same source the core would report. */
+    return tableTop() + heapHeightOf(count);
+  }
+  /* Resolve the fixed wrapped stack for a stage-2 job: explicit stackId first,
+   * then the wrapped stack whose slot matches the job/box slot. Never touches a
+   * golden stack (docs/20 §3 protection: only the player unwraps those). */
+  function fixedWrappedStack(state, slot, stackId) {
+    const data = dataOf(state) || {};
+    const stacks = Array.isArray(data.stacks) ? data.stacks : [];
+    const wantedSlot = Number.isInteger(slot) ? slot : null;
+    let index = Number.isInteger(stackId) && stackId >= 0 && stackId < stacks.length ? stackId : -1;
+    let stack = index >= 0 ? stacks[index] : null;
+    if (!stack || stack.wrapped !== true || Number.isInteger(stack.goldenBit)) {
+      stack = null;
+      index = -1;
+      for (let i = 0; i < stacks.length; i += 1) {
+        const entry = stacks[i];
+        if (!entry || entry.wrapped !== true || Number.isInteger(entry.goldenBit)) continue;
+        if (wantedSlot !== null && entry.slot !== wantedSlot) continue;
+        stack = entry;
+        index = i;
+        break;
+      }
+    }
+    if (!stack) return null;
+    const count = popcountOf(stack.remaining) || Math.max(0, Math.floor(num(stack.count, 0)));
+    const height = heapHeightOf(count);
+    return {
+      stackId: index,
+      slot: Number.isInteger(stack.slot) ? stack.slot : wantedSlot,
+      x: num(stack.x, 0),
+      z: num(stack.z, 0),
+      y: tableTop(),
+      count,
+      layers: heapLayerCount(count),
+      height,
+      topY: heapTopYOf(count),
+      hoverY: heapTopYOf(count) + STAGE2_HOVER_LIFT,
+      ambientY: tableTop() + height + STAGE2_AMBIENT_LIFT,
+      wrapped: true,
+      auto: stack.auto === true,
+    };
+  }
+  /* Source point for one unwrap piece: core supplies event.from = heap top
+   * world point (docs/20 §2.3); fall back to the derived heap top, then to the
+   * v0.7.6 tolerant "out of the table box" source. */
+  function stage2PieceSource(state, event) {
+    const record = isObject(event) ? event : {};
+    const slot = Number.isInteger(record.slot) ? record.slot : null;
+    const stackId = Number.isInteger(record.stackId) ? record.stackId : null;
+    const heap = fixedWrappedStack(state, slot, stackId);
+    const supplied = isObject(record.from) ? record.from : null;
+    if (supplied && Number.isFinite(Number(supplied.x)) && Number.isFinite(Number(supplied.z))) {
+      return {
+        kind: "heap",
+        stackId: heap ? heap.stackId : stackId,
+        heap,
+        from: {
+          x: Number(supplied.x),
+          y: num(supplied.y, heap ? heap.topY : tableTop() + HEAP_TOP_EPS),
+          z: Number(supplied.z),
+        },
+      };
+    }
+    if (heap) return { kind: "heap", stackId: heap.stackId, heap, from: { x: heap.x, y: heap.topY, z: heap.z } };
+    /* v0.7.6 tolerant fallback: old box-relative piece source. */
+    const box = slotPosition(slot === null ? 0 : slot);
+    return { kind: "box", stackId: null, heap: null, from: { x: box.x, y: box.y + 0.14, z: box.z } };
+  }
+
   function automationInfo(state) {
     const data = dataOf(state) || {};
     const automation = isObject(data.automation) ? data.automation : {};
     const reservations = Array.isArray(automation.reservations) ? automation.reservations : [];
     const jobs = Array.isArray(automation.jobs) ? automation.jobs : [];
     const reserved = reservations.find((entry) => isObject(entry) && entry.kind === "crate" && Number.isInteger(entry.crate)) || null;
-    const job = jobs.find((entry) => isObject(entry) && Number(entry.stage) === 2 && Number.isInteger(entry.slot)) || null;
+    const persistedJob = jobs.find((entry) => isObject(entry) && Number(entry.stage) === 2 && Number.isInteger(entry.slot)) || null;
     let status = null;
     if (GW.core && GW.core.automation && typeof GW.core.automation.status === "function") {
       try { status = GW.core.automation.status(state); } catch (error) { status = null; }
     }
+    const statusJob = status && isObject(status.job) ? status.job : null;
+    /* v0.7.7 job shape {stage:2,slot,phase:"pour"|"unwrap",stackId,waitMs};
+     * v0.7.6 {stage:2,slot} is tolerated (phase inferred from the data stack). */
+    const job = statusJob || persistedJob || null;
+    const jobSlot = job && Number.isInteger(job.slot) ? job.slot : null;
     const stacks = Array.isArray(data.stacks) ? data.stacks : [];
     for (let index = 0; index < stacks.length; index += 1) {
       const stack = stacks[index];
@@ -298,10 +410,42 @@
       if (!stack || stack.wrapped === true || Number.isInteger(stack.goldenBit)) continue;
       if (popcountOf(stack.remaining) > 0) { bareStack = stack; break; }
     }
+    const jobStackId = job && Number.isInteger(job.stackId) ? job.stackId : null;
+    const heap = jobSlot !== null ? fixedWrappedStack(state, jobSlot, jobStackId) : null;
+    let phase = job && typeof job.phase === "string" ? job.phase : "";
+    if (!phase && persistedJob && typeof persistedJob.phase === "string") phase = persistedJob.phase;
+    if (!phase) phase = heap ? "unwrap" : jobSlot !== null ? "pour" : "";
+    let source = "";
+    let carrierSource = null;
+    if (phase === "unwrap" && heap) {
+      source = "heap";
+      carrierSource = { kind: "heap", stackId: heap.stackId, x: heap.x, y: heap.topY, z: heap.z };
+    } else if (phase === "pour" && jobSlot !== null) {
+      const box = slotPosition(jobSlot);
+      source = "box";
+      carrierSource = { kind: "box", slot: jobSlot, x: box.x, y: box.y + STAGE2_BOX_HOVER_LIFT, z: box.z };
+    }
+    const ambientTarget = source === "heap"
+      ? { kind: "heap", stackId: heap.stackId, x: heap.x, y: heap.ambientY, z: heap.z }
+      : source === "box" && jobSlot !== null
+        ? { kind: "box", slot: jobSlot, x: carrierSource.x, y: carrierSource.y, z: carrierSource.z }
+        : null;
+    M.stage2Facts.phase = phase;
+    M.stage2Facts.stackId = heap ? heap.stackId : jobStackId;
+    M.stage2Facts.slot = jobSlot;
+    M.stage2Facts.source = source;
+    M.stage2Facts.heap = heap;
     return {
       reservedCrate: reserved ? reserved.crate : null,
       reservedSlot: reserved && Number.isInteger(reserved.slot) ? reserved.slot : null,
-      jobSlot: job ? job.slot : null,
+      jobSlot,
+      job,
+      jobPhase: phase,
+      jobStackId: heap ? heap.stackId : jobStackId,
+      jobStack: heap,
+      autoCarrierSource: source,
+      carrierSource,
+      ambientTarget,
       bareStack, status,
       paused: !!(status && status.paused) || !!(isObject(data.golden) && data.golden.state === "revealed"),
     };
@@ -692,14 +836,25 @@
       return;
     }
     if (type === "autoUnwrapPiece") {
-      const box = slotPosition(event.slot);
-      const hover = { x: box.x, y: box.y + 0.4, z: box.z };
+      /* v0.7.7 (docs/20 §2.3): lift from the poured heap top, hover, peel, then
+       * fly the bare chocolate to the output stack/tray. event.from is the
+       * authoritative heap-top world point supplied by core. */
+      const subject = stage2PieceSource(state, event);
+      const hover = { x: subject.from.x, y: subject.from.y + STAGE2_HOVER_LIFT, z: subject.from.z };
+      const to = outputPosition(event.output, event.slot, state);
       carrierBeat(allocateCocoaCarrier(), {
         kind: "unwrap", stage: 2, t: 0, dur: UNWRAP_DUR,
-        from: { x: box.x, y: box.y + 0.14, z: box.z }, hover,
-        to: outputPosition(event.output, event.slot, state), slot: event.slot,
+        from: subject.from, hover, to,
+        slot: Number.isInteger(event.slot) ? event.slot : null,
+        stackId: subject.stackId,
+        source: subject.kind,
       });
       spawnSparks("foil", hover, 8, 0xe8f0fb, 0.3);
+      M.stage2Facts.lastFrom = { x: subject.from.x, y: subject.from.y, z: subject.from.z };
+      M.stage2Facts.lastTo = { x: num(to.x, 0), y: num(to.y, 0), z: num(to.z, 0) };
+      M.stage2Facts.lastSource = subject.kind;
+      M.stage2Facts.lastStackId = subject.stackId;
+      M.stage2Facts.lastSlot = Number.isInteger(event.slot) ? event.slot : null;
       return;
     }
     if (type === "autoExportPiece") {
@@ -863,9 +1018,29 @@
     if (allow2 && !ambient2 && countStage(2) === 0) ambient2 = claimAmbient("stage2", "wrapped");
     if (allow3 && !ambient3 && countStage(3) === 0) ambient3 = claimAmbient("stage3", "bare");
     if (ambient2) {
-      const box = slotPosition(info.jobSlot);
-      hoverAmbient(ambient2, box.x, box.y + 0.42, box.z);
-      ambient2.wrapped.rotation.y += 0.01;
+      /* v0.7.7: pour phase hovers above the table box slot, unwrap phase above
+       * the fixed wrapped heap (docs/20 §2.3); tolerant box fallback. */
+      let target = info.ambientTarget || null;
+      if (!target && Number.isInteger(info.jobSlot)) {
+        const box = slotPosition(info.jobSlot);
+        target = { kind: "box", slot: info.jobSlot, x: box.x, y: box.y + STAGE2_BOX_HOVER_LIFT, z: box.z };
+      }
+      if (target) {
+        hoverAmbient(ambient2, num(target.x, 0), num(target.y, tableTop() + STAGE2_BOX_HOVER_LIFT), num(target.z, 0));
+        ambient2.wrapped.rotation.y += 0.01;
+        M.stage2Facts.ambient = {
+          kind: target.kind || "box",
+          stackId: Number.isInteger(target.stackId) ? target.stackId : null,
+          slot: Number.isInteger(target.slot) ? target.slot : null,
+          target: { x: num(target.x, 0), y: num(target.y, 0), z: num(target.z, 0) },
+          position: { x: ambient2.group.position.x, y: ambient2.group.position.y, z: ambient2.group.position.z },
+        };
+      } else {
+        hideCarrier(ambient2);
+        M.stage2Facts.ambient = null;
+      }
+    } else {
+      M.stage2Facts.ambient = null;
     }
     if (ambient3) hoverAmbient(ambient3, Number(info.bareStack.x), tableTop() + 0.36, Number(info.bareStack.z));
   }
@@ -1147,6 +1322,7 @@
     M.sparks.length = 0;
     M.stackCache = Object.create(null);
     M.lastInfo = null;
+    M.stage2Facts = { phase: "", stackId: null, slot: null, source: "", heap: null, lastFrom: null, lastTo: null, lastSource: "", ambient: null };
     syncFlags(state);
     Object.assign(M.detector, {
       needleAngle: 0, needleScreenAngle: 0, targetBearing: 0, targetDistance: null,
@@ -1402,6 +1578,31 @@
     const stages = activeStageInfo();
     const sparks = M.sparks.map((spark) => ({ kind: spark.kind, progress: Math.round(clamp(spark.t / spark.dur, 0, 1) * 1000) / 1000 }));
     const drawCalls = (motesVisible ? 1 : 0) + (trailsVisible ? 1 : 0) + renderables.drawCalls + detectorDraws;
+    /* v0.7.7 (docs/20 §2.3): stage-2 heap facts for scene_probe. */
+    const info = M.lastInfo || {};
+    const facts = M.stage2Facts || {};
+    const heap = facts.heap || (info.jobStack ? info.jobStack : null);
+    const stage2 = {
+      phase: facts.phase || info.jobPhase || "",
+      jobPhase: facts.phase || info.jobPhase || "",
+      slot: Number.isInteger(info.jobSlot) ? info.jobSlot : null,
+      stackId: Number.isInteger(info.jobStackId) ? info.jobStackId : Number.isInteger(facts.stackId) ? facts.stackId : null,
+      source: facts.source || info.autoCarrierSource || "",
+      autoCarrierSource: facts.source || info.autoCarrierSource || "",
+      heap: heap
+        ? { stackId: heap.stackId, slot: heap.slot, x: heap.x, z: heap.z, count: heap.count, height: Math.round(heap.height * 1000) / 1000, topY: Math.round(heap.topY * 1000) / 1000, hoverY: Math.round(heap.hoverY * 1000) / 1000, ambientY: Math.round(heap.ambientY * 1000) / 1000 }
+        : null,
+      carrierSource: info.carrierSource || null,
+      carrierFrom: facts.lastFrom ? { x: facts.lastFrom.x, y: facts.lastFrom.y, z: facts.lastFrom.z } : null,
+      carrierTo: facts.lastTo ? { x: facts.lastTo.x, y: facts.lastTo.y, z: facts.lastTo.z } : null,
+      lastPieceSource: facts.lastSource || "",
+      lastPieceStackId: Number.isInteger(facts.lastStackId) ? facts.lastStackId : null,
+      lastPieceSlot: Number.isInteger(facts.lastSlot) ? facts.lastSlot : null,
+      ambient: facts.ambient
+        ? { kind: facts.ambient.kind, stackId: facts.ambient.stackId, slot: facts.ambient.slot, target: facts.ambient.target, position: facts.ambient.position }
+        : null,
+      boxContentsVisible: false,
+    };
     return {
       built: M.built,
       installed: { autoPry: !!M.flags.autoPry, autoUnwrap: !!M.flags.autoUnwrap, autoExport: !!M.flags.autoExport, detector: !!M.flags.detector },
@@ -1410,6 +1611,12 @@
       actionTimeScale: M.actionTimeScale,
       hands: 0,
       handsRemoved: true,
+      stage2,
+      jobPhase: stage2.jobPhase,
+      jobStackId: stage2.stackId,
+      autoCarrierSource: stage2.autoCarrierSource,
+      carrierFrom: stage2.carrierFrom,
+      carriersStage2: stage2,
       counts: {
         hands: 0, motes: M.counts.motes, trails: M.counts.trails, carriers: visibleCarriers.length,
         boxCarriers: box.group && box.group.visible ? 1 : 0, cocoaCarriers: cocoaVisible.length,
@@ -1432,6 +1639,20 @@
           scrapsVisible: cocoaVisible.reduce((sum, carrier) => sum + carrier.scraps.filter((scrap) => scrap.visible).length, 0),
           stage2Active: cocoaCount((carrier) => carrier.beat && carrier.beat.stage === 2),
           stage3Active: cocoaCount((carrier) => carrier.beat && carrier.beat.stage === 3),
+          /* v0.7.7: the heap-driven stage-2 carrier facts (docs/20 §2.3). */
+          stage2Source: stage2.autoCarrierSource,
+          stage2From: stage2.carrierFrom,
+          stage2To: stage2.carrierTo,
+        },
+        stage2: {
+          phase: stage2.phase,
+          source: stage2.autoCarrierSource,
+          stackId: stage2.stackId,
+          from: stage2.carrierFrom,
+          to: stage2.carrierTo,
+          heap: stage2.heap,
+          ambient: stage2.ambient,
+          boxContentsVisible: false,
         },
       },
       carrierModels: {

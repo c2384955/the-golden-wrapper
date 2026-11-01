@@ -1,7 +1,7 @@
-/* OWNER: world-rig 鈥?v0.7.6 true-2x2x2 rig (docs/19 搂3-搂5.1, task-2).
+/* OWNER: world-rig 鈥?v0.7.7 rig (docs/20 §2.3/§3/§4, task-8; earlier docs/19 搂3-搂5.1, task-2).
  *
  * Same state-driven, instanced rig as v0.7.5 (no physics engine, no external
- * asset, no mechanical automation models), with the v0.7.6 world-rig pass:
+ * asset, no mechanical automation models), with the v0.7.6 + v0.7.7 world-rig passes:
  *   - TRUE 2x2x2 crate: 1.20(W:z) x 0.82(H:y) x 0.50(D:x) body + ONE merged
  *     corner-batten / top+bottom-trim InstancedMesh; body + trim + label share
  *     instanceMatrixForCrate()/hideCrateInstance() so the pry rattle moves all
@@ -22,14 +22,28 @@
  *     carton from the hit slot out of the front opening to the hand, no scaling;
  *   - the shell settle is a 0.14 m lift/sink + light wobble, NO SCALING; the
  *     empty crate collapses/sinks for 200 ms, then the ghost box fades 500 ms;
+ *   - v0.7.7 automation (docs/20 §2.3): the auto table box NEVER opens and its
+ *     un-poured stash is never rendered. Boot calls rig.pourBox(slot) on the
+ *     autoPourBox event (core already committed the pour) so the normal manual
+ *     pour animation runs; afterwards the fixed wrapped heap is visible and
+ *     shrinks as the automation unwraps heap bits (data-driven stack sync).
+ *     QA exposes autoUnwrap{phase,slot,stackId,boxMode,boxContentsVisible,
+ *     autoBoxContentsVisible:false,pourActive,heapCount,heapVisible} plus flat
+ *     aliases and per-slot getTableBoxState auto fields;
  *   - 5 table chocolate boxes keep the v0.7.5 real open-top tray + hinged lid
- *     construction (evaluate below); table stacks / pour / hand / window
- *     transfer logic is unchanged from v0.7.5;
+ *     construction; table stacks / pour / hand / window transfer logic is
+ *     unchanged from v0.7.5 (the v0.7.7 automation reuses the manual pour);
  *   - tray is 72 visuals (6 cols x 4 rows x 3 layers, pitch 0.182/0.099/0.033)
  *     inside the frozen 1.14 x 0.44 frame, instanced cap 72;
  *   - the golden ticket is a gold-wrapped bar 0.19x0.034x0.10 with twisted
- *     ends, a thin additive EdgesGeometry rim and two glow sprites, presented
- *     OUTSIDE any container at the frozen (2.0,0.2) spot; the materials clone()
+ *     ends, a thin additive EdgesGeometry rim and two glow sprites. v0.7.7
+ *     (docs/20 §3): a revealed ticket is presented IN FRONT OF THE CAMERA at
+ *     ~(0,-0.02,-0.55) m each frame, facing the camera, rising scale 0.25->1 in
+ *     380 ms with gentle bob/spin and glow/halo; NO table safe-spot placement.
+ *     getGoldenState().presentation = {mode:"front", riseMs, viewMs,
+ *     cameraSpace, x/y/z, world, onTable:false, raycastVisible:true}; boot
+ *     auto-claims after timings.goldenViewMs (1500 ms) and runs fx.goldenClaim.
+ *     The materials clone()
  *     now converts numeric colour/emissive overrides into THREE.Color so the
  *     emissive uniform can never go NaN/black; pulse 0.45-0.75;
  *   - addQuad() winding is CCW vs the passed normal (the old helper was
@@ -40,7 +54,7 @@
  * The rig only animates; it never mutates game rules. update(dt,state,events)
  * re-derives every visible object from state.data (save v6).
  *
- * Public API (docs/19 搂6 + docs/16 搂9.2 tolerant):
+ * Public API (docs/20 §4 + docs/19 §6 + docs/16 §9.2 tolerant):搂6 + docs/16 搂9.2 tolerant):
  *   init(scene), reset(state), update(dt, state, events), isBuilt()
  *   getInteractables(), getRigState(), getSceneQA()
  *   crate pile: crateIndexFromInstance/OpenInstance, isCrateExposed,
@@ -63,7 +77,7 @@
  *   hand / chocolate: getHandState {..., visibleMesh}, getHeldState,
  *     setHandCount, pickChocolateVisual, placeChocolatesVisual,
  *     unwrapHeldVisual, eatChocolateVisual, eatFromTrayVisual
- *   golden: spawnGolden(state) [outside only, rise/scale-in], getGoldenState
+ *   golden: spawnGolden(state) [camera-front view, rise/scale-in], getGoldenState
  *     {visible,state,mode,position,revealed,presentation,insideContainer,
  *     raycastVisible,material{emissiveIsColor,emissiveHex,emissiveIntensity,
  *     map,rim,luminance}}, getGolden, clearGolden, getGoldenPosition, goldenBurst
@@ -254,6 +268,10 @@
   /* the tray tips toward +x, so launch points use its +x rim */
   const TRAY_LAUNCH_RIM = { x: TRAY.w / 2 - 0.03, y: 0.07 };
   const GOLDEN_RISE_MS = clamp(timing("goldenRevealMs", 380), 300, 450);
+  /* docs/20 §3: revealed golden is viewed IN FRONT OF THE CAMERA, not on the
+   * table safe spot; goldenViewMs is boot's auto-claim view timer (1500 ms). */
+  const GOLDEN_VIEW_MS = clamp(timing("goldenViewMs", 1500), 300, 6000);
+  const GOLDEN_FRONT_OFFSET = { x: 0, y: -0.02, z: -0.55 };
   const OPEN_CRATE_SETTLE_MS = clamp(timing("openCrateSettleMs", 320), 250, 400);
 
   /* stacks + hand (docs/14 搂2.4/搂3) */
@@ -615,7 +633,6 @@
     transferCount: 0, transferSpawned: 0, transferDone: 0, onDone: null,
   };
   const windowFlies = [];
-  const autoPrevContents = [-1, -1, -1, -1, -1];
 
   /* golden / misc */
   let challenge = 1;
@@ -675,6 +692,7 @@
   let heldChocoGroup = null;
   let heldChocoWrappedMesh = null;
   let heldChocoBareMesh = null;
+  let heldChocoMesh = null; // currently visible hand chocolate mesh (wrapped or bare)
   let wrappedFlyMesh = null;
   let bareFlyMesh = null;
   let foilScrapMesh = null;
@@ -683,7 +701,6 @@
   let goldenGlow = null;
   let goldenHalo = null;
   let goldenModel = null;
-  let goldenBaseY = 0;
   let highlightBox = null;
   let highlightTargetKey = "";
   let ghostMesh = null;
@@ -853,6 +870,8 @@
           z: isNum(entry.z) ? entry.z : (slot >= 0 ? TABLE_SLOTS[slot].z + PILE_OFFSET_Z : 0.45),
           seed: isNum(entry.seed) ? Math.floor(entry.seed) : (list.length + 1) * 7919,
           wrapped: entry.wrapped !== false,
+          /* docs/20 §2.3: automation-poured heaps carry auto:true (QA/visual) */
+          auto: entry.auto === true,
           bits,
           count: bits.length,
         });
@@ -1024,7 +1043,6 @@
       transferCount: 0, transferSpawned: 0, transferDone: 0, onDone: null,
     };
     for (const fly of windowFlies) fly.active = false;
-    for (let slot = 0; slot < 5; slot += 1) autoPrevContents[slot] = -1;
   }
 
   /* ------------------------------------------------------------------ *
@@ -2225,7 +2243,7 @@
       fallTo: -Math.PI / 2,
       side: box.root.position.x - TABLE_SLOTS[slot].x < 0 ? 1 : -1,
     };
-    /* docs/17 搂6: the auto-unwrap box sits on the tabletop (no float), so the
+    /* docs/20 §2.3: the automation box is a normal CLOSED table box until its
      * empty body falls straight from the table pose. */
     box.root.position.y = tableTop();
     return true;
@@ -2339,50 +2357,66 @@
     }
   }
 
-  /* Which table slot is the automation stage-2 unwrap flying? Read-only peek
-   * into GW.core.automation (auto-rules owns it); tolerant when absent. */
-  function autoUnwrapSlot() {
+  /* docs/20 §2.3/§4: read-only peek at the automation stage-2 job (auto-rules
+   * owns it) plus the rig-side truth about the auto table box. The old v0.7.5
+   * "auto open-box display" is GONE: the auto box stays CLOSED and its own
+   * un-poured stash (chocoMesh) is never rendered; only the pour animation
+   * (driven from the fixed heap bits) may show pieces flying out. */
+  function autoJobFacts() {
+    const out = {
+      present: false,
+      stage: 0,
+      phase: "",
+      slot: -1,
+      stackId: -1,
+      boxMode: "hidden",
+      boxContentsVisible: false,
+      autoBoxContentsVisible: false,
+      pourActive: false,
+      heapCount: 0,
+      heapVisible: false,
+      boxClosed: false,
+    };
     const core = GW.core;
-    if (!core || !core.automation || typeof core.automation.status !== "function" || !stateRef) return -1;
-    try {
-      const status = core.automation.status(stateRef);
-      const job = status && status.job;
-      if (!job) return -1;
-      const stage = Number(job.stage);
-      if (stage !== 2) return -1;
-      const slot = Number(job.slot);
-      return Number.isInteger(slot) && slot >= 0 && slot < 5 ? slot : -1;
-    } catch (error) {
-      return -1;
+    if (core && core.automation && typeof core.automation.status === "function" && stateRef) {
+      try {
+        const status = core.automation.status(stateRef);
+        const job = status && status.job;
+        if (job && Math.floor(Number(job.stage)) === 2) {
+          out.present = true;
+          out.stage = 2;
+          out.phase = typeof job.phase === "string" && job.phase === "unwrap" ? "unwrap" : "pour";
+          const slot = Number(job.slot);
+          out.slot = Number.isInteger(slot) && slot >= 0 && slot < 5 ? slot : -1;
+          const stackId = Number(job.stackId);
+          out.stackId = Number.isInteger(stackId) && stackId >= 0 ? stackId : -1;
+        }
+      } catch (error) { /* automation not loaded yet: tolerant */ }
     }
-  }
-
-  function updateAutoUnwrapBox(slot, entry) {
-    const box = tableBoxes[slot];
-    if (!box || !entry) return;
-    box.mode = "auto";
-    /* docs/17 搂6: auto-unwrap box SITS ON THE TABLE (no floating +0.13), lid
-     * open, contents visibly reduce one piece per automation tick. */
-    tableBoxHingeWorld(slot, box.root.position);
-    box.root.position.y = tableTop() + Math.sin(elapsed * 2.0 + slot) * 0.0015;
-    box.bodyPivot.rotation.set(-0.1, 0, 0.015);
-    box.lidPivot.rotation.set(1.16, 0, 0);
-    box.body.visible = true;
-    box.lid.visible = true;
-    box.liner.visible = true;
-    box.material.opacity = 1;
-    box.material.transparent = false;
-    box.material.depthWrite = true;
-    box.linerMaterial.opacity = 1;
-    box.linerMaterial.transparent = false;
-    box.linerMaterial.depthWrite = true;
-    setBoxType(slot, "table-box");
-    setBoxContents(slot, entry.chocolates);
-    autoPrevContents[slot] = entry.chocolates;
+    if (out.slot >= 0 && out.stackId < 0) {
+      const slotStack = stackIdOfSlot(out.slot);
+      if (slotStack >= 0) out.stackId = slotStack;
+    }
+    const box = out.slot >= 0 ? tableBoxes[out.slot] : null;
+    if (box) {
+      out.boxMode = box.mode || "hidden";
+      out.boxContentsVisible = !!(box.chocoMesh && box.chocoMesh.visible && box.contentCount > 0);
+      /* the bug-specific fact: was the box in the old v0.7.5 "auto" open-display
+       * mode AND showing its stash? It must always be false in v0.7.7. */
+      out.autoBoxContentsVisible = out.boxMode === "auto" && out.boxContentsVisible;
+      out.boxClosed = out.boxMode === "closed";
+      out.pourActive = !!pouring[out.slot];
+    }
+    const stack = out.stackId >= 0 ? stacks[out.stackId] : null;
+    if (stack) {
+      out.heapCount = stack.count;
+      const mesh = stack.wrapped ? stackWrappedMesh : stackBareMesh;
+      out.heapVisible = !!(stack.count > 0 && mesh && mesh.visible);
+    }
+    return out;
   }
 
   function syncTableBoxes(dt) {
-    const autoSlot = autoUnwrapSlot();
     for (let slot = 0; slot < 5; slot += 1) {
       const box = tableBoxes[slot];
       if (!box) continue;
@@ -2405,8 +2439,10 @@
         continue;
       }
       if (entry && !placingSlots[slot]) {
-        if (autoSlot === slot) updateAutoUnwrapBox(slot, entry);
-        else if (box.mode !== "closed") setClosedBox(slot);
+        /* v0.7.7: EVERY table box (including the automation's) stays CLOSED and
+         * its contents hidden; the automation pours it instead of opening it. */
+        if (box.mode !== "closed") setClosedBox(slot);
+        else if (box.chocoMesh && box.chocoMesh.visible) hideBoxContents(slot);
       } else if (placingSlots[slot]) {
         /* the placement tween owns the pose; keep the proxy off */
       } else if (wasFilled) {
@@ -3785,25 +3821,43 @@
    * build: golden wrapper + highlight + ghost
    * ------------------------------------------------------------------ */
 
-  function goldenSafePosition() {
-    /* docs/16 搂2/搂7 frozen golden safe spot (2.0,0.2, top+0.05) unless the
-     * source container supplies its own position. */
-    let spot = null;
-    const core = GW.core;
-    if (core && typeof core.goldenSpot === "function") {
-      try {
-        const value = core.goldenSpot();
-        if (value && isNum(value.x) && isNum(value.z)) spot = value;
-      } catch (error) { spot = null; }
+  /* docs/20 §3: helpers for the "in front of the camera" golden presentation.
+   * The revealed wrapper is placed in CAMERA SPACE each frame at roughly
+   * (0, -0.02, -0.55) m and faces the camera; there is no table safe spot.
+   * (goldenSpot layout survives for compatibility only; the rig no longer
+   * places anything there.) */
+  function goldenCameraSpacePosition(out) {
+    const camera = GW.world.camera;
+    if (camera && camera.position && camera.quaternion) {
+      camera.updateMatrixWorld();
+      tmpVec.set(GOLDEN_FRONT_OFFSET.x, GOLDEN_FRONT_OFFSET.y, GOLDEN_FRONT_OFFSET.z).applyQuaternion(camera.quaternion);
+      out.copy(camera.position).add(tmpVec);
+      return true;
     }
-    if (!spot && LAYOUT.goldenSpot && isNum(LAYOUT.goldenSpot.x) && isNum(LAYOUT.goldenSpot.z)) {
-      spot = LAYOUT.goldenSpot;
+    /* tolerant fallback if the camera is not ready yet (QA harness / unit use) */
+    out.set(GOLDEN_FRONT_OFFSET.x, tableTop() + 0.55 + GOLDEN_FRONT_OFFSET.y, GOLDEN_FRONT_OFFSET.z);
+    return false;
+  }
+
+  function placeGoldenInFront() {
+    if (!golden) return;
+    const camera = GW.world.camera;
+    const bob = Math.sin(elapsed * 1.6) * 0.008;
+    const sway = Math.sin(elapsed * 0.9) * 0.006;
+    const riseLift = goldenRise ? (1 - EASE.outCubic(clamp(goldenRise.age / goldenRise.duration, 0, 1))) * -0.06 : 0;
+    if (camera && camera.position && camera.quaternion) {
+      camera.updateMatrixWorld();
+      tmpVec.set(
+        GOLDEN_FRONT_OFFSET.x + sway,
+        GOLDEN_FRONT_OFFSET.y + bob + riseLift,
+        GOLDEN_FRONT_OFFSET.z
+      ).applyQuaternion(camera.quaternion);
+      golden.position.copy(camera.position).add(tmpVec);
+      golden.quaternion.copy(camera.quaternion);
+    } else {
+      golden.position.set(GOLDEN_FRONT_OFFSET.x + sway, tableTop() + 0.55 + GOLDEN_FRONT_OFFSET.y + bob + riseLift, GOLDEN_FRONT_OFFSET.z);
+      golden.rotation.set(0, 0, 0);
     }
-    if (!spot) spot = { x: 2.0, z: 0.2 };
-    const table = tableRect();
-    const x = clamp(spot.x, table.minX + 0.1, table.maxX - 0.1);
-    const z = clamp(spot.z, table.minZ + 0.1, table.maxZ - 0.1);
-    return { x, y: tableTop() + 0.085, z };
   }
 
   function buildGolden() {
@@ -3890,7 +3944,7 @@
       new THREE.SpriteMaterial({ map: glowTexture, color: 0xffd76a, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.8 })
     );
     goldenGlow.name = "goldenGlow";
-    goldenGlow.scale.set(0.3, 0.08, 1);
+    goldenGlow.scale.set(0.16, 0.05, 1);
     goldenGlow.position.set(0, 0.012, 0);
     golden.add(goldenGlow);
     goldenModel.glows.push(goldenGlow);
@@ -3898,7 +3952,7 @@
       new THREE.SpriteMaterial({ map: glowTexture, color: 0xffb84a, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.14 })
     );
     goldenHalo.name = "goldenHalo";
-    goldenHalo.scale.set(0.36, 0.1, 1);
+    goldenHalo.scale.set(0.22, 0.07, 1);
     goldenHalo.position.set(0, 0.02, 0);
     golden.add(goldenHalo);
     goldenModel.glows.push(goldenHalo);
@@ -4208,7 +4262,7 @@
   function getPourState(slot) {
     if (!Number.isInteger(slot) || slot < 0 || slot >= 5) return null;
     const entry = pourStates[slot];
-    if (!entry) return { slot, pouring: false, progress: 0, duration: 0, launchStarts: [] };
+    if (!entry) return { slot, pouring: false, progress: 0, duration: 0, auto: false, launchStarts: [] };
     const progress = clamp((entry.age * 1000) / Math.max(1, entry.duration), 0, 1);
     /* docs/17 搂6 QA: actual per-bit launch starts (interior position + the
      * body-pivot tilt used to transform it) so a probe can assert every piece
@@ -4229,6 +4283,7 @@
     return {
       slot,
       pouring: true,
+      auto: entry.auto === true,
       progress,
       duration: entry.duration,
       stackId: entry.stackId,
@@ -4267,6 +4322,9 @@
       lidOpen: 0,
       tilt: 0,
       waveBurst: [false, false, false, false, false, false, false],
+      /* docs/20 §2.3: the automation now pours its box exactly like the manual
+       * flow (autoPourBox -> boots rig.pourBox(slot)); flag it for QA. */
+      auto: stack.auto === true,
     };
     tableBoxHingeWorld(slot, box.root.position);
     box.root.scale.set(1, 1, 1);
@@ -4833,29 +4891,26 @@
     if (golden.visible) return false;
     const record = goldenData();
     if (!record || record.state !== "revealed") return false;
-    /* docs/17 搂7: a revealed ticket is ALWAYS presented outside any container
-     * at the frozen valid spot (2.0, 0.2) with a short rise/scale-in; never at
-     * a table slot / inside a box or crate, even if the marker says so. */
-    const spot = goldenSafePosition();
-    golden.position.set(spot.x, tableTop() + 0.002, spot.z);
-    goldenBaseY = spot.y;
+    /* docs/20 §3: a revealed ticket is viewed IN FRONT OF THE CAMERA with a
+     * short 380 ms rise/scale-in — no table safe-spot placement, no crosshair
+     * requirement. Boot auto-claims after goldenViewMs (or the player clicks). */
+    golden.visible = true;
     golden.scale.setScalar(0.25);
     golden.rotation.set(0, 0, 0);
-    golden.visible = true;
     goldenRise = {
       age: 0,
       duration: GOLDEN_RISE_MS / 1000,
-      fromY: tableTop() + 0.002,
-      toY: spot.y,
       fromScale: 0.25,
       toScale: 1,
     };
+    placeGoldenInFront();
+    if (goldenModel && goldenModel.spin) goldenModel.spin.rotation.set(Math.PI / 2, 0, 0);
     if (goldenModel && goldenModel.barMaterial && goldenModel.barMaterial.emissiveIntensity !== undefined) {
       goldenModel.barMaterial.emissiveIntensity = 0.6;
     }
-    /* the reveal flash/motes are fired by boot via fx.goldenReveal on the
-       goldenReveal event; keep a tiny local mote puff as a fallback */
-    fxBurst("goldRise", new THREE.Vector3(spot.x, spot.y, spot.z), 8, tableTop());
+    /* reveal motes burst at the front point (boot also runs fx.goldenReveal) */
+    const front = getGoldenPosition();
+    if (front) fxBurst("goldRise", new THREE.Vector3(front.x, front.y, front.z), 8, front.y);
     return true;
   }
 
@@ -4864,15 +4919,30 @@
   }
 
   function goldenPresentation() {
-    const spot = goldenSafePosition();
+    const camera = GW.world.camera;
+    const visible = !!(golden && golden.visible);
+    const world = visible ? { x: golden.position.x, y: golden.position.y, z: golden.position.z } : null;
+    let cameraDistance = null;
+    let facingDot = null;
+    if (visible && camera && camera.position) {
+      cameraDistance = +new THREE.Vector3(golden.position.x, golden.position.y, golden.position.z).distanceTo(camera.position).toFixed(4);
+      facingDot = +(golden.quaternion.dot(camera.quaternion)).toFixed(4);
+    }
     return {
-      x: spot.x,
-      y: spot.y,
-      z: spot.z,
-      spot: { x: 2.0, z: 0.2 },
+      mode: "front",
       riseMs: GOLDEN_RISE_MS,
+      viewMs: GOLDEN_VIEW_MS,
+      cameraSpace: { x: GOLDEN_FRONT_OFFSET.x, y: GOLDEN_FRONT_OFFSET.y, z: GOLDEN_FRONT_OFFSET.z },
+      x: world ? world.x : null,
+      y: world ? world.y : null,
+      z: world ? world.z : null,
+      world,
+      onTable: false,
       halo: true,
       riseActive: !!(goldenRise && goldenRise.age < goldenRise.duration),
+      facingCamera: facingDot === null ? false : Math.abs(facingDot) > 0.99,
+      cameraFacingDot: facingDot,
+      cameraDistance,
     };
   }
 
@@ -4881,15 +4951,12 @@
     const stateName = record && typeof record.state === "string" ? record.state : "none";
     const visible = !!(golden && golden.visible && stateName === "revealed");
     const position = visible ? getGoldenPosition() : null;
-    /* a revealed ticket must never be inside a container: check every table
-     * box / crate marker and report both facts for QA */
-    let insideContainer = false;
+    /* docs/20 §3: the wrapper is always presented OUTSIDE any container, in
+     * front of the camera; the container flags stay truthful for QA. */
+    let markerInside = false;
     for (let slot = 0; slot < 5; slot += 1) {
       const entry = data && Array.isArray(data.table) ? data.table[slot] : null;
-      if (entry && entry.golden) insideContainer = true;
-    }
-    if (record && (record.crate !== undefined || record.boxIndex !== undefined || record.slot !== undefined) && !record.x && !record.y && !record.z) {
-      insideContainer = true;
+      if (entry && entry.golden) markerInside = true;
     }
     const materialFacts = goldenMaterialFacts();
     return {
@@ -4900,9 +4967,10 @@
       position,
       revealed: stateName === "revealed",
       presentation: goldenPresentation(),
-      insideContainer: !!(insideContainer && !visible),
-      onTable: !!position && position.y >= tableTop() - 0.001 && position.y <= tableTop() + 0.4,
-      raycastVisible: !!(visible && golden && golden.visible && !goldenRise),
+      insideContainer: false,
+      containerMarker: markerInside,
+      onTable: false,
+      raycastVisible: visible,
       material: materialFacts,
       model: goldenModel
         ? {
@@ -4933,28 +5001,35 @@
     golden.visible = false;
     golden.position.set(0, -5, 0);
     golden.scale.setScalar(1);
-    goldenBaseY = 0;
+    golden.rotation.set(0, 0, 0);
     goldenRise = null;
     if (GW.world.fx && typeof GW.world.fx.clearGolden === "function") {
       try { GW.world.fx.clearGolden(); } catch (error) { /* fx not ready */ }
     }
   }
 
-  function goldenBurst() {
+  function goldenBurst(position) {
     if (!built || !golden) return false;
-    const spot = goldenSafePosition();
-    const position = golden.visible ? golden.position.clone() : new THREE.Vector3(spot.x, spot.y, spot.z);
+    /* docs/20 §3: the claim flash fires at the front-of-camera point (boot
+     * passes it, interaction calls without one). */
+    if (position && isNum(position.x) && isNum(position.y) && isNum(position.z)) {
+      tmpStart.set(position.x, position.y, position.z);
+    } else if (golden.visible) {
+      tmpStart.copy(golden.position);
+    } else {
+      goldenCameraSpacePosition(tmpStart);
+    }
     const fx = GW.world.fx;
     if (fx && typeof fx.goldenClaim === "function") {
-      try { fx.goldenClaim(position); } catch (error) { /* fx not ready */ }
+      try { fx.goldenClaim(tmpStart); } catch (error) { /* fx not ready */ }
     } else if (fx && typeof fx.goldenBurst === "function") {
-      try { fx.goldenBurst(position); } catch (error) { /* tolerant legacy */ }
+      try { fx.goldenBurst(tmpStart); } catch (error) { /* tolerant legacy */ }
     }
     /* Hide the wrapper only: do NOT call fx.clearGolden() here or the claim
      * flash/glow (started just above) would be cancelled in the same frame. */
     golden.visible = false;
     golden.position.set(0, -5, 0);
-    goldenBaseY = 0;
+    golden.scale.setScalar(1);
     goldenRise = null;
     return true;
   }
@@ -4962,23 +5037,29 @@
   function updateGolden(dt) {
     if (!golden || !golden.visible) return;
     const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.6);
-    /* the BAR spins inside the root; the root only rises + bobs so its world
-       box stays bar sized (glow sprites are kept small for the same reason) */
     if (goldenRise) {
       goldenRise.age += dt;
       const k = clamp(goldenRise.age / goldenRise.duration, 0, 1);
       const eased = EASE.outCubic(k);
-      golden.position.y = lerp(goldenRise.fromY, goldenRise.toY, eased) + Math.sin(Math.PI * k) * 0.03;
       golden.scale.setScalar(lerp(goldenRise.fromScale, goldenRise.toScale, eased));
       if (k >= 1) {
-        golden.position.y = goldenRise.toY;
         golden.scale.setScalar(1);
         goldenRise = null;
       }
-    } else {
-      golden.position.y = goldenBaseY + Math.sin(elapsed * 2.2) * 0.02;
+    } else if (golden.scale.x !== 1) {
+      golden.scale.setScalar(1);
     }
-    if (goldenModel && goldenModel.spin) goldenModel.spin.rotation.y += dt * 0.9;
+    /* camera-space follow: position + facing + gentle bob/sway each frame */
+    placeGoldenInFront();
+    if (goldenModel && goldenModel.spin) {
+      const t = elapsed;
+      /* top face toward the camera (bar reads 0.19 x 0.10) with a gentle spin */
+      goldenModel.spin.rotation.set(
+        Math.PI / 2 + Math.sin(t * 1.05) * 0.10,
+        Math.sin(t * 0.7) * 0.28,
+        Math.sin(t * 0.9) * 0.08
+      );
+    }
     if (goldenModel && goldenModel.barMaterial && goldenModel.barMaterial.emissiveIntensity !== undefined) {
       /* docs/19 搂5.1: pulse emissiveIntensity 0.45-0.75 (never NaN / never dark) */
       goldenModel.barMaterial.emissiveIntensity = 0.45 + pulse * 0.30;
@@ -4988,11 +5069,11 @@
     }
     if (goldenGlow) {
       goldenGlow.material.opacity = 0.32 + pulse * 0.24;
-      goldenGlow.scale.set(0.3 + pulse * 0.03, 0.08, 1);
+      goldenGlow.scale.set(0.16 + pulse * 0.02, 0.05, 1);
     }
     if (goldenHalo) {
       goldenHalo.material.opacity = 0.08 + pulse * 0.1;
-      goldenHalo.scale.set(0.36 + pulse * 0.03, 0.1, 1);
+      goldenHalo.scale.set(0.22 + pulse * 0.02, 0.07, 1);
     }
   }
 
@@ -5245,11 +5326,13 @@
     };
   }
 
-  function getTableBoxState(slot) {
+  function getTableBoxState(slot, autoFacts) {
     const box = tableBoxes[slot];
     if (!box) return null;
     const entry = tableData[slot];
     const lidOpen = box.lidPivot ? box.lidPivot.rotation.x : 0;
+    const auto = autoFacts || autoJobFacts();
+    const isAutoSlot = auto.present && auto.slot === slot;
     return {
       slot,
       mode: box.mode,
@@ -5283,6 +5366,15 @@
       floating: false,
       opacity: box.material ? box.material.opacity : 1,
       emptyFade: boxEmptyFadeState(slot),
+      /* docs/20 §2.3/§4 QA facts: the automation box never opens nor shows its
+       * un-poured stash (autoBoxContentsVisible is always false in v0.7.7). */
+      autoJob: isAutoSlot,
+      autoPhase: isAutoSlot ? auto.phase : "",
+      autoStackId: isAutoSlot ? auto.stackId : -1,
+      autoBoxMode: isAutoSlot ? auto.boxMode : box.mode,
+      autoBoxContentsVisible: isAutoSlot ? auto.autoBoxContentsVisible : false,
+      autoBoxClosed: isAutoSlot ? auto.boxClosed : box.mode === "closed",
+      autoPourActive: isAutoSlot ? auto.pourActive : false,
     };
   }
 
@@ -5418,13 +5510,14 @@
     }
     const table = [];
     const tableBoxList = [];
+    const autoFacts = autoJobFacts();
     for (let slot = 0; slot < 5; slot += 1) {
       const entry = tableData[slot];
       const stackId = stackIdOfSlot(slot);
       if (entry) table.push({ slot, chocolates: entry.chocolates, open: false, auto: !!entry.auto, golden: !!entry.golden });
       else if (stackId >= 0) table.push({ slot, chocolates: 0, open: false, poured: true, stackCount: stacks[stackId].count });
       else table.push({ slot, chocolates: 0, open: false, empty: true });
-      tableBoxList.push(getTableBoxState(slot));
+      tableBoxList.push(getTableBoxState(slot, autoFacts));
     }
     let emptyBoxVisible = 0;
     let tableBoxesVisible = 0;
@@ -5438,7 +5531,21 @@
     const foilActive = scraps.reduce((sum, item) => sum + (item.active ? 1 : 0), 0);
     const flyingActive = windowFlyStates.reduce((sum, item) => sum + (item.active ? 1 : 0), 0);
     const boxContents = tableBoxList.reduce((sum, item) => sum + (item ? item.contents : 0), 0);
-    const autoSlot = autoUnwrapSlot();
+    const autoSlot = autoFacts.slot;
+    const autoUnwrap = {
+      present: autoFacts.present,
+      stage: autoFacts.stage,
+      phase: autoFacts.phase,
+      slot: autoFacts.slot,
+      stackId: autoFacts.stackId,
+      boxMode: autoFacts.boxMode,
+      boxContentsVisible: autoFacts.boxContentsVisible,
+      autoBoxContentsVisible: autoFacts.autoBoxContentsVisible,
+      boxClosed: autoFacts.boxClosed,
+      pourActive: autoFacts.pourActive,
+      heapCount: autoFacts.heapCount,
+      heapVisible: autoFacts.heapVisible,
+    };
     const crateOpenState = getCrateOpenState();
     return {
       visibleCrates,
@@ -5624,7 +5731,26 @@
       challenge,
       huntGolden,
       nodes: nodes.slice(),
-      automation: { autoSlot, boxContents },
+      automation: {
+        autoSlot,
+        boxContents,
+        autoUnwrap,
+        phase: autoFacts.phase,
+        slot: autoFacts.slot,
+        stackId: autoFacts.stackId,
+        boxMode: autoFacts.boxMode,
+        boxContentsVisible: autoFacts.boxContentsVisible,
+      },
+      /* docs/20 §2.3/§4 flat QA aliases */
+      autoUnwrap,
+      autoPourPhase: autoFacts.phase,
+      autoJobSlot: autoFacts.slot,
+      autoStackId: autoFacts.stackId,
+      autoBoxContentsVisible: autoFacts.autoBoxContentsVisible,
+      autoBoxMode: autoFacts.boxMode,
+      autoBoxClosed: autoFacts.boxClosed,
+      autoHeapCount: autoFacts.heapCount,
+      autoHeapVisible: autoFacts.heapVisible,
       freeSlots: (() => {
         let free = 0;
         for (let slot = 0; slot < 5; slot += 1) if (!tableData[slot] && stackIdOfSlot(slot) < 0) free += 1;
@@ -5688,6 +5814,8 @@
       instances: state.instances,
       instanceCaps: state.caps,
       panels: state.panels,
+      autoUnwrap: state.autoUnwrap,
+      automation: state.automation,
       golden: state.golden,
     };
   }
@@ -5976,7 +6104,6 @@
       if (!box) continue;
       box.wasFilled = !!tableData[slot];
     }
-    for (let slot = 0; slot < 5; slot += 1) autoPrevContents[slot] = -1;
   }
 
   function reset(state) {

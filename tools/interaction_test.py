@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""The Golden Wrapper - browser-free interaction harness for v0.7.6 (tools/interaction_test.py).
+"""The Golden Wrapper - browser-free interaction harness for v0.7.7 (tools/interaction_test.py).
 
 Writes a Node harness to ``.tmp/interaction_test/run.js`` and runs it with the
 local Node.  Loads the real ``src/tuning.json`` + ``src/copy.json`` +
-``src/core/state.js`` (v6) + ``src/core/golden.js`` + ``src/core/select.js`` +
-``src/world/drag.js`` + ``src/world/interaction.js`` + ``src/world/hud.js`` with
-a minimal THREE/DOM stub.  ``GW.world.rig`` / ``GW.world.magic`` /
-``GW.world.board`` / ``GW.input`` are stubs; the harness controls the raycast
-hit list, the tabletop placement plane and the automation status.
+``src/core/state.js`` (v6) + ``src/core/golden.js`` + ``src/core/economy.js`` +
+``src/core/select.js`` + ``src/world/drag.js`` + ``src/world/interaction.js`` +
+``src/world/hud.js`` with a minimal THREE/DOM stub.  ``GW.world.rig`` /
+``GW.world.magic`` / ``GW.world.board`` / ``GW.input`` are stubs; the harness
+controls the raycast hit list, the tabletop placement plane and the automation
+status.
 
 v0.7.4 groups (docs/16 §10): long-press pour 700 ms + 1.4 s settle, right-click
 take table box, short press performs no action, wrapped-hand + table-box pour
@@ -20,6 +21,11 @@ detector, hands-full refusal, carried RMB stows instead of acting, pause/reset
 stow, putDetectorDown prompt, #hud-detector text) and auto_tray_deposit (bare
 hand chocolate -> unlocked tray automatically with no FOIL change and 24,000
 conserved; wrapped/tray-picked/full-tray/locked/golden cases stay in hand).
+v0.7.7 (docs/20 §3/§5): golden_claim covers the front-of-camera golden view
+(presentation mode "front", no table safe spot, goldenViewMs=1500),
+GW.interaction.claimGoldenNow() settling exactly once via the real
+economy.claimGolden (one goldenClaimed event, ended, no FOIL change) and the
+early left-click claim path; manual_fields covers the pour/unwrap job snapshot.
 
 Usage:  python tools/interaction_test.py [--node PATH] [--verbose]
 Exit 0 iff every group passes; 1 otherwise (failing checks printed).
@@ -38,7 +44,7 @@ RUN_DIR = ROOT / ".tmp" / "interaction_test"
 RUN_JS_PATH = RUN_DIR / "run.js"
 REQUIRED_FILES = (
     "src/tuning.json", "src/copy.json",
-    "src/core/state.js", "src/core/golden.js", "src/core/select.js",
+    "src/core/state.js", "src/core/golden.js", "src/core/economy.js", "src/core/select.js",
     "src/world/drag.js", "src/world/interaction.js", "src/world/hud.js",
 )
 
@@ -406,15 +412,17 @@ function aimAway() {
   return aimAt({ x: 2.6, y: 1.6, z: 0.2 }, { x: 2.6, y: 3.2, z: 0.2 });
 }
 
-/* ---------------- real v6 core: state + golden + select ---------------- */
+/* ---------------- real v6 core: state + golden + select + economy ---------------- */
 const interactionSource = load("src/world/interaction.js");
 load("src/core/state.js");
 load("src/core/golden.js");
 load("src/core/select.js");
+/* docs/20 §3: claimGoldenNow funnels into economy.claimGolden (goldenClaimed
+ * event + ended stats); load the REAL economy so the claim assertions cover the
+ * event/ended/FOIL contract instead of a bare stub. */
+load("src/core/economy.js");
 const core = GW.core;
 const pile = core.pile || {};
-/* economy.claimGolden() normally lives in core/economy.js; the interaction
- * layer only needs the callable contract, so the harness spies on it. */
 let claimGoldenCalls = 0;
 const realClaimGolden = typeof core.claimGolden === "function" ? core.claimGolden : null;
 core.claimGolden = function () {
@@ -735,12 +743,35 @@ function detectorOwned() {
 function goldenStateSnapshot() {
   const data = state ? state.data : null;
   const golden = data && data.golden && typeof data.golden === "object" ? data.golden : null;
+  const revealed = !!(golden && golden.state === "revealed");
+  const claimed = !!(golden && golden.state === "claimed");
+  /* docs/20 §3/§4 rig facts: the revealed wrapper is presented in FRONT of the
+   * camera (presentation.mode "front", ~0.55 m ahead), never on the table. */
   return {
-    visible: !!(golden && golden.state === "revealed"),
+    visible: revealed,
     state: golden ? golden.state : "",
     mode: golden ? golden.mode : "",
-    revealed: !!(golden && golden.state === "revealed"),
-    position: golden && golden.x !== undefined ? { x: golden.x, y: golden.y, z: golden.z } : null,
+    revealed,
+    claimed,
+    position: revealed ? { x: 1.0, y: 1.52, z: -1.35 } : null,
+    presentation: {
+      mode: "front",
+      riseMs: 380,
+      viewMs: Number((TUNING.timings || {}).goldenViewMs) || 1500,
+      cameraSpace: { x: 0, y: -0.02, z: -0.55 },
+      x: revealed ? 1.0 : null,
+      y: revealed ? 1.52 : null,
+      z: revealed ? -1.35 : null,
+      world: revealed ? { x: 1.0, y: 1.52, z: -1.35 } : null,
+      onTable: false,
+      halo: true,
+      riseActive: false,
+      facingCamera: true,
+      cameraDistance: 0.55,
+    },
+    onTable: false,
+    insideContainer: false,
+    raycastVisible: revealed,
   };
 }
 function stackCount(entry) {
@@ -923,6 +954,20 @@ group("load", () => {
   eq(Number((core.trayHome(state) || {}).capacity), 72, "core.trayHome().capacity is 72");
   eq(Number((tuningTimings || {}).detectorCarryMs), 240, "tuning detectorCarryMs 240");
   eq(Number((tuningTimings || {}).detectorStowMs), 220, "tuning detectorStowMs 220");
+  /* docs/20 §3/§4 v0.7.7 frozen surface: front-of-camera golden view + heap unwrap. */
+  eq(Number((tuningTimings || {}).goldenViewMs), 1500, "tuning goldenViewMs 1500");
+  eq(Number((tuningTimings || {}).goldenRevealMs), 380, "tuning goldenRevealMs 380");
+  eq(COPY.prompt && COPY.prompt.goldenFound, "THE GOLDEN WRAPPER", "copy.json has prompt.goldenFound");
+  ok(typeof interaction.claimGoldenNow === "function",
+    "GW.interaction.claimGoldenNow exported (boot auto-claim after goldenViewMs)");
+  ok(typeof interaction.claimGolden === "function",
+    "GW.interaction.claimGolden kept as the tolerant early-click claim alias");
+  ok(typeof core.autoUnwrapStackPiece === "function",
+    "GW.core.autoUnwrapStackPiece exported (unwrap from the poured heap)");
+  ok(typeof (core.automation && core.automation.status) === "function",
+    "GW.core.automation.status available for the automation line snapshots");
+  ok(!!(core.economy && typeof core.economy.claimGolden === "function"),
+    "real economy.claimGolden loaded for the settlement assertions");
 });
 
 group("same_frame", () => {
@@ -1565,6 +1610,10 @@ group("slow_mo_signal", () => {
 });
 
 group("golden_claim", () => {
+  /* docs/20 §3/§5: the revealed golden is viewed IN FRONT OF THE CAMERA; the
+   * view can be settled early by a left click or by boot's goldenViewMs timer
+   * through GW.interaction.claimGoldenNow(). Both paths settle exactly once
+   * (one goldenClaimed event, run ended, no duplicate FOIL). */
   newState({ nodes: ["t3-detector"], challenge: 3,
     golden: { mode: "detector", state: "revealed", source: "detector", x: 2.0, y: TABLE_TOP + 0.05, z: 0.2 } });
   movePlayer(1.8, 0.2);
@@ -1572,19 +1621,57 @@ group("golden_claim", () => {
   refreshHit();
   const hit = hitInfo();
   ok(hit && hit.type === "golden", "revealed golden wrapper is selectable", { hit });
-  let claimResult = null;
-  if (core && typeof core.claimGolden === "function") {
-    const original = core.claimGolden;
-    core.claimGolden = function () {
-      claimResult = original.apply(core, arguments);
-      return claimResult;
-    };
-  }
+  eq(manual().prompt, COPY.prompt.claim, "the C3 claim prompt still makes sense on the revealed golden",
+    { prompt: manual().prompt });
+  /* the front-of-camera view facts exposed by interaction.getGolden() */
+  const front = interaction.getGolden() || {};
+  ok(!!(front.presentation && front.presentation.mode === "front"),
+    "getGolden().presentation.mode is 'front'", { presentation: front.presentation });
+  eq(front.frontView, true, "getGolden().frontView is true");
+  eq(front.onTable, false, "getGolden().onTable is false (no table safe spot)");
+  eq(Number(front.viewMs), 1500, "getGolden().viewMs is timings.goldenViewMs (1500)");
+  ok(front.cameraSpace && Math.abs(Number(front.cameraSpace.x)) <= 1e-6
+    && Math.abs(Number(front.cameraSpace.y) + 0.02) <= 1e-6
+    && Math.abs(Number(front.cameraSpace.z) + 0.55) <= 1e-6,
+    "getGolden().cameraSpace is ~(0,-0.02,-0.55)", { cameraSpace: front.cameraSpace });
+  ok(!!front.position && Number.isFinite(Number(front.position.x)),
+    "getGolden().position exposes the live front-view world point", { position: front.position });
+  ok(front.viewing === true, "getGolden().viewing is true while the wrapper is shown in front");
+  /* claimGoldenNow(): the boot-timer settlement path (idempotent) */
+  const foilBeforeClaim = Number(state.data.foil);
+  claimGoldenCalls = 0;
+  state.events = [];
+  eq(interaction.claimGoldenNow(), true, "GW.interaction.claimGoldenNow() claims the revealed golden");
+  eq(claimGoldenCalls, 1, "claimGoldenNow calls core.claimGolden exactly once");
+  eq(manual().goldenClaimed, true, "getManualState reports goldenClaimed");
+  eq((state.data.golden || {}).state, "claimed", "the golden record becomes 'claimed'");
+  eq(state.ended, true, "the claim ends the run (settlement screen)");
+  const claimEvents = (state.events || []).filter((event) => event && event.type === "goldenClaimed");
+  eq(claimEvents.length, 1, "exactly one goldenClaimed event is emitted");
+  eq(Number(state.data.foil), foilBeforeClaim, "claiming the golden adds no FOIL");
+  eq(interaction.claimGoldenNow(), false, "a second claimGoldenNow() is refused (idempotent)");
+  eq(claimGoldenCalls, 1, "the second claim never reaches core.claimGolden");
+  const afterSettlement = interaction.getGolden() || {};
+  eq(afterSettlement.claimed, true, "getGolden().claimed is true after the settlement");
+  eq(afterSettlement.viewing, false, "getGolden().viewing is false after the settlement");
+  eq(interaction.claimGoldenNow(), false, "claimGoldenNow() is refused once the run has ended");
+  /* the early left-click claim path still works exactly once */
+  newState({ nodes: ["t3-detector"], challenge: 3,
+    golden: { mode: "detector", state: "revealed", source: "detector", x: 2.0, y: TABLE_TOP + 0.05, z: 0.2 } });
+  movePlayer(1.8, 0.2);
+  setHits([goldenHit()]);
+  refreshHit();
+  const clickFoil = Number(state.data.foil);
+  claimGoldenCalls = 0;
+  state.events = [];
   primaryDown();
   primaryUp();
-  ok(claimResult !== null, "left click on the revealed golden calls core.claimGolden()", { claimResult });
-  ok(manual().goldenClaimed === true || (state.data.golden || {}).state === "claimed",
-    "golden claim is immediate (no hold)", { golden: state.data.golden, claimed: manual().goldenClaimed });
+  eq(claimGoldenCalls, 1, "left click on the revealed golden claims exactly once");
+  eq(manual().goldenClaimed, true, "the left-click claim latches goldenClaimed");
+  eq((state.data.golden || {}).state, "claimed", "the left-click claim marks the record claimed");
+  eq((state.events || []).filter((event) => event && event.type === "goldenClaimed").length, 1,
+    "the left-click claim emits exactly one goldenClaimed event");
+  eq(Number(state.data.foil), clickFoil, "the left-click claim adds no FOIL");
   ok(manual().hold == null || manual().hold.active === false, "claiming leaves no active hold");
 
   newState({ nodes: ["t3-detector"], challenge: 3,
@@ -1617,6 +1704,21 @@ group("manual_fields", () => {
   ok(debugSnapshot.lastClickLatencyMs != null, "getDebug exposes lastClickLatencyMs");
   ok(!("actionLock" in snapshot) && !("worldBusy" in snapshot),
     "manual state has no actionLock/worldBusy fields");
+  /* docs/20 §2.2: the stage-2 job snapshot now carries pour/unwrap phase + heap
+   * stackId (the box no longer opens; the line pours then unwraps from the heap). */
+  autoState.installed = true;
+  autoState.paused = false;
+  autoState.reason = "";
+  autoState.job = { stage: 2, slot: 1, phase: "unwrap", stackId: 4, waitMs: 350 };
+  frame(1 / 60);
+  const autoSnap = manual().auto || {};
+  ok(!!autoSnap.job && Number(autoSnap.job.stage) === 2,
+    "manual auto snapshot exposes the stage-2 job", { job: autoSnap.job });
+  eq(autoSnap.job && autoSnap.job.phase, "unwrap", "the job snapshot keeps the unwrap phase");
+  eq(autoSnap.job && autoSnap.job.stackId, 4, "the job snapshot keeps the heap stackId");
+  eq(autoSnap.job && autoSnap.job.slot, 1, "the job snapshot keeps the box slot");
+  autoState.job = null;
+  frame(1 / 60);
 });
 
 group("hud_copy", () => {

@@ -519,8 +519,16 @@
   }
 
   /* The golden wrapper manual visual is owned by GW.world.rig in v0.7; keep the
-   * beam/burst helpers defensive when the rig is missing (e.g. partial builds). */
+   * beam/burst helpers defensive when the rig is missing (e.g. partial builds).
+   * docs/20 §3: the revealed wrapper is viewed in FRONT OF THE CAMERA, so the
+   * fallback point follows the camera instead of the old table tray spot. */
   function goldenFallbackPoint() {
+    const camera = GW.world.camera;
+    if (camera && camera.position && camera.quaternion) {
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+      const down = new THREE.Vector3(0, -0.02, 0).applyQuaternion(camera.quaternion);
+      return camera.position.clone().addScaledVector(forward, 0.55).add(down);
+    }
     const tableTop = typeof GW.world.tableTopY === "number" ? GW.world.tableTopY : 0.95;
     const tray = GW.world.stations && GW.world.stations.tray ? GW.world.stations.tray : { x: 2.8, z: 0.45 };
     return new THREE.Vector3(tray.x, tableTop + 0.12, tray.z);

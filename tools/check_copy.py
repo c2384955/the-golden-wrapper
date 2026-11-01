@@ -11,12 +11,14 @@ Checks:
   * no browser code that positions, warps or clamps the OS cursor
   * file size is within the single-file budget
   * copy.json does not invent show time/price/line-up fields
-  * v0.7.6 tuning contract: 11 nodes, 50 crates x 8 boxes x 60 chocolates,
-    save v6, 2 FOIL economy, 7.4 m table, east iron window target (no belt
-    mesh/collider), true 2x2x2 crate (1.20x0.82x0.50 / box lidH 0.028),
-    tray 72, open-top box + complete open-crate frame with pried panels, golden
-    presented outside containers, magic hands removed with carrier models,
-    handheld detector wired.
+  * v0.7.7 contract: 11 nodes, 50 crates x 8 boxes x 60 chocolates,
+    save v6, 2 FOIL economy, 7.4 m table, east iron window target, true 2x2x2
+    crate (1.20x0.82x0.50 / box lidH 0.028), tray 72, complete open-crate frame
+    with pried panels, golden presented outside containers, magic hands removed
+    with carrier models, handheld detector wired, automation pours a box into a
+    heap and unwraps from the heap (autoUnwrapStackPiece/autoPourBox), and the
+    revealed golden is viewed in front of the camera then auto-settled
+    (goldenViewMs/claimGoldenNow).
 
 Only Python's standard library is used.
 """
@@ -281,7 +283,7 @@ def main() -> int:
                 "takeBoxMs", "placeBoxMs", "eatMs", "conveyorOpenMs", "emptyBoxFadeMs",
                 "trayPourMs", "autoStage1Ms", "autoUnwrapMs", "autoExportMs", "autoFlyMs",
                 "goldenSlowMs", "goldenRevealMs", "openCrateSettleMs",
-                "detectorCarryMs", "detectorStowMs"):
+                "detectorCarryMs", "detectorStowMs", "goldenViewMs"):
         if not isinstance(timings.get(key), (int, float)) or timings.get(key) <= 0:
             fail(f"tuning.json timings.{key} missing/not positive")
     if not (0.4 <= float(timings.get("emptyBoxFadeMs", 0)) / 1000.0 <= 0.6):
@@ -296,7 +298,7 @@ def main() -> int:
                 "takeTableBox", "pickChocolate", "placeChocolate", "holdUnwrap", "unwrapFirst",
                 "dragTray", "carryTray", "placeTray", "pourTray", "depositChocolate",
                 "trayEmpty", "trayFull", "eatFree", "claim", "goldenClear", "goldenAim",
-                "putDetectorDown", "detectorHandsFull", "autoTray"):
+                "putDetectorDown", "detectorHandsFull", "autoTray", "goldenFound"):
         if key not in prompt:
             fail(f"copy.json prompt.{key} missing (v0.7.6 detector/auto-tray flow)")
     for forbidden_prompt in ("dockTray", "trayDocked", "conveyorRunning", "padFull", "pressWrapped", "dragTrayToPress"):
@@ -354,6 +356,8 @@ def main() -> int:
         "2x2x2", "crateBoxSlots", "priedPanel", "openCrateFrontPanels", "openCrateLids",
         "autoDepositHeldBare", "setDetectorCarry", "hud-detector", "detectorCarryMs",
         "emissiveIsColor", "TRAY_COLS", "TRAY_ROWS", "TRAY_LAYERS",
+        "autoUnwrapStackPiece", "autoPourBox", "goldenViewMs", "claimGoldenNow",
+        "goldenFound",
     ]
     missing = [marker for marker in required_markers if marker not in html]
     if missing:
@@ -376,7 +380,7 @@ def main() -> int:
 
     print(f"[copy] OK: {target.relative_to(ROOT) if target.is_relative_to(ROOT) else target}")
     print(f"[copy] {size:,} bytes; 1 inline <script>; facts=5; credits tokens={len(CREDIT_TOKENS)}; cursor-control guards={len(FORBIDDEN_CURSOR_CONTROL)}")
-    print(f"[copy] nodes={len(nodes)}; pile=50x8x60; save v6; 2 FOIL; C1 15 manual; C2 156; table 7.4; east iron window (belt data-only); crate 1.20x0.82x0.50 2x2x2; tray 72; handheld detector; copy keys={len(copy)}")
+    print(f"[copy] nodes={len(nodes)}; pile=50x8x60; save v6; 2 FOIL; C1 15 manual; C2 156; table 7.4; east iron window (belt data-only); crate 1.20x0.82x0.50 2x2x2; tray 72; handheld detector; heap unwrap; golden front view; copy keys={len(copy)}")
     return 0
 
 

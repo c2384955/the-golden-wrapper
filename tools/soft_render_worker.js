@@ -1051,6 +1051,35 @@ const DETECTOR_HAND_CAM = {
   target: [-1.05, 0.6, -1.7],
 };
 
+/* v0.7.7 audit poses: the automation pours its box into the fixed heap at
+ * (boxSlot.x, tableSlots[0].z + pileOffsetZ) and the revealed golden is viewed
+ * in front of the player camera (so world camera == render camera here). */
+const AUTO_SLOT = tableSlots[0] || { x: -2.65, z: 0.95 };
+const AUTO_PILE_Z = AUTO_SLOT.z + pileOffsetZ;
+const AUTO_POUR_CAM = {
+  position: [AUTO_SLOT.x + 1.15, 1.5, AUTO_SLOT.z - 1.05],
+  target: [AUTO_SLOT.x, 1.05, AUTO_SLOT.z],
+};
+const AUTO_HEAP_CAM = {
+  position: [AUTO_SLOT.x + 1.0, 1.45, AUTO_PILE_Z - 0.95],
+  target: [AUTO_SLOT.x, 1.12, AUTO_PILE_Z + 0.05],
+};
+const GOLDEN_FRONT_CAM = {
+  position: [0.9, 1.6, -1.9],
+  target: [0.4, 1.35, 0.6],
+};
+const TABLE_TOP_Y = Number(TUNING.layout && TUNING.layout.table && TUNING.layout.table.topY) || 0.95;
+function tableTopY() {
+  return TABLE_TOP_Y;
+}
+function frontOfWorldCamera(distance) {
+  const cam = world && world.camera;
+  if (!cam || !cam.position || !cam.quaternion) return { x: 0, y: 1.5, z: 0 };
+  const d = Number.isFinite(Number(distance)) ? Number(distance) : 0.55;
+  const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+  return { x: cam.position.x + dir.x * d, y: cam.position.y + dir.y * d, z: cam.position.z + dir.z * d };
+}
+
 /* Each QA spec returns { state, script, note }.  The script is executed after
  * world.reset + rig.reset + magic.reset; frames steps call world.update so the
  * real rig/magic/fx animation code advances.  Everything is tolerant: a
@@ -1182,7 +1211,45 @@ function buildQa(name) {
       ],
     });
     script.push({ frames: 16 });
-  } else if (qa === "golden") {
+  } else if (qa === "auto-pour") {
+    const table = emptyTable();
+    table[0] = { chocolates: 60, open: false, auto: true };
+    applyData(state, {
+      table, hand: [], stacks: [], openCrates: [],
+      nodes: ["t1-tray", "t1-stack1"], challenge: 2,
+      tray: { x: trayHome.x, z: trayHome.z, chocolates: 0 },
+    });
+    note = "automation stage 2 pours its table box into the fixed wrapped heap (manual pour animation)";
+    script.push({ frames: 1 });
+    script.push({
+      call: (current) => {
+        safe(() => (core && typeof core.pourBox === "function" ? core.pourBox(current, 0) : false), false);
+        safe(() => (rig && typeof rig.pourBox === "function" ? rig.pourBox(0) : false), false);
+      },
+    });
+    script.push({ frames: 40 });
+  } else if (qa === "auto-unwrap-heap" || qa === "auto-heap") {
+    const heap = newStack(-1, 60, true, AUTO_SLOT.x, AUTO_PILE_Z, 4242);
+    applyData(state, {
+      table: emptyTable(), hand: [], openCrates: [],
+      stacks: [heap],
+      nodes: ["t1-tray", "t1-stack1"], challenge: 2,
+      tray: { x: trayHome.x, z: trayHome.z, chocolates: 0 },
+    });
+    note = "automation unwraps from the poured heap: carrier lifts a wrapped piece from the heap top";
+    script.push({ frames: 2 });
+    script.push({
+      call: (current) => {
+        const evt = {
+          type: "autoUnwrapPiece", slot: 0, stackId: 0,
+          from: { x: heap.x, y: tableTopY() + 0.34 + 0.03, z: heap.z },
+          remaining: 59, output: { kind: "tray" }, foil: 1,
+        };
+        safe(() => (magic && typeof magic.update === "function" ? magic.update(1 / 60, current, [evt]) : false), false);
+      },
+    });
+    script.push({ frames: 14 });
+  } else if (qa === "golden" || qa === "golden-front") {
     applyData(state, {
       challenge: 3,
       nodes: ["t1-tray", "t1-stack1", "t3-detector"],
@@ -1194,13 +1261,19 @@ function buildQa(name) {
       tray: { x: trayHome.x, z: trayHome.z, chocolates: 6 },
       golden: { mode: "detector", state: "revealed", source: "detector", x: 2.0, y: 1.0, z: 0.2 },
     });
-    note = "revealed golden ticket at the frozen safe spot";
+    note = "revealed golden wrapper viewed in front of the camera (v0.7.7 front view)";
     script.push({ frames: 2 });
     script.push({
       call: (current) => {
+        const cam = world && world.camera;
+        if (cam && cam.position) {
+          cam.position.set(GOLDEN_FRONT_CAM.position[0], GOLDEN_FRONT_CAM.position[1], GOLDEN_FRONT_CAM.position[2]);
+          if (typeof cam.lookAt === "function") cam.lookAt(GOLDEN_FRONT_CAM.target[0], GOLDEN_FRONT_CAM.target[1], GOLDEN_FRONT_CAM.target[2]);
+          if (typeof cam.updateMatrixWorld === "function") cam.updateMatrixWorld(true);
+        }
         safe(() => (rig && typeof rig.spawnGolden === "function" ? rig.spawnGolden(current) : false), false);
-        safe(() => (fx && typeof fx.goldenReveal === "function" ? fx.goldenReveal({ x: 2.0, y: 1.0, z: 0.2 }) : false), false);
-        safe(() => (magic && typeof magic.update === "function" ? magic.update(1 / 60, current, [{ type: "goldenReveal", x: 2.0, y: 1.0, z: 0.2 }]) : false), false);
+        safe(() => (fx && typeof fx.goldenReveal === "function" ? fx.goldenReveal(frontOfWorldCamera(0.55)) : false), false);
+        safe(() => (magic && typeof magic.update === "function" ? magic.update(1 / 60, current, []) : false), false);
       },
     });
     script.push({ frames: 26 });
@@ -1307,9 +1380,24 @@ const POSES = {
     camera: { position: [3.05, 2.1, -2.15], target: [-0.75, 1.05, 0.35] },
   },
   /* Revealed golden ticket at the frozen safe spot (2.0, 0.2). */
+  /* v0.7.7: automation pour visual (box -> fixed heap, manual pour animation). */
+  "auto-pour": {
+    qa: "auto-pour",
+    camera: AUTO_POUR_CAM,
+  },
+  /* v0.7.7: automation unwraps from the poured heap (carrier lifts from heap top). */
+  "auto-heap": {
+    qa: "auto-unwrap-heap",
+    camera: AUTO_HEAP_CAM,
+  },
+  /* v0.7.7: revealed golden wrapper viewed in front of the camera. */
+  "golden-front": {
+    qa: "golden-front",
+    camera: GOLDEN_FRONT_CAM,
+  },
   golden: {
-    qa: "golden",
-    camera: { position: [2.42, 1.42, -0.35], target: [2.05, 1.0, 0.2] },
+    qa: "golden-front",
+    camera: GOLDEN_FRONT_CAM,
   },
   /* East cargo window / hatch mask / window pick target. */
   window: {

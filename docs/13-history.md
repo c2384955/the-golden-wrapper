@@ -1,7 +1,7 @@
 # 历史记录（归档）— v0.7.2 之前
 
 > 本文件只存放历史版本、历史验收修改、历史模拟/测试与检查点。**除本文件与 [docs/04-prompt-log.md](04-prompt-log.md) 外，其他文档只记录当前状态。**
-> 当前实现合同：[docs/19-v0.7.6-contract.md](19-v0.7.6-contract.md)；规则基础 [docs/16-v0.7.4-contract.md](16-v0.7.4-contract.md)；v0.7.5 视觉合同为历史。
+> 当前实现合同：[docs/20-v0.7.7-contract.md](20-v0.7.7-contract.md)；规则基础 [docs/16-v0.7.4-contract.md](16-v0.7.4-contract.md)；v0.7.5/19 视觉合同为历史。
 > 历史专项文档（保留）：[docs/10-v0.7.1-acceptance-changes.md](10-v0.7.1-acceptance-changes.md)（v0.7.1 验收，已归档）、[docs/08-mouse-diagnosis.md](08-mouse-diagnosis.md)（鼠标诊断记录）。
 
 ## 1. GDD 版本变更（v0.1–v0.5.1）
@@ -128,7 +128,7 @@
 - 检查点：用户 2026-11-01 要求保存 **`v0.7.5-checkpoint`**（阶段性检查点，非 release/acceptance tag）；下一轮提示词 [docs/18](18-next-conversation-prompt-v0.7.6.md)。
 - 未做：Chrome/Edge 运行验收 HELD；真人 5 局、教室 fps、M4、M1/M2 手工修改；不宣布最终完成。
 
-## 12. v0.7.6 变更摘要（当前）
+## 12. v0.7.6 变更摘要（历史）
 
 - 世界/rig：板条箱 **1.20×0.82×0.50**、内部 1.156×0.768×0.456；开箱按 **2×2×2** 摆 8 个全尺寸箱（0.572×0.378×0.222 含盖）；开箱完整框架 + 拆下前板/顶盖实体落在堆脚；闭合箱角木/压条；`priedPanelRestsOnFloor/Settled`；空箱 200 ms 塌缩 + 500 ms ghost 淡出；箱堆 7.26×3.31×2.04 m。
 - **winding 根因**：`addQuad` 三角形顺序 `[a,b,c,a,c,d]` 与法线反向，FrontSide 在浏览器剔除所有自定义面（“少面/透视”根因）；改为 `[a,c,b,a,d,c]`，修复 418 三角形（openShell 132 / crateBoxProp 120 / crateTrim 96 / tableBoxTray 60 / tableBoxLiner 10）；`scene_probe` 永久断言。
@@ -141,5 +141,17 @@
 - 浏览器无关门禁：check_copy OK；core **655/0（27）**；select **163/0（9）**；automation **339/0（13）**；interaction **300/300（25）**；scene_probe **728/728（26）**；e2e static **49/0/0**；`node --check`/`py_compile` 干净。
 - 平衡：下界 1000×3 **band PASS**（normal 4:24.5/4:25.9、slow 5:50.3/5:52.5、fast 3:30.7/3:31.6、100%、全清 2.90–2.94 h；fast 余量 0.68 s）；比 v0.7.5 更慢是冻结模拟器托盘批处理伪影；**非真人 5 局**，未改成本。
 - 检查点：**`v0.7.6-checkpoint`**（阶段性，非 release/acceptance tag）。
+- 未做：Chrome/Edge 运行验收 HELD；真人 5 局、教室 fps、M4、M1/M2 手工修改；不宣布最终完成。
+
+## 13. v0.7.7 变更摘要（当前）
+
+- 用户需求（2026-11-01，v0.7.6 交付后）：① 自动线从箱里拆巧克力时“能透视箱子看见未拆封巧克力”；② 金券“从哪里开出来就放在哪里，自动化开出来就放在巧克力堆上面，手动开出来就做个动画放到桌上”。用户追问回答：自动线“直接像手动操作一样自动倒出巧克力堆，然后从堆上拿巧克力拆开，播放拆的动画，类似一个隐身的玩家站在桌子上”；金券“保持暂停保护，只改手动金券动画”“改成手动拆出来，放到面前查看，金光一闪，结算画面”。
+- 规则/自动线：新 `GW.core.autoUnwrapStackPiece`（wrapped 堆逐块拆、goldenBit 拒绝零变更、输出=原箱位裸堆合并→新裸堆→托盘→outputFull 零变更、+1 FOIL、不动 manual 计数、守恒、emit `autoUnwrapPiece{from:堆顶}`）；阶段 2 改为 `pour`（手动同一 `core.pourBox`，waitMs=pourMs/sugarActionMult）→ `unwrap`（380 ms/块），job `{stage:2,slot,phase,stackId,waitMs}` 持久化/旧 job 兼容；带金箱/堆永不倒/拆；裸输出堆占箱位时禁止放箱；unwarp 按 slot 每 tick 重解析堆索引。
+- 表现：删除 `updateAutoUnwrapBox` 开盖+箱内 60 块展示；boot 收 `autoPourBox` 调 `rig.pourBox` 播手动倒箱动画；magic 拆糖载体从堆顶（event.from）升起；自动箱在倒箱前闭合、箱内容不可见。金券揭示后 rig 相机空间 (0,−0.02,−0.55) 面前查看（380 ms 升起/跟随），boot `goldenViewMs=1500` 自动 `claimGolden` → `goldenClaimed` → 结算，claim 时金光闪；查看期间左键可提前结算；CONTINUE/DEMO 同流程。
+- 新 tuning `goldenViewMs=1500`；copy `prompt.goldenFound`；save v6/21 顶层字段不变；无新存档字段。
+- 最终 build：`game/the-golden-wrapper.html` **1,533,285 B / 26,833 lines / sha256 `373fd0851b1592f66e968bece048e291fc39347288c2cee14d0dfe32d75c8b21`**；1 inline script/0 external；预算 5,000,000 B（不压缩）；比 v0.7.6 +30,888 B。
+- 浏览器无关门禁：check_copy OK；core **685/0（28）**；select **163/0（9）**；automation **369/0（13）**；interaction **335/335（25）**；scene_probe **837/837（26）**；e2e static **51/0/0**；`node --check`/`py_compile` 干净。
+- 平衡：下界 1000×3 **band PASS**（normal 4:25.2/4:26.6、slow 5:50.0/5:52.2、fast 3:32.0/3:32.9、100%、全清 3.06–3.10 h；fast 余量 2.0 s）；自动每箱 +1.4 s 倒箱、金券 retrieval 去掉 step/aim；**非真人 5 局**，未改成本。
+- 检查点：**`v0.7.7-checkpoint`**（阶段性，非 release/acceptance tag）。
 - 未做：Chrome/Edge 运行验收 HELD；真人 5 局、教室 fps、M4、M1/M2 手工修改；不宣布最终完成。
 

@@ -114,6 +114,7 @@
     "autoExportMs": 420,
     "autoFlyMs": 300,
     "goldenRevealMs": 380,
+    "goldenViewMs": 1500,
     "detectorCarryMs": 240,
     "detectorStowMs": 220,
     "openCrateSettleMs": 320,

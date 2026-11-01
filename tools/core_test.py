@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Core rules test runner for THE GOLDEN WRAPPER (v0.7.6 / save v6).
+"""Core rules test runner for THE GOLDEN WRAPPER (v0.7.7 / save v6).
 
 Standard library only on the Python side. It loads `src/tuning.json`, checks the
-frozen v0.7.6 tuning contract, then writes a Node harness to
+frozen v0.7.7 tuning contract, then writes a Node harness to
 `.tmp/core_test/run.js`, executes it with the local Node (>= 18) against the real
 `src/core/*.js` sources and parses the assertion report.
 
-Coverage (v0.7.6, docs/19 §4/§5.2, on top of the docs/16 rules):
+Coverage (v0.7.7, docs/19 §4/§5.2 + docs/20 §2/§4, on top of the docs/16 rules):
   * tuning v6: 11 nodes / frozen costs+requires+unlock, challenge2Nodes, 7.4 m
     table layout, short-belt conveyor schema, work triangle / detector / golden
     spot, crate 1.20x0.82x0.50 + chocolateBox lidH 0.028, tray capacity 72,
@@ -19,6 +19,13 @@ Coverage (v0.7.6, docs/19 §4/§5.2, on top of the docs/16 rules):
     hand chocolate moves in one call with no FOIL/counter change, wrapped pieces
     and boxes stay in hand, conservation, chocolatesPlaced {target:"tray",
     auto:true} + frozen onPlaceChocolates hook arguments.
+  * v0.7.7 autoUnwrapStackPiece (docs/20 §2.1/§2.3): wrapped-only heap unwrap,
+    goldenBit refusal with zero mutation, output merge / new bare stack at the
+    original table-box slot position / tray fallback, outputFull leaves the state
+    untouched, +1 FOIL + chocolatesUnwrapped with no manual-counter change,
+    conservation, emptied heap removed, autoUnwrapPiece event carries the
+    heap-top `from` point; the automatic line pours the box first (stage 2
+    pour -> unwrap job, an old {stage:2,slot} job is read as "pour").
   * save v6 canonical fields (21), SAVE_VERSION=6, accepted versions 1-6,
     STATE_FIELDS order, localStorage round-trip, unstarted/unknown rejection.
   * v1-v5 -> v6 migration: node remap (conveyor/winder/chute -> auto nodes),
@@ -117,6 +124,7 @@ EXPECTED_TIMINGS = {
     "autoExportMs": 420,
     "autoFlyMs": 300,
     "goldenRevealMs": 380,
+    "goldenViewMs": 1500,
     "detectorCarryMs": 240,
     "detectorStowMs": 220,
     "openCrateSettleMs": 320,
@@ -325,7 +333,7 @@ def build_tuning_checks(tuning: dict) -> list[tuple[str, bool, str]]:
 
     # ------------------------------------------------------------- timings #
     timings = get("timings", {})
-    add("timings v0.7.6 frozen keys+costs", timings == EXPECTED_TIMINGS, timings)
+    add("timings v0.7.7 frozen keys+costs", timings == EXPECTED_TIMINGS, timings)
     add("no trayDockMs timing", "trayDockMs" not in timings)
     add("no dock timing remnants", "conveyorDepositMs" not in timings and "glovesMult" not in timings)
 
@@ -437,6 +445,7 @@ def build_core_scan_checks() -> list[tuple[str, bool, str]]:
             "takeTableBox",
             "autoTakeBoxToTable",
             "autoUnwrapPiece",
+            "autoUnwrapStackPiece",
             "autoExportPiece",
             "exportTray",
             "boxesRemainingInWorld",
@@ -798,7 +807,7 @@ eq('derived removed v0.7.3 fields', [typeof info0.autoRate, typeof info0.autoRat
 eq('derived fresh hand/tray/stack/table', [info0.handCapacity, info0.handCount, info0.handFree, info0.trayUnlocked, info0.trayCount, info0.stackCount, info0.tableCount], [1, 0, 1, false, 0, 0, 0]);
 check('derived fresh canPry/crowbar/pryNeeded', info0.canPry === true && info0.crowbar === false && info0.pryNeeded === 4, info0.pryNeeded);
 eq('derived fresh automationCount/boxesRemaining', [info0.automationCount, info0.boxesRemaining], [0, 400]);
-for (const api of ['takeTableBox', 'autoTakeBoxToTable', 'autoUnwrapPiece', 'autoExportPiece', 'exportTray', 'boxesRemainingInWorld', 'autoDepositHeldBare', 'conveyorBelt', 'conveyorPour', 'workTriangle', 'detectorSpot', 'goldenSpot', 'pryCrate', 'pryStatus', 'pickChocolate', 'pickTrayChocolate', 'placeChocolates', 'unwrapHeld', 'setTrayPosition', 'depositHeldChocolates', 'eatChocolate', 'takeBox', 'placeBox', 'pourBox', 'freeSlot', 'totalChocolates', 'openCrates', 'isExposed', 'exposedIndices', 'tableRect', 'boxSlots', 'trayHome']) {
+for (const api of ['takeTableBox', 'autoTakeBoxToTable', 'autoUnwrapPiece', 'autoUnwrapStackPiece', 'autoExportPiece', 'exportTray', 'boxesRemainingInWorld', 'autoDepositHeldBare', 'conveyorBelt', 'conveyorPour', 'workTriangle', 'detectorSpot', 'goldenSpot', 'pryCrate', 'pryStatus', 'pickChocolate', 'pickTrayChocolate', 'placeChocolates', 'unwrapHeld', 'setTrayPosition', 'depositHeldChocolates', 'eatChocolate', 'takeBox', 'placeBox', 'pourBox', 'freeSlot', 'totalChocolates', 'openCrates', 'isExposed', 'exposedIndices', 'tableRect', 'boxSlots', 'trayHome']) {
   check('GW.core.' + api + ' exposed', typeof core[api] === 'function');
 }
 for (const gone of ['recycleTray', 'recycle', 'conveyorDock', 'trayDocked']) {
@@ -1036,6 +1045,84 @@ eq('exportTray one-shot', [exported.ok, exported.count, exported.foil, exported.
 eq('exportTray counters + event', [et.data.chocolatesExported, trayCount(et), eventsOf(et, 'trayPour').length], [3, 0, 1]);
 bad('exportTray empty', core.exportTray(et), 'trayEmpty');
 bad('exportTray locked', core.exportTray(fresh()), 'locked');
+
+// --------------------------------------------------------------------- //
+setGroup('auto-unwrap-stack');
+// v0.7.7 docs/20 §2.1/§2.3: the automatic line POURS a normal table box into a
+// real fixed wrapped heap (the manual pourBox primitive) and then unwraps that
+// heap top by top. Wrapped-only; a goldenBit heap is refused.
+const aus = heapSetup();
+check('heapSetup pours a fixed wrapped heap', !!(aus.setup && aus.setup.ok === true), aus.setup);
+const ausState = aus.state;
+const ausStackId = aus.stackId;
+const BOX0 = TUNING.layout.table.boxSlots[0];
+const ausCountBefore = core.stacks.stackCount(ausState, ausStackId);
+const ausTotalBefore = core.totalChocolates(ausState);
+const ausPiece = core.autoUnwrapStackPiece(ausState, ausStackId);
+ok('autoUnwrapStackPiece commits one heap piece', ausPiece);
+eq('autoUnwrapStackPiece result shape', [ausPiece.stackId, ausPiece.slot, ausPiece.remaining, ausPiece.foil, ausPiece.emptied], [ausStackId, 0, 59, 1, false]);
+eq('heap piece accounting', [ausState.data.foil, ausState.data.chocolatesUnwrapped, ausState.data.manualUnwrapped, ausState.data.chocolatesExported], [1, 1, 0, 0]);
+check('heap source loses one bit', core.stacks.stackCount(ausState, ausStackId) === ausCountBefore - 1);
+const ausOut = ausState.data.stacks[ausPiece.output.stackId];
+check('heap output starts a bare free stack at the original table-box slot', !!ausOut && ausOut.wrapped === false && ausOut.auto === true
+  && Math.abs(ausOut.x - BOX0.x) < 1e-9 && Math.abs(ausOut.z - BOX0.z) < 1e-9, ausOut);
+eq('heap piece conservation', core.totalChocolates(ausState), ausTotalBefore);
+eq('heap piece keeps totalChocolates 24,000', core.totalChocolates(ausState), 24000);
+const ausEvent = eventsOf(ausState, 'autoUnwrapPiece').pop();
+eq('heap piece event fields', [ausEvent.slot, ausEvent.stackId, ausEvent.remaining, ausEvent.foil, ausEvent.completed], [0, ausStackId, 59, 1, false]);
+check('heap piece event from is the heap top above the table', !!ausEvent.from && ausEvent.from.y > TUNING.layout.table.topY
+  && Math.abs(ausEvent.from.x - BOX0.x) < 1e-9, ausEvent.from);
+const ausPiece2 = core.autoUnwrapStackPiece(ausState, ausStackId);
+check('second heap piece merges the bare output stack', ausPiece2.ok && ausPiece2.output.kind === 'stack'
+  && ausPiece2.output.stackId === ausPiece.output.stackId && core.stacks.stackCount(ausState, ausPiece.output.stackId) === 2, ausPiece2);
+eq('two heap pieces pay 2 FOIL', [ausState.data.foil, ausState.data.chocolatesUnwrapped], [2, 2]);
+bad('autoUnwrapStackPiece bad stackId', core.autoUnwrapStackPiece(fresh(), 9), 'stack');
+const ausBare = fresh();
+forgeStack(ausBare, { remaining: core.stacks.fullBits(2), wrapped: false });
+bad('autoUnwrapStackPiece refuses a bare stack', core.autoUnwrapStackPiece(ausBare, 0), 'notWrapped');
+const ausGolden = fresh();
+forgeStack(ausGolden, { remaining: core.stacks.fullBits(2), wrapped: true, goldenBit: 1 });
+const ausGoldenTotal = core.totalChocolates(ausGolden);
+bad('autoUnwrapStackPiece refuses a golden heap', core.autoUnwrapStackPiece(ausGolden, 0), 'golden');
+eq('golden heap untouched', [core.stacks.stackCount(ausGolden, 0), ausGolden.data.foil, core.totalChocolates(ausGolden)], [2, 0, ausGoldenTotal]);
+// A free wrapped heap cannot start a new stack on its own spot, so it falls
+// back to the tray when the tray is unlocked.
+const ausFree = fresh();
+giveTray(ausFree, 0);
+forgeStack(ausFree, { x: 2.4, z: 0.45, remaining: core.stacks.fullBits(1), wrapped: true });
+const ausFreePiece = core.autoUnwrapStackPiece(ausFree, 0);
+check('free heap piece falls back to the tray', ausFreePiece.ok && ausFreePiece.output.kind === 'tray' && trayCount(ausFree) === 1, ausFreePiece);
+eq('free heap piece slot is -1', ausFreePiece.slot, -1);
+// outputFull: eight full bare free stacks + locked tray -> no mutation at all.
+const ausFull = fresh();
+forgeStack(ausFull, { x: 2.4, z: 0.45, remaining: core.stacks.fullBits(1), wrapped: true });
+for (let i = 0; i < 8; i += 1) ausFull.data.stacks.push({ slot: -1, x: -3.0 + i * 0.3, z: 1.1, seed: i + 1, remaining: core.stacks.fullBits(60), wrapped: false, auto: false });
+const ausFullBefore = JSON.stringify(ausFull.data.stacks);
+const ausFullTotal = core.totalChocolates(ausFull);
+const ausFullResult = core.autoUnwrapStackPiece(ausFull, 0);
+bad('autoUnwrapStackPiece outputFull when no space', ausFullResult, 'outputFull');
+eq('outputFull leaves the heap untouched', JSON.stringify(ausFull.data.stacks), ausFullBefore);
+eq('outputFull pays no FOIL', [ausFull.data.foil, ausFull.data.chocolatesUnwrapped], [0, 0]);
+eq('outputFull conserves totalChocolates', core.totalChocolates(ausFull), ausFullTotal);
+// A heap that empties is removed; the reported output address survives the splice.
+const ausEmpty = fresh();
+ausEmpty.data.stacks.push({ slot: 0, x: BOX0.x, z: 0.45, seed: 9, remaining: core.stacks.fullBits(2), wrapped: true, auto: true });
+const ausEmpty1 = core.autoUnwrapStackPiece(ausEmpty, 0);
+const ausEmpty2 = core.autoUnwrapStackPiece(ausEmpty, 0);
+check('emptied heap is removed', ausEmpty1.ok && ausEmpty2.ok && ausEmpty2.emptied === true && ausEmpty2.remaining === 0
+  && ausEmpty.data.stacks.length === 1 && ausEmpty.data.stacks[0].wrapped === false, ausEmpty.data.stacks);
+check('emptied heap output address stays valid after the splice', ausEmpty2.output.kind === 'stack'
+  && core.stacks.stackCount(ausEmpty, ausEmpty2.output.stackId) === 2, ausEmpty2.output);
+eq('emptied heap event completed flag', eventsOf(ausEmpty, 'autoUnwrapPiece').pop().completed, true);
+// The line never calls the manual onUnwrapHeld hook (golden only via the player).
+const ausHook = spyGolden(['onUnwrapHeld', 'onPick']);
+try {
+  const ausSpy = heapSetup();
+  core.autoUnwrapStackPiece(ausSpy.state, ausSpy.stackId);
+  eq('heap unwrap never calls onUnwrapHeld/onPick', [ausHook.of('onUnwrapHeld').length, ausHook.of('onPick').length], [0, 0]);
+} finally {
+  ausHook.restore();
+}
 
 // golden hook calls (spy)
 leHook = null;
@@ -1875,6 +1962,29 @@ if (loaded['automation.js'] && realAutomationModule) {
   GW.core.automation = realAutomationModule;
   const automationNormalized = core.normalizeData({ version: 6, started: true, pile: new Array(50).fill(8), automation: { jobs: [{ stage: 1, slot: 0 }], reservations: [] } });
   check('automation.normalize returns >1 job canonical shape', !!automationNormalized.automation && Array.isArray(automationNormalized.automation.jobs));
+  check('automation.normalize nests the stage-2 job (old slot-only -> pour)', (function () {
+    const pourJob = realAutomationModule.normalize({ jobs: [{ stage: 2, slot: 0 }], reservations: [] }).jobs[0];
+    const unwrapJob = realAutomationModule.normalize({ jobs: [{ stage: 2, slot: 0, phase: 'unwrap', stackId: 2 }], reservations: [] }).jobs[0];
+    const badPhase = realAutomationModule.normalize({ jobs: [{ stage: 2, slot: 0, phase: 'unwrap' }], reservations: [] }).jobs[0];
+    return pourJob.phase === 'pour' && unwrapJob.phase === 'unwrap' && unwrapJob.stackId === 2 && badPhase.phase === 'pour';
+  })());
+  check('automation stage 2 pours first, then unwraps the heap', (function () {
+    const state = fresh();
+    state.data.started = true;
+    state.data.challenge = 2;
+    state.data.nodes = ['t2-auto-unwrap'];
+    state.data.table[0] = { chocolates: 60, open: false, auto: true };
+    const beforeTotal = core.totalChocolates(state);
+    for (let i = 0; i < 40; i += 1) core.tick(state, 100);
+    const poured = eventsOf(state, 'autoPourBox');
+    return poured.length === 1 && poured[0].slot === 0 && poured[0].count === 60
+      && state.data.table[0] === null
+      && state.data.stacks.some(function (stack) { return stack.slot === 0 && stack.wrapped === true; })
+      && eventsOf(state, 'autoUnwrapPiece').length >= 1
+      && state.data.chocolatesUnwrapped >= 1
+      && state.data.manualUnwrapped === 0
+      && core.totalChocolates(state) === beforeTotal;
+  })());
 } else {
   skipped('automation-module-interface', loaded['automation.js'] ? 'load error: ' + loadErrors['automation.js'] : 'core/automation.js not written yet');
 }
@@ -1960,7 +2070,7 @@ def print_checks(title: str, checks: list[tuple], verbose: bool) -> tuple[int, i
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run the v0.7.6 core rules test suite (Python + Node).")
+    parser = argparse.ArgumentParser(description="Run the v0.7.7 core rules test suite (Python + Node).")
     parser.add_argument("--node", default=None, help="path to the Node executable (default: found on PATH)")
     parser.add_argument("--verbose", action="store_true", help="print every passing check")
     parser.add_argument("--strict-skips", action="store_true", help="treat SKIP results (other modules absent) as failures")
@@ -2057,7 +2167,7 @@ def main(argv: list[str] | None = None) -> int:
         if js_skip:
             print(f"[core_test] PASS (unit contract) - {js_skip} integration checks skipped until other owners land golden/automation/economy")
         else:
-            print("[core_test] PASS - v0.7.6 core rules match docs/16 + docs/19 §5.2")
+            print("[core_test] PASS - v0.7.7 core rules match docs/16 + docs/19 §5.2 + docs/20 §2")
         return 0
     print("[core_test] FAIL - see failing checks above", file=sys.stderr)
     return 1

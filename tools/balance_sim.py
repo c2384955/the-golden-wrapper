@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""Balance simulator for THE GOLDEN WRAPPER v0.7.4 (pure rules model, no engine).
+"""Balance simulator for THE GOLDEN WRAPPER v0.7.7 (pure rules model, no engine).
 
-v0.7.4 economy (docs/16 搂4/搂5/搂6/搂7):
+v0.7.4 economy (docs/16 §4/§5/§6/§7) with the v0.7.7 automated line (docs/20 §2):
   * 2 FOIL per chocolate: unwrap +1 and window export +1 (manual or automatic);
     Double Wrapper gives +2 on manual unwraps only. Free Taste gives +0.5.
   * C1 needs 15 MANUAL unwraps. C2 needs the three magic nodes
     (Haunted Hands 30 / Whisper Peel 50 / Night Chute 76, minimum 156).
   * The magic line consumes the SAME real inventory: stage 1 opens an exposed
     crate and moves one box to a free table slot every 3000 ms (one box at a
-    time); stage 2 unwraps one piece per 380 ms into a bare stack/tray; stage 3
-    exports one piece per 420 ms to the short-belt window. Fully automatic it
-    earns 2 FOIL per piece at 120 FOIL / 25.8 s box cycle (= 4.65 FOIL/s).
-  * C3: buy the Foil Detector (80) and claim the revealed shallow golden, or
-    clear all 50 crates / 400 boxes for the last-box golden (completionist
-    route, reported separately - not part of the normal band).
+    time); stage 2 v0.7.7 first POURS that box into a fixed wrapped heap
+    (pourMs = 1400 ms animation) and then unwraps the heap one piece per 380 ms
+    into a bare stack/tray; stage 3 exports one piece per 420 ms to the
+    short-belt window. Fully automatic it earns 2 FOIL per piece at 120 FOIL /
+    27.2 s box cycle (= 4.41 FOIL/s).
+  * C3: buy the Foil Detector (80), reveal the shallow golden by hand and watch
+    it in front of the camera (goldenViewMs = 1500 ms, auto-settle), or clear
+    all 50 crates / 400 boxes for the last-box golden (completionist route,
+    reported separately - not part of the normal band).
 
 Modelled policy (documented assumptions below; a LOWER BOUND on real play):
   * the player buys the C2 minimum route plus one hand upgrade:
@@ -24,9 +27,11 @@ Modelled policy (documented assumptions below; a LOWER BOUND on real play):
   * one action/one box at a time; walk costs derived from the frozen layout;
   * the automatic line is credited at its frozen stage intervals only while it
     has real boxes/bare chocolates; its startup phase is approximated and the
-    golden search wait uses the measured line cycle phase.
+    golden search wait uses the measured line cycle phase. The C3 golden is
+    retrieved with the real manual pour/pick/unwrap then the front-of-camera
+    view (no walk to a safe spot, no aiming, no claim click).
 
-Acceptance band (docs/16 搂4, frozen): normal p50 4:00-6:00, normal p95 <= 6:30,
+Acceptance band (docs/16 §4, frozen): normal p50 4:00-6:00, normal p95 <= 6:30,
 slow p95 <= 7:30, fast p50 >= 3:30, 100% completion. The tool reports the real
 numbers; it never edits frozen costs or fakes a PASS. The full-clear route is
 reported separately against the documented 2.8-3.3 h expectation.
@@ -121,6 +126,7 @@ class Config:
         self.auto_stage1 = float(sim.get("autoStage1Ms", timings.get("autoStage1Ms", 3000)))
         self.auto_unwrap = float(sim.get("autoUnwrapMs", timings.get("autoUnwrapMs", 380)))
         self.auto_export = float(sim.get("autoExportMs", timings.get("autoExportMs", 420)))
+        self.golden_view = float(sim.get("goldenViewMs", timings.get("goldenViewMs", 1500)))
 
         layout = tuning.get("layout", {})
         table = layout.get("table", {})
@@ -177,7 +183,6 @@ class Config:
         self.belt_stand = (self.belt_pour[0] - 1.5, self.belt_pour[1])  # within 2.6 m of tray home and the pour point
         self.first_slot = (float(self.table_slots[0]["x"]), float(self.table_slots[0]["z"])) if self.table_slots else (-2.65, 0.95)
         self.reveal_spot = self.tray_home  # manual unwrap places bare pieces into the tray
-        self.claim_spot = self.tray_home
 
         self.sim = sim
         self.profiles = {name: dict(profile) for name, profile in sim.get("profiles", {}).items()}
@@ -185,7 +190,10 @@ class Config:
         self.seeds = [int(value) for value in sim.get("seeds", [1, 2, 3])]
 
         # ---- derived model constants ------------------------------------- #
-        self.auto_box_cycle_s = (self.auto_stage1 + self.chocolates_per_box * self.auto_unwrap) / 1000.0
+        # v0.7.7 (docs/20 §2): stage 2 first POURS the box into a fixed wrapped
+        # heap (one pour animation per box) and only then unwraps it, so the box
+        # cycle gains pourMs on top of the stage-1 interval.
+        self.auto_box_cycle_s = (self.auto_stage1 + self.pour_ms + self.chocolates_per_box * self.auto_unwrap) / 1000.0
         self.auto_piece_rate = self.chocolates_per_box / self.auto_box_cycle_s  # pieces/s while a box is in the line
         self.auto_fx_rate = 2.0 * self.auto_piece_rate  # both wrap + export once Night Chute is installed
         self.belt_walk_ms = self.walk_ms(self.bench, self.belt_stand)
@@ -533,8 +541,10 @@ class Run:
 
     # -- golden retrieval --------------------------------------------------- #
     def retrieval_cost(self) -> None:
-        """Player pours the golden table box, picks/unwraps the golden piece and
-        claims it with the crosshair (docs/16 搂7)."""
+        """v0.7.7 (docs/20 §3/§5): the player pours the golden table box, picks
+        and unwraps the golden piece; the reveal is then presented in front of
+        the camera and auto-settles after goldenViewMs. There is no walk to a
+        safe spot and no aim/click claim any more."""
         self.walk_to(self.cfg.first_slot)
         self.work_pos = self.cfg.first_slot
         self.click()  # long-press pour the golden box
@@ -542,9 +552,7 @@ class Run:
         capacity = self.hand_capacity()
         self.click()  # pick the top of the wrapped stack (goldenBit = top)
         self.block(self.cfg.hold_unwrap + self.cfg.unwrap_stagger * max(0, capacity - 1))
-        self.walk_to(self.cfg.claim_spot)
-        self.block(float(self.profile["aimMs"]))
-        self.click()  # claim with the crosshair
+        self.block(self.cfg.golden_view)  # front-of-camera view -> auto-settle
 
     # -- full-clear route --------------------------------------------------- #
     def compute_full_clear(self) -> float | None:
@@ -798,7 +806,7 @@ def evaluate(report: dict) -> list[dict]:
 
 
 ASSUMPTIONS = """\
-### Model assumptions (v0.7.4 - calibrated against the frozen docs/16 values)
+### Model assumptions (v0.7.7 - calibrated against the frozen docs/16 values)
 
 1. **Time base / gestures.** A discrete click costs the modelled human cadence
    `profile.actionIntervalMs * jitter` (Gaussian sigma 0.06, clamped
@@ -839,24 +847,28 @@ ASSUMPTIONS = """\
    3000 ms at the lowest free slot and the player pours them by hand because
    Whisper Peel is not installed yet; the player walks to that slot and back to
    the tray for every pour/tray trip.
-6. **Magic line (frozen intervals).** After Whisper Peel: one box is unwrapped
-   per 22.8 s and stage 1 needs 3.0 s between boxes, so the automatic line
-   unwraps 60/25.8 s = 2.326 pieces/s. Before Night Chute the player manually
-   exports bare pieces with two clicks per hand batch plus one tray trip per 72
-   (lower bound, stack-to-tray walking ignored). After Night Chute both stages
-   run concurrently and the line earns 2 FOIL per piece = 120 FOIL / 25.8 s =
-   4.65 FOIL/s; startup transients are ignored.
-7. **C3 normal route.** The detector is bought with line FOIL (80 / 4.65 =
-   17.2 s) after a board trip. The marked golden sits in the next inner box of
+6. **Magic line (frozen intervals).** After Whisper Peel: stage 2 POURS the box
+   into a fixed wrapped heap (1.4 s pour animation) and then unwraps one piece
+   per 0.38 s, so one box takes 22.8 s to unwrap inside a 3.0 + 1.4 + 22.8 =
+   27.2 s box cycle; the automatic line unwraps 60/27.2 s = 2.21 pieces/s.
+   Before Night Chute the player manually exports bare pieces with two clicks
+   per hand batch plus one tray trip per 72 (lower bound, stack-to-tray walking
+   ignored). After Night Chute both stages run concurrently and the line earns
+   2 FOIL per piece = 120 FOIL / 27.2 s = 4.41 FOIL/s; startup transients are
+   ignored.
+7. **C3 normal route.** The detector is bought with line FOIL (80 / 4.41 =
+   18.1 s) after a board trip. The marked golden sits in the next inner box of
    the first open crate, so the automatic line brings it to the first free
-   table slot after the measured line-cycle phase (`25800 ms - phase`). The
+   table slot after the measured line-cycle phase (`27200 ms - phase`). The
    player then walks to that slot, long-press pours the golden box (0.7 + 1.4 s),
-   picks the top of the wrapped stack (goldenBit = top), unwraps (0.7 s), walks
-   to the revealed golden at the tray, aims (`profile.aimMs`) and claims.
+   picks the top of the wrapped stack (goldenBit = top), unwraps (0.7 s), and the
+   revealed wrapper is presented in front of the camera for `goldenViewMs`
+   (1.5 s) before the automatic settlement; there is no walk to a table safe
+   spot, no aiming and no claim click.
 8. **Full clear (completionist, reported separately).** No detector: after C2
-   the line finishes 399 of the 400 boxes (25.8 s/box) and the last box is
+   the line finishes 399 of the 400 boxes (27.2 s/box) and the last box is
    marked golden when it is taken (boxesRemainingInWorld === 1), then the same
-   pour/pick/unwrap/claim sequence ends the run. Expected 2.8-3.3 h; it is NOT
+   pour/pick/unwrap/view sequence ends the run. Expected 2.8-3.3 h; it is NOT
    part of the normal 4:00-6:00 band.
 9. **Not modelled.** Mis-clicks, drops, walking detours beyond the derived
    station walks, title/loading time, pausing, the visual search for the golden
@@ -884,7 +896,7 @@ def print_budget(cfg: Config) -> None:
     print(f"- C1 = {cfg.c1_bars} manual unwraps; C2 = {cfg.c2_nodes} minimum {c2_cost} FOIL")
     print(f"- modelled policy '{cfg.policy}': {' -> '.join(cfg.buy_order)} = {policy_cost} FOIL, then detector {cfg.cost(DETECTOR_NODE)}")
     print(f"- hand capacity 1/2/4/6; tray {cfg.tray_capacity}; stack {cfg.stack_capacity} x {cfg.max_free_stacks}; pile {cfg.pile_crates} crates / {cfg.boxes_total} boxes / {cfg.chocolates_total} chocolates")
-    print(f"- auto stage intervals 3000/380/420 ms -> box cycle {cfg.auto_box_cycle_s * 1000:.0f} ms; full line {cfg.auto_fx_rate:.2f} FOIL/s")
+    print(f"- auto stage intervals 3000 + pour {cfg.pour_ms:.0f} / {cfg.auto_unwrap:.0f} / {cfg.auto_export:.0f} ms -> box cycle {cfg.auto_box_cycle_s * 1000:.0f} ms; full line {cfg.auto_fx_rate:.2f} FOIL/s; golden view {cfg.golden_view:.0f} ms")
     print(f"- work triangle {cfg.bench} reach check: {'OK' if not cfg.reach_problems else '; '.join(cfg.reach_problems)}")
     print()
 
