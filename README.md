@@ -4,7 +4,7 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 
 产品形态：**3D 第一人称单文件网页游戏**。玩家在 **15×10×5 m** 巧克力工厂夜班仓库里，从 50 个板条箱堆掀板、取出巧克力箱、搬到 7.4 m 长桌倒箱，长按左键拆糖纸（**拆开 +1 FOIL**），把裸巧克力送进东墙**铁窗**（**再 +1 FOIL**），或用托盘一次倾倒；用 FOIL 买魔法自动线，最后用桌上的 **Foil Detector** 定位浅层金券（或清完 50 箱找最后一箱），拿到音乐会邀请函。
 
-> 当前状态：**v0.7.5 视觉/交互相位优化完成，代码/静态门禁全绿；Chrome/Edge 运行验收 HELD**。真人 5 局、教室 fps、M4、M1/M2 手工修改未做。**不是最终验收，未打新 tag。**
+> 当前状态：**v0.7.5 视觉/交互相位优化完成，代码/静态门禁全绿；已保存检查点 tag `v0.7.5-checkpoint`（非 release/acceptance tag）；Chrome/Edge 运行验收 HELD**。真人 5 局、教室 fps、M4、M1/M2 手工修改未做。**不是最终验收。**
 > **平衡 band 未达成**：lower-bound 模拟 normal p50 **3:46.1**、fast **3:03.0**（目标 4:00–6:00 / fast ≥3:30）；normal p95、slow p95、100% 完成、全清 2.8–3.3 h 达标。未改冻结成本/前置，未伪造 PASS。
 
 | 项目 | 内容 |
@@ -20,6 +20,7 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 
 | 文档 | 读它来回答 |
 |---|---|
+| [docs/18-next-conversation-prompt-v0.7.6.md](docs/18-next-conversation-prompt-v0.7.6.md) | **下一轮任务提示词**：板条箱 2×2×2/开箱建模/托盘 72/手持探测器/金券亮度 |
 | [docs/17-v0.7.5-polish-contract.md](docs/17-v0.7.5-polish-contract.md) | **v0.7.5 视觉/动画优化合同 + 实现结果**：删传送带/铁窗目标/托举手提/8 箱/开顶箱/金券外置/光点载体/测试 |
 | [docs/16-v0.7.4-contract.md](docs/16-v0.7.4-contract.md) | **v0.7.4 规则合同 + 结果**（v0.7.5 保留其规则/存档/布局业务约束） |
 | [docs/03-gdd.md](docs/03-gdd.md) | **游戏怎么做**：世界、操作、流程、科技树、挑战、存档、技术方案（v0.7.5） |
@@ -147,11 +148,12 @@ python tools/balance_sim.py --runs 1000 --policy tray-min
 
 - [x] 产品选型、合规核对、文档基线（3D 第一人称/单文件/无按钮/单货币）
 - [x] M1/`v0.4-vertical-slice`、M2/`v0.5-tech-tree`、M3/`v0.6-inspection`
-- [x] v0.7.1 检查点 `v0.7.1-checkpoint`；v0.7.3 检查点 `v0.7.3-checkpoint`
+- [x] v0.7.1 检查点 `v0.7.1-checkpoint`；v0.7.3 检查点 `v0.7.3-checkpoint`；v0.7.5 检查点 `v0.7.5-checkpoint`
 - [x] v0.7.4 代码/静态：2 FOIL、11 节点、魔法自动线、save v6、探测器/最后一箱、7.4 m 桌 + 短带、箱子/手部修复；build 1,396,815 B / `d48e52b9…`
-- [x] v0.7.5 视觉/交互相位：删短带、铁窗直选、托举手提、8 箱可见、开顶箱、金券外置、光点载体；build 1,446,840 B / `13f538cc…`；浏览器无关门禁全绿
+- [x] v0.7.5 视觉/交互相位：删短带、铁窗直选、托举手提、8 箱可见、开顶箱、金券外置、光点载体；build 1,446,840 B / `13f538cc…`；浏览器无关门禁全绿；已保存检查点 tag
 - [ ] Chrome/Edge 运行验收（HELD；用户手动或授权后进行）
 - [ ] 真人 5 局、教室 fps、M4、M1/M2 手工修改（未做，不声称）
 - [ ] 4–6 分钟 band 需要真人数据/成本决定（lower-bound 3:46，未证明）
 - [ ] Design rationale（本人撰写）、演讲排练
-- [ ] 通过运行验收后再决定新 tag（本轮不打）
+- [ ] v0.7.6 六项优化（见 docs/18），计划批准后实现
+- [ ] 通过运行验收后再决定 release tag（checkpoint tag 不是最终验收）

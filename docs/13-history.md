@@ -124,5 +124,6 @@
 - 最终 build：`game/the-golden-wrapper.html` **1,446,840 B / sha256 `13f538cc12450968a3cdd1c13ef9cae05aaca2f9263aff29f471f5d982ef63f2`**；24,249 lines；预算 1,450,000 B（用户 2026-11-01 为本轮批准）；1 inline script/0 external。
 - 浏览器无关门禁：check_copy OK；core 634/0；select 134/0；automation 339/0；interaction **186/186（23 groups）**；scene_probe **469/469（21 groups）**；e2e static **45/0/0**；`node --check`/`py_compile` 干净。
 - 平衡沿用 v0.7.4 的 lower-bound 数据：**4–6 分钟 band 未达成/未证明**；未改冻结成本，未伪造 PASS。
-- 未做：Chrome/Edge 运行验收 HELD；真人 5 局、教室 fps、M4、M1/M2 手工修改；本轮不打 tag。
+- 检查点：用户 2026-11-01 要求保存 **`v0.7.5-checkpoint`**（阶段性检查点，非 release/acceptance tag）；下一轮提示词 [docs/18](18-next-conversation-prompt-v0.7.6.md)。
+- 未做：Chrome/Edge 运行验收 HELD；真人 5 局、教室 fps、M4、M1/M2 手工修改；不宣布最终完成。
 

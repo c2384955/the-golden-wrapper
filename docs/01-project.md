@@ -1,6 +1,6 @@
 # 项目文档 — Winter Concert AI Project
 
-版本 v0.7.5 · 2026-11-01 · 状态：M1–M3 已完成；M4 暂停；v0.7.5 视觉/交互相位完成；Chrome/Edge 运行验收 HELD；人工验收未做
+版本 v0.7.5 · 2026-11-01 · 状态：M1–M3 已完成；M4 暂停；v0.7.5 视觉/交互相位完成；检查点 tag `v0.7.5-checkpoint` 已保存；Chrome/Edge 运行验收 HELD；人工验收未做
 
 ## 1. 项目背景
 
@@ -111,11 +111,12 @@ EAP AI Foundations 课程的 Winter Concert AI Project，个人作业。学生�
 | v0.7.2 代码/静态 | 10-31 | 历史（build 1,243,080 B） |
 | v0.7.3 `v0.7.3-checkpoint` | 10-31 | 代码/静态完成（build 1,234,597 B；浏览器 HELD） |
 | **v0.7.4** | **11-01** | 代码/静态完成（build 1,396,815 B / `d48e52b9…`）；2 FOIL/自动线/save v6/探测器+最后一箱；浏览器 HELD；不 tag |
-| **v0.7.5** | **11-01** | **视觉/交互相位完成（build 1,446,840 B / `13f538cc…`）；删短带/铁窗直选/托举手提/8 箱可见/开顶箱/金券外置/光点载体；浏览器 HELD；不 tag** |
+| **v0.7.5** | **11-01** | 视觉/交互相位完成（build 1,446,840 B / `13f538cc…`）；删短带/铁窗直选/托举手提/8 箱可见/开顶箱/金券外置/光点载体；保存检查点 `v0.7.5-checkpoint`；浏览器 HELD |
+| v0.7.6 | 待定 | 下一轮提示词 [docs/18](18-next-conversation-prompt-v0.7.6.md)：2×2×2 箱/开箱建模/托盘 72/手持探测器/金券亮度；计划未批准，未实现 |
 | 提交/演讲 | 待定 | 未完成 |
 
-- 当前 tag 保留：`v0.4-vertical-slice` → `v0.5-tech-tree` → `v0.6-inspection` → `v0.7.1-checkpoint` → `v0.7.3-checkpoint`。
-- 本轮**不打新 tag**；只有用户手动/授权浏览器验收通过后才考虑。
+- 当前 tag 保留：`v0.4-vertical-slice` → `v0.5-tech-tree` → `v0.6-inspection` → `v0.7.1-checkpoint` → `v0.7.3-checkpoint` → **`v0.7.5-checkpoint`**（阶段性检查点）。
+- `v0.7.5-checkpoint` **不是**最终验收/release；只有用户手动/授权浏览器验收通过后才考虑 release tag。
 
 ## 7. 风险
 
@@ -137,7 +138,7 @@ EAP AI Foundations 课程的 Winter Concert AI Project，个人作业。学生�
 3. **Design rationale**：**本人撰写**；AI 只做结构/语病检查（不得代写）。
 4. **Presentation**：提纲/排练未完成；现场演示需用户手动打开 build。
 - **人工项**：真人 5 局、教室 fps、M4、M1/M2 手工修改未做；不得代填或声称已验证。
-- 当前合同：[docs/17-v0.7.5-polish-contract.md](17-v0.7.5-polish-contract.md)（规则仍以 [docs/16](16-v0.7.4-contract.md) 为基础）；设计 [docs/03](03-gdd.md)；需求/待办 [docs/06](06-v0.7-revision-backlog.md)；历史 [docs/13](13-history.md)。
+- 当前合同：[docs/17-v0.7.5-polish-contract.md](17-v0.7.5-polish-contract.md)（规则仍以 [docs/16](16-v0.7.4-contract.md) 为基础）；下一轮提示词 [docs/18](18-next-conversation-prompt-v0.7.6.md)；设计 [docs/03](03-gdd.md)；需求/待办 [docs/06](06-v0.7-revision-backlog.md)；历史 [docs/13](13-history.md)。
 
 ## 9. AI 协作方式与诚信边界
 
