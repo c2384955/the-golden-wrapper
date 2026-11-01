@@ -1,6 +1,6 @@
 # 下一对话开始提示词 — v0.7.4 魔法自动化 / 2 糖纸经济 / 探测器通关 / 箱子与手部修复
 
-版本 v0.7.4-prompt · 2026-11-01 · 状态：**待执行（先只读探索 + 计划，用户批准后再改代码）**
+版本 v0.7.4-prompt · 2026-11-01 · 状态：**已执行；计划已批准，实现合同见 [docs/16-v0.7.4-contract.md](16-v0.7.4-contract.md)（浏览器验收 HELD，不 tag）**
 
 > 用法：新对话 → 计划模式 → 把下面「提示词正文」整段复制发送。
 > 当前检查点：tag **`v0.7.3-checkpoint`**，commit `26122c9`，build `game/the-golden-wrapper.html` **1,234,597 B / sha256 `bf41db00ddcd58b783d06eabee7236c114e6f8d66fb2f09c21e1e3eae813e10c`**。
