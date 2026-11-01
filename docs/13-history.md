@@ -1,7 +1,7 @@
 # 历史记录（归档）— v0.7.2 之前
 
 > 本文件只存放历史版本、历史验收修改、历史模拟/测试与检查点。**除本文件与 [docs/04-prompt-log.md](04-prompt-log.md) 外，其他文档只记录当前状态。**
-> 当前实现合同：[docs/14-v0.7.3-contract.md](14-v0.7.3-contract.md)；v0.7.2 合同 [docs/12](12-v0.7.2-contract.md) 为历史。
+> 当前实现合同：[docs/17-v0.7.5-polish-contract.md](17-v0.7.5-polish-contract.md)；规则基础 [docs/16-v0.7.4-contract.md](16-v0.7.4-contract.md)；v0.7.3 及更早合同为历史。
 > 历史专项文档（保留）：[docs/10-v0.7.1-acceptance-changes.md](10-v0.7.1-acceptance-changes.md)（v0.7.1 验收，已归档）、[docs/08-mouse-diagnosis.md](08-mouse-diagnosis.md)（鼠标诊断记录）。
 
 ## 1. GDD 版本变更（v0.1–v0.5.1）
@@ -101,7 +101,7 @@
 - 平衡：normal ≈5:16（集成 5:27）、slow ≈7:03（7:18）、fast ≈4:07（4:15）；原 3–5 分钟目标未达成，用户 2026-10-31 知情接受保留 156 成本。
 - 仍未做：Chrome/Edge 运行验收 HELD；真人 5 局、教室 fps、M4、M1/M2 手工修改；未打 tag。
 
-## 10. v0.7.4 变更摘要（当前 → 下一轮归档）
+## 10. v0.7.4 变更摘要（历史）
 
 - 经济：2 FOIL/块（拆 +1、送窗口 +1）；`t2-double` 手动拆 +2（合计 3/块）；`t2-free-taste` 无冷却吃 +0.5；C1 改为手动拆 15；旧 1:1 废除。
 - 科技树：11 节点（T1 5 / T2 5 / T3 1）；T2 auto-pry 30 / auto-unwrap 50 / auto-export 76 / double 40 / free-taste 60；T3 detector 80；C2 156；旧 T2 机械/旧 T3 删除。
@@ -114,4 +114,15 @@
 - 平衡：lower-bound efficient 1000×3：normal p50 3:46.1/p95 3:47.3；slow 5:20.4/5:22.4；fast 3:03.0/3:03.9；100% 完成；全清 slow 2.93 h / normal 2.91 h / fast 2.89 h（2.8–3.3 h 内）。**4–6 分钟 band 未达成/未证明**；tray-min normal 4:05 但 fast 3:17；未改冻结成本，未伪造 PASS。
 - 未做：Chrome/Edge 运行验收 HELD；真人 5 局、教室 fps、M4、M1/M2 手工修改；本轮不打 tag。
 
+## 11. v0.7.5 变更摘要（当前 → 下一轮归档）
+
+- 世界：东墙短传送带删除；铁窗框/窗扇/窗洞代理成为直接回收目标（内部 `conveyor`/`kind:"window"`），窗口嘴 (7.21,1.35,0.60)；无短带碰撞、无墙外模型。
+- 托盘：右键拿起为相机右下**手托姿态**（260 ms 抬起、连续跟随、轻摆）；铁窗释放=倾倒并回桌位；桌面释放=放回；其他=连续还原；快速点按保留旧放/拿语义；倾倒从实际盘沿出发。
+- 开箱/箱：开壳无顶/无挡视线内衬，**8 个 0.40 缩放箱体 4×2 展示全部可读**；320 ms 开壳沉降 + 木板抛飞；巧克力箱改开顶托盘 + 后铰链盖；糖块从盘内实际位置飞出；空箱 0.5 s 侧倒淡出。
+- 金券：总在桌面安全点 (2.0,0.2) **箱外**出现，380 ms 升起/放大 + 暖光；`insideContainer:false`。
+- 魔法：删除魔法手；光点 + 载体模型（迷你箱/带纸糖/裸糖），阶段 1 悬浮箱、阶段 2 拆纸→裸糖、阶段 3 送窗；2/3 并行载体池；光点大小/亮度/尾迹细化。
+- 最终 build：`game/the-golden-wrapper.html` **1,446,840 B / sha256 `13f538cc12450968a3cdd1c13ef9cae05aaca2f9263aff29f471f5d982ef63f2`**；24,249 lines；预算 1,450,000 B（用户 2026-11-01 为本轮批准）；1 inline script/0 external。
+- 浏览器无关门禁：check_copy OK；core 634/0；select 134/0；automation 339/0；interaction **186/186（23 groups）**；scene_probe **469/469（21 groups）**；e2e static **45/0/0**；`node --check`/`py_compile` 干净。
+- 平衡沿用 v0.7.4 的 lower-bound 数据：**4–6 分钟 band 未达成/未证明**；未改冻结成本，未伪造 PASS。
+- 未做：Chrome/Edge 运行验收 HELD；真人 5 局、教室 fps、M4、M1/M2 手工修改；本轮不打 tag。
 

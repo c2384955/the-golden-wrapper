@@ -113,6 +113,8 @@
     "autoUnwrapMs": 380,
     "autoExportMs": 420,
     "autoFlyMs": 300,
+    "goldenRevealMs": 380,
+    "openCrateSettleMs": 320,
     "goldenSlowMs": 700,
     "goldenSlowScale": 0.35,
     "eatMs": 500,

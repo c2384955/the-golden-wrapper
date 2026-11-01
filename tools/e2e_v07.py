@@ -150,11 +150,12 @@ from e2e_test import (  # noqa: E402
 ROOT = base.ROOT
 DEFAULT_BUILD = ROOT / "game" / "the-golden-wrapper.html"
 DEFAULT_OUT = ROOT / ".tmp" / "qa"
-# docs/16 §10 + user sign-off 2026-11-01: budget raised to 1,400,000 B (no compression).
-SIZE_BUDGET = 1_400_000
+# docs/17 §2 + user sign-off 2026-11-01: v0.7.5 budget raised to 1,450,000 B (no compression).
+SIZE_BUDGET = 1_450_000
 
 # ---------------------------------------------------------------------------
-# Frozen v0.7.4 numbers (docs/16-v0.7.4-contract.md sections 2, 3, 4, 5, 7)
+# Frozen v0.7.4 numbers (docs/16 §2/§3/§4/§5/§7) plus the v0.7.5 docs/17
+# polish changes (budget 1,450,000; belt removed, east iron window target).
 # ---------------------------------------------------------------------------
 EXPECTED_ROOM = (15.0, 10.0, 5.0)
 EXPECTED_TABLE = {"length": 7.4, "width": 1.6, "topY": 0.95, "legHeight": 0.9}
@@ -166,12 +167,21 @@ EXPECTED_BOX_SLOTS = (
 )
 EXPECTED_TRAY_HOME = (3.35, 0.45)
 EXPECTED_TRAY_CAPACITY = 24
-# docs/16 §2: short belt x[6.3,7.5] z width 0.56 top 0.98 (no permanent dock).
+# docs/17 §3: the short belt render is REMOVED; legacy belt math stays data-only
+# and the east iron window is the direct pick/pour target.
 EXPECTED_CONVEYOR = {
     "beltMinX": 6.3, "beltMaxX": 7.5, "beltWidth": 0.56, "beltTopY": 0.98,
     "pourX": 6.9, "pourZ": 0.60,
     "hatchWall": "east", "hatchX": 7.49, "hatchY": 1.45, "hatchZ": 0.60,
     "hatchWidth": 1.2, "hatchHeight": 0.95,
+}
+EXPECTED_WINDOW = {
+    # docs/17 §3: the east iron window is the direct pick target (type
+    # "conveyor", kind "window", id "east-window"); belt math stays data-only.
+    "type": "conveyor", "kind": "window", "id": "east-window",
+    "x": 7.49, "y": 1.45, "z": 0.60, "width": 1.2, "height": 0.95,
+    "mouthX": 7.21, "mouthY": 1.35, "mouthZ": 0.60,
+    "openingMinX": 7.39, "openingMaxX": 7.57, "openingMinZ": 0.0, "openingMaxZ": 1.2,
 }
 EXPECTED_WORK_TRIANGLE = (1.8, -0.5)
 EXPECTED_DETECTOR_SPOT = (2.65, 0.15)
@@ -223,7 +233,8 @@ EXPECTED_TRIANGLE_BUDGET = 60000
 OPEN_SHELL_INSTANCE_CAP = 50
 OPEN_BOX_INSTANCE_CAP = 400
 # docs/16 §2: the alley / exterior behind the east hatch is removed; only the
-# short belt + black-gradient mask may show inside the opening.
+# docs/17 §3: the black-gradient mask stays inside the east opening; the belt
+# is removed and the iron window is the direct pick target.
 EXPECTED_ALLOWED_HATCH_EXTERIOR = None
 EXPECTED_WINDOW_DEPTH_CALLS = 12
 EXPECTED_WINDOW_DEPTH_TRIANGLES = 4000
@@ -290,6 +301,8 @@ EXPECTED_TIMINGS = {
     "autoExportMs": 420,
     "goldenSlowMs": 700,
     "goldenSlowScale": 0.35,
+    "goldenRevealMs": 380,
+    "openCrateSettleMs": 320,
     "eatMs": 500,
     "buyMs": 375,
 }
@@ -346,7 +359,8 @@ SIM_EXPECTED = {
 }
 
 EXPECTED_TITLE_CONTROLS = ("WASD walk · Mouse look · Left click work / hold to unwrap or pour · "
-                           "Right click pick up / put down / take box · Right-drag tray")
+                           "Right click pick up / put down / take box · Right-drag tray to carry it "
+                           "· release on the iron window or table")
 EXPECTED_COPY_MARKERS = (
     "Recycle Tray",
     "Stack I",
@@ -375,6 +389,8 @@ EXPECTED_COPY_MARKERS = (
     "PICK UP CHOCOLATE",
     "PUT DOWN CHOCOLATES",
     "DRAG THE TRAY",
+    "CARRYING THE TRAY",
+    "DROP THE TRAY BACK ON THE TABLE",
     "DROP THE TRAY ON THE WINDOW",
     "TRAY EMPTY",
     "TRAY FULL · SEND TO THE WINDOW",
@@ -386,7 +402,8 @@ EXPECTED_COPY_MARKERS = (
     "FOIL DETECTOR INSTALLED",
     "NOT REACHABLE",
     "WASD walk · Mouse look · Left click work / hold to unwrap or pour · "
-    "Right click pick up / put down / take box · Right-drag tray",
+    "Right click pick up / put down / take box · Right-drag tray to carry it "
+    "· release on the iron window or table",
 )
 EXPECTED_TUNING_MARKERS = (
     '"version": 6',
@@ -417,6 +434,8 @@ EXPECTED_TUNING_MARKERS = (
     '"autoStage1Ms": 3000',
     '"sugarActionMult": 1.6',
     '"goldenSlowScale": 0.35',
+    '"goldenRevealMs": 380',
+    '"openCrateSettleMs": 320',
     '"rawSensitivity"',
     '"lockGraceMs"',
     '"spikePx"',
@@ -1861,8 +1880,9 @@ def _node_dependency_cost(node_id: str, costs: dict, requires: dict,
 
 
 def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
-    """Base M1-M3 static checks plus the v0.7.4 (save v6 / 2 FOIL / magic
-    automation / detector / short belt) build-content checks.
+    """Base M1-M3 static checks plus the v0.7.4 rules + v0.7.5 polish
+    (save v6 / 2 FOIL / magic automation / detector / east iron window / hand
+    carry / readable crates / golden outside) build-content checks.
 
     In ``--transitional`` mode the v0.7.4-content checks that are expected to be
     missing on a pre-integration build are reported as SKIP, never as data.
@@ -1872,7 +1892,7 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
     section = run_static_checks(build_path)
     checks: list[dict] = section["checks"]
     info: dict = section["info"]
-    # docs/16 §10 + user sign-off 2026-11-01: the single-file budget is 1,400,000 B.
+    # docs/17 §2 + user sign-off 2026-11-01: v0.7.5 budget is 1,450,000 B.
     # The imported base harness still carries the historical 1,250,000 B
     # file.size_budget check; drop it and re-evaluate below with SIZE_BUDGET.
     checks[:] = [check for check in checks if check.get("id") != "file.size_budget"]
@@ -1901,8 +1921,8 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
     lower = text.lower()
     add("static.build_meta", "pass",
         f"{info['bytes']:,} bytes, {info['lines']:,} lines, sha256 {info['sha256']}")
-    mark("static.v074_size_budget", len(data) <= SIZE_BUDGET,
-         f"{len(data):,} bytes <= {SIZE_BUDGET:,} single-file budget (user-approved 1.4 MB)",
+    mark("static.v075_size_budget", len(data) <= SIZE_BUDGET,
+         f"{len(data):,} bytes <= {SIZE_BUDGET:,} single-file budget (user-approved 1.45 MB)",
          f"{len(data):,} bytes exceeds {SIZE_BUDGET:,} single-file budget")
 
     # -- embedded v0.7.4 tuning (parse GW.TUNING instead of fragile regexes) --
@@ -2054,10 +2074,12 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
              "tuning v6 mismatches: " + "; ".join(tuning_errors))
     else:
         mark("static.v074_tuning", True,
-             "embedded tuning v6 matches docs/16 (7.4 m table at (0.4,0.6), short belt "
+             "embedded tuning v6 matches docs/16 + docs/17 (7.4 m table at (0.4,0.6), "
+             "east iron window targets, legacy belt math retained data-only "
              "6.3-7.5 / pour 6.9,0.6, no dock/alley keys, detector/golden/workTriangle, "
-             "save v6, 2-FOIL economy (sugar 1.6/1.25), 11 nodes, 8-bit timings incl "
-             "emptyBoxFade 500 + auto 3000/380/420, demo v6)", "")
+             "save v6, 2-FOIL economy (sugar 1.6/1.25), 11 nodes, timings incl "
+             "emptyBoxFade 500 + auto 3000/380/420 + goldenRevealMs 380 + "
+             "openCrateSettleMs 320, demo v6)", "")
     if tuning is not None:
         root_version = tuning.get("version")
         mark("static.v074_root_version", root_version == 6,
@@ -2117,6 +2139,9 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
         "recycleTray", "trayDocked", "conveyorDock", "buildAlley", "outsideAlley",
         "alleySnow", "placePickedOnPad", "unwrapPickedToTray", "pressZone",
         "tongsMerge", "peelerMerge", "actionLock", "worldBusy",
+        # docs/17 §3/§8: the belt meshes and the magic hands are deleted.
+        "shortBeltBody", "conveyorSlats", "conveyorGuardRails", "conveyorSupports",
+        "shortBeltProxy", "buildHands", "drawMagicHand", "composeHands", "handSprites",
     )
     still_present = [marker for marker in removed_markers if marker in text]
     mark("static.v074_removed_systems", not still_present,
@@ -2175,11 +2200,20 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
         "rig takeTableBoxVisual": "takeTableBoxVisual",
         "rig pourTrayToWindow": "pourTrayToWindow",
         "rig tray pour state": "getTrayPourState",
-        "rig short belt position": "getConveyorBeltPosition",
-        "rig short belt zone": "getConveyorZone",
+        "rig window target": "getWindowTarget",
+        "rig window zone": "getWindowZone",
+        "rig crate open state": "getCrateOpenState",
+        "rig pour state": "getPourState",
         "rig conveyor state": "getConveyorState",
         "rig golden state": "getGoldenState",
         "rig magic interactables": "getPileMeshes",
+        "drag hand carry": "CARRY_LIFT_MS",
+        "drag window aim": "getWindowAim",
+        "drag return": "beginReturnTo",
+        "drag drop zone": "getDropZone",
+        "carrier box model": "miniChocolateBox",
+        "carrier wrapped model": "carrierWrappedChocolate",
+        "carrier bare model": "carrierBareChocolate",
         "magic detector hint": "getDetectorHint",
         "magic detector state": "getDetectorState",
         "select policy": "classify",
@@ -2202,12 +2236,13 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
     if "proxy" not in text:
         missing_surface.append("invisible pick proxies")
     mark("static.v074_api_surface", not missing_surface,
-         "v0.7.4 data/core/select/rig/magic/target/input markers present "
+         "v0.7.4/v0.7.5 data/core/select/rig/magic/target/input markers present "
          "(manual/exported/cratesCleared/golden/automation, takeTableBox + magic automation "
-         "primitives + exportTray + short belt + golden spots, rig takeTableBoxVisual/"
-         "pourTrayToWindow/short-belt zone, magic detector hint/state, detector target, "
+         "primitives + exportTray + golden spots, rig takeTableBoxVisual/pourTrayToWindow/"
+         "window target/crate-open/pour facts, drag hand carry/window aim/return, magic "
+         "detector hint/state + box/wrapped/bare carrier models, detector target, "
          "onPrimaryUp/onPrimaryCancel, holdPour/holdUnwrap, setAnimationScale)",
-         "missing v0.7.4 markers: " + ", ".join(missing_surface))
+         "missing v0.7.4/v0.7.5 markers: " + ", ".join(missing_surface))
 
     # docs/16 §6: the old mechanical automation visuals are gone; only tolerant
     # no-op compat stubs may keep legacy method names. Assert the mechanical
@@ -2261,11 +2296,70 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
          "contents 60); stack/heap caps are runtime-asserted by the scene probe",
          "missing/inconsistent instance caps (need open shell 50, open box 400, box contents)")
 
-    # docs/16 §2/§3: the east hatch shows only the short belt + black-gradient mask.
+    # docs/17 §3: the east hatch keeps the opaque black-gradient mask and becomes
+    # the direct iron-window pick target (no belt render/collider/pick proxy).
     hatch_mask = ("hatchMask" in text)
     mark("static.v074_hatch_mask", hatch_mask,
          "east hatch black-gradient mask material is present (no exterior/alley)",
          "missing hatchMask marker")
+
+    # ---- v0.7.5 polish static checks (docs/17 §3-§8) --------------------
+    no_belt_render = [marker for marker in ("shortBeltBody", "conveyorSlats",
+                                            "conveyorGuardRails", "conveyorSupports",
+                                            "shortBeltProxy") if marker in text]
+    mark("static.v075_no_belt_render", not no_belt_render,
+         "no belt body/slats/guardrails/supports/pick-proxy render markers in the build",
+         "belt render markers still present: " + ", ".join(no_belt_render))
+    window_markers = ("beltRemoved", "east-window", "getHatchInteractables",
+                      "getWindowTarget", "getWindowZone", "eastWindowPickProxy")
+    missing_window = [marker for marker in window_markers if marker not in text]
+    mark("static.v075_window_target", not missing_window,
+         "east iron window is the direct pick target (beltRemoved/east-window/opening "
+         "proxy/frame+housing raycast); belt math is data-only",
+         "missing window-target markers: " + ", ".join(missing_window))
+    hand_markers = [marker for marker in ("buildHands", "drawMagicHand", "composeHands",
+                                          "handSprites", "magicHand") if marker in text]
+    carrier_markers = ("handsRemoved", "miniChocolateBox", "carrierWrappedChocolate",
+                       "carrierBareChocolate", "carrierBoxBody")
+    missing_carrier = [marker for marker in carrier_markers if marker not in text]
+    mark("static.v075_magic_carriers", not hand_markers and not missing_carrier,
+         "magic hands are removed and box/wrapped/bare carrier models are present "
+         "(light-mote magic only, no mechanical models)",
+         "magic-hand markers still present: " + ", ".join(hand_markers)
+         + "; missing carrier markers: " + ", ".join(missing_carrier))
+    tray_markers = ("carryTray", "placeTray", "CARRY_LIFT_MS", "beginReturnTo", "getWindowAim")
+    missing_tray = [marker for marker in tray_markers if marker not in text]
+    mark("static.v075_tray_carry", not missing_tray,
+         "right-drag tray hand carry is wired (carry/place prompts, lift time, "
+         "beginReturnTo smooth settle, window aim)",
+         "missing tray hand-carry markers: " + ", ".join(missing_tray))
+    crate_markers = ("crateOpenState", "rearVisible", "topOpen", "shellOccluders",
+                     "openCrateBoxes", "OPEN_BOX_SCALE")
+    missing_crate = [marker for marker in crate_markers if marker not in text]
+    mark("static.v075_crate_readability", not missing_crate,
+         "open crate exposes eight readable boxes with no shell/liner blocker "
+         "(crateOpenState/rearVisible/topOpen/shellOccluders/openCrateBoxes)",
+         "missing crate-readability markers: " + ", ".join(missing_crate))
+    box_markers = ("contentsBelowLid", "lidUndersideY", "openTop", "buildOpenTrayGeometry")
+    missing_box = [marker for marker in box_markers if marker not in text]
+    mark("static.v075_open_top_box", not missing_box,
+         "table chocolate box is an open-top tray with contents below the lid",
+         "missing open-top box markers: " + ", ".join(missing_box))
+    golden_markers = ("insideContainer", "presentation", "goldenRevealMs", "getGoldenState")
+    missing_golden = [marker for marker in golden_markers if marker not in text]
+    mark("static.v075_golden_outside", not missing_golden,
+         "revealed golden wrapper is presented outside containers at the goldenSpot "
+         "(presentation/insideContainer + goldenRevealMs rise)",
+         "missing golden-presentation markers: " + ", ".join(missing_golden))
+    polish_timings = (tuning or {}).get("timings") if isinstance(tuning, dict) else None
+    rise_ms = (polish_timings or {}).get("goldenRevealMs")
+    settle_ms = (polish_timings or {}).get("openCrateSettleMs")
+    timings_ok = (isinstance(rise_ms, (int, float)) and 300 <= rise_ms <= 450
+                  and isinstance(settle_ms, (int, float)) and 250 <= settle_ms <= 400)
+    mark("static.v075_polish_timings", timings_ok,
+         f"v0.7.5 polish timings: goldenRevealMs={rise_ms!r} (300-450) / "
+         f"openCrateSettleMs={settle_ms!r} (250-400)",
+         f"polish timings out of range: goldenRevealMs={rise_ms!r}, openCrateSettleMs={settle_ms!r}")
 
     static_shell = text
     first_script = lower.find("<script")
@@ -4334,21 +4428,25 @@ def run_scene_scenario(browser: Browser, build_uri: str, out_dir: Path,
                    f"(expected 7.4 m right->left slots {EXPECTED_BOX_SLOTS}, centre (0.4,0.6), "
                    f"tray home {EXPECTED_TRAY_HOME})")
         conveyor = scene.get("conveyor") or {}
-        belt = conveyor.get("belt") or {}
-        pour = conveyor.get("pour") or {}
-        zone = conveyor.get("zone") or {}
-        conveyor_ok = (abs(float(belt.get("minX", 999)) - EXPECTED_CONVEYOR["beltMinX"]) <= 1e-6
-                       and abs(float(belt.get("maxX", 999)) - EXPECTED_CONVEYOR["beltMaxX"]) <= 1e-6
-                       and abs(float(belt.get("width", 999)) - EXPECTED_CONVEYOR["beltWidth"]) <= 1e-6
-                       and abs(float(pour.get("x", 999)) - EXPECTED_CONVEYOR["pourX"]) <= 1e-6
-                       and abs(float(pour.get("z", 999)) - EXPECTED_CONVEYOR["pourZ"]) <= 1e-6
-                       and abs(float(zone.get("minX", 999)) - EXPECTED_CONVEYOR["beltMinX"]) <= 1e-6
+        window_info = conveyor.get("window") or {}
+        legacy_belt = conveyor.get("belt") or {}
+        pour = window_info.get("pour") or conveyor.get("windowPour") or {}
+        conveyor_ok = (abs(float(window_info.get("pour", {}).get("x", 999)) - EXPECTED_WINDOW["mouthX"]) <= 1e-6
+                       and abs(float(window_info.get("pour", {}).get("y", 999)) - EXPECTED_WINDOW["mouthY"]) <= 1e-6
+                       and abs(float(window_info.get("pour", {}).get("z", 999)) - EXPECTED_WINDOW["mouthZ"]) <= 1e-6
+                       and window_info.get("kind") == "window"
+                       and window_info.get("id") == "east-window"
+                       and bool(conveyor.get("beltRemoved")) is True
+                       and bool(window_info.get("beltRemoved", True)) is True
+                       and int((scene.get("colliders") or {}).get("belt", 0)) == 0
                        and "dock" not in ((layout.get("conveyor") or {}))
                        and (layout.get("table") or {}).get("press") is None
                        and (layout.get("table") or {}).get("tearPad") is None)
         report.add("scene.tray_conveyor", "pass" if conveyor_ok else "fail",
-                   f"sceneQA.conveyor={_truncate(conveyor, 400)} (short belt 6.3-7.5 / pour "
-                   f"6.9/0.6; no dock/press/tearPad keys)")
+                   f"sceneQA.conveyor.beltRemoved/window={_truncate(conveyor, 400)} "
+                   f"(east iron window mouth {EXPECTED_WINDOW['mouthX']}/"
+                   f"{EXPECTED_WINDOW['mouthY']}/{EXPECTED_WINDOW['mouthZ']}, belt data-only, "
+                   f"no belt collider)")
         spawn = scene.get("spawn") or world.get("spawn") or {}
         spawn_ok = (abs(float(spawn.get("x", 999)) - 0.9) <= 0.01
                     and abs(float(spawn.get("z", 999)) + 1.9) <= 0.01
@@ -4956,24 +5054,24 @@ def run_flow_scenario(browser: Browser, build_uri: str, out_dir: Path,
                        "pass" if (abs(float(tray_after.get("x", 999)) - EXPECTED_TRAY_HOME[0]) <= 0.35
                                  and abs(float(tray_after.get("z", 999)) - EXPECTED_TRAY_HOME[1]) <= 0.35
                                  and (exported >= 1 or tray_empty)) else "fail",
-                       f"tray -> short belt pour: data tray={_truncate(tray_after, 300)} "
+                       f"tray -> east window pour: data tray={_truncate(tray_after, 300)} "
                        f"(data position stays on the table), exported={exported}, "
                        f"conveyor={_truncate(docked.get('info'), 400)}")
             pouring = bool((docked.get("manual") or {}).get("trayPouring"))
             report.add("flow.conveyor_run",
                        "pass" if (bool((docked.get("info") or {}).get("trayPour")) or pouring
                                   or exported >= 1) else "fail",
-                       f"short-belt pour state={_truncate((docked.get('info') or {}).get('trayPour'), 400)}, "
+                       f"east-window pour state={_truncate((docked.get('info') or {}).get('trayPour'), 400)}, "
                        f"trayPouring={pouring}, exported={exported}")
         else:
-            report.skip("flow.tray_dock", "tray drag / short-belt pour position unavailable")
-            report.skip("flow.conveyor_run", "tray drag / short-belt pour position unavailable")
+            report.skip("flow.tray_dock", "tray hand-carry / east-window pour position unavailable")
+            report.skip("flow.conveyor_run", "tray hand-carry / east-window pour position unavailable")
         report.skip("flow.conveyor_auto", "browser-only: auto deposit after chocolates land on a docked tray")
         report.skip("flow.deposit_foil", "browser-only: tray deposit +FOIL at the conveyor is covered by "
                                           "scene.conveyor_deposit direct probe")
         report.skip("flow.c1_challenge", "browser-only: C1 real run depends on the full manual cycle; "
                                           "browser suites stay HELD (direct probe covers core rules)")
-        report.skip("flow.dock_prompt", "browser-only: DROP THE TRAY ON THE CONVEYOR prompt during drag")
+        report.skip("flow.dock_prompt", "browser-only: DROP THE TRAY ON THE WINDOW prompt during carry")
 
         # -- long-press unwrap: hold/cancel/complete + tray auto-place -------
         page.evaluate("__gwqa.patchData({nodes: ['t1-tray', 't1-stack1'], foil: 0,"
@@ -5901,7 +5999,7 @@ def _browser_report(name: str, executable: Path, browser: Browser, build_path: P
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "harness": {
             "name": "tools/e2e_v07.py",
-            "contract": "docs/16-v0.7.4-contract.md",
+            "contract": "docs/17-v0.7.5-polish-contract.md",
             "python": sys.version.split()[0],
             "platform": platform.platform(),
             "args": args_summary,
@@ -6112,7 +6210,7 @@ def main(argv: list[str] | None = None) -> int:
         counts = {"pass": 0, "fail": 0, "skip": 0}
         for check in static_section["checks"]:
             counts[check["status"]] = counts.get(check["status"], 0) + 1
-        print("[qa-v07] BROWSER SUITES HELD (docs/16): no browser was launched, no profile "
+        print("[qa-v07] BROWSER SUITES HELD (docs/17): no browser was launched, no profile "
               "was created. Re-run with --allow-browser only after the user/Lead unholds "
               "browser acceptance.")
         print(f"[qa-v07] RESULT: {'PASS' if static_ok else 'FAIL'} (static gate only, browser HELD; "
@@ -6161,7 +6259,7 @@ def main(argv: list[str] | None = None) -> int:
         combined = {
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "harness": "tools/e2e_v07.py",
-            "contract": "docs/16-v0.7.4-contract.md",
+            "contract": "docs/17-v0.7.5-polish-contract.md",
             "build": static_section.get("info"),
             "static_checks": static_section.get("checks", []),
             "browsers": {

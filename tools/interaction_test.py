@@ -60,6 +60,10 @@ function near(actual, expected, eps, label) {
   const good = Number.isFinite(value) && Math.abs(value - Number(expected)) <= eps;
   return ok(good, label, { actual, expected, eps });
 }
+function round3(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.round(number * 1000) / 1000 : value;
+}
 function group(name, fn) {
   const before = checks.length;
   let error = null;
@@ -237,9 +241,14 @@ const TABLE_LENGTH = typeof TABLE.length === "number" ? TABLE.length : 7.4;
 const TABLE_WIDTH = typeof TABLE.width === "number" ? TABLE.width : 1.6;
 const TRAY_HOME = TABLE.tray || { x: 3.35, z: 0.45, capacity: 24 };
 const TRAY_CAPACITY = TRAY_HOME.capacity || 24;
-const CONVEYOR = LAYOUT.conveyor || {};
-const BELT = CONVEYOR.belt || { minX: 6.3, maxX: 7.5, width: 0.56, topY: 0.98 };
-const POUR = CONVEYOR.pour || { x: 6.9, z: 0.6 };
+/* docs/17 §3: the short belt is gone; the east iron window is the direct pick
+ * target (tolerant internal type "conveyor", kind "window", id "east-window"). */
+const WINDOW_CFG = { x: 7.49, y: 1.45, z: 0.60, width: 1.2, height: 0.95 };
+const WINDOW_MOUTH = { x: 7.21, y: 1.35, z: 0.60 };
+const WINDOW_OPENING = {
+  minX: 7.42, maxX: 7.50, minY: 0.975, maxY: 1.925, minZ: 0.0, maxZ: 1.2, wallX: 7.42,
+};
+const WINDOW_PICK_NAME = "eastWindowPickProxy";
 const TABLE_RECT = {
   minX: TABLE_CENTER.x - TABLE_LENGTH / 2, maxX: TABLE_CENTER.x + TABLE_LENGTH / 2,
   minZ: TABLE_CENTER.z - TABLE_WIDTH / 2, maxZ: TABLE_CENTER.z + TABLE_WIDTH / 2,
@@ -256,6 +265,7 @@ const CAMERA = {
     return target;
   },
 };
+let viewState = { yaw: Math.PI, pitch: 0 };
 function makeObject(kind, data) {
   return {
     userData: Object.assign({ type: kind }, data || {}),
@@ -270,12 +280,14 @@ function makeObject(kind, data) {
 const refs = {
   table: makeObject("table"),
   tray: makeObject("tray"),
-  conveyor: makeObject("conveyor"),
+  window: makeObject("conveyor", { kind: "window", id: "east-window" }),
 };
 const goldenObjectRef = makeObject("golden");
 refs.table.position.set(TABLE_CENTER.x, TABLE_TOP - 0.06, TABLE_CENTER.z);
 refs.tray.position.set(TRAY_HOME.x, TABLE_TOP, TRAY_HOME.z);
-refs.conveyor.position.set(POUR.x, BELT.topY, POUR.z);
+refs.window.name = WINDOW_PICK_NAME;
+refs.window.position.set(WINDOW_CFG.x - 0.15, WINDOW_CFG.y, WINDOW_CFG.z);
+refs.window.visible = false;
 
 sandbox.GW = { TUNING, COPY, core: {} };
 const GW = sandbox.GW;
@@ -290,23 +302,102 @@ GW.world = {
   stations: {
     table: { x: TABLE_CENTER.x, z: TABLE_CENTER.z },
     tray: { x: TRAY_HOME.x, z: TRAY_HOME.z },
-    conveyor: { x: POUR.x, z: POUR.z },
+    pour: { x: WINDOW_MOUTH.x, z: WINDOW_MOUTH.z, topY: WINDOW_MOUTH.y },
+    window: { x: WINDOW_MOUTH.x, y: WINDOW_MOUTH.y, z: WINDOW_MOUTH.z },
   },
   zones: {
-    conveyor: { minX: BELT.minX, maxX: BELT.maxX, minZ: 0.32, maxZ: 0.88 },
-    belt: { minX: BELT.minX, maxX: BELT.maxX, minZ: 0.32, maxZ: 0.88 },
+    window: {
+      minX: WINDOW_OPENING.minX, maxX: WINDOW_OPENING.maxX,
+      minZ: WINDOW_OPENING.minZ, maxZ: WINDOW_OPENING.maxZ,
+    },
+    table: TABLE_RECT,
   },
-  conveyorZone: { minX: BELT.minX, maxX: BELT.maxX, minZ: 0.32, maxZ: 0.88 },
-  hatch: { x: 7.49, y: 1.45, z: 0.6, width: 1.2, height: 0.95 },
+  hatch: {
+    x: WINDOW_CFG.x, y: WINDOW_CFG.y, z: WINDOW_CFG.z,
+    width: WINDOW_CFG.width, height: WINDOW_CFG.height,
+    opening: WINDOW_OPENING, mask: { material: "hatchMask" },
+  },
+  hatchOpening: WINDOW_OPENING,
+  hatchPour: WINDOW_MOUTH,
+  windowTarget: {
+    id: "east-window", type: "conveyor", kind: "window",
+    x: WINDOW_CFG.x, y: WINDOW_CFG.y, z: WINDOW_CFG.z,
+    width: WINDOW_CFG.width, height: WINDOW_CFG.height,
+    opening: WINDOW_OPENING, pour: WINDOW_MOUTH, beltRemoved: true,
+  },
+  windowMouth: WINDOW_MOUTH,
   spawn: LAYOUT.spawn || { x: 0.9, z: -1.9, yaw: Math.PI, pitch: -0.06 },
-  getSceneQA() { return { version: "v0.7.4", table: { rect: TABLE_RECT }, conveyor: { belt: BELT, pour: POUR } }; },
-  setView() {},
+  getSceneQA() {
+    return {
+      version: "v0.7.5",
+      table: { rect: TABLE_RECT },
+      beltRemoved: true,
+      windowTarget: this.windowTarget,
+      conveyor: { beltRemoved: true, window: this.windowTarget, windowPour: WINDOW_MOUTH },
+    };
+  },
+  getWindowTarget() { return this.windowTarget; },
+  getWindowMouthPosition() { return { x: WINDOW_MOUTH.x, y: WINDOW_MOUTH.y, z: WINDOW_MOUTH.z }; },
+  getWindowZone() {
+    return {
+      minX: WINDOW_OPENING.minX, maxX: WINDOW_OPENING.maxX,
+      minZ: WINDOW_OPENING.minZ, maxZ: WINDOW_OPENING.maxZ,
+      mouth: WINDOW_MOUTH, belt: null, beltRemoved: true,
+    };
+  },
+  getHatchInteractables() { return [refs.window]; },
+  getConveyorPourPosition() { return { x: WINDOW_MOUTH.x, y: WINDOW_MOUTH.y, z: WINDOW_MOUTH.z }; },
+  getConveyorBeltPosition() { return { x: WINDOW_CFG.x - 0.16, y: WINDOW_CFG.y, z: WINDOW_CFG.z }; },
+  setView(yaw, pitch) {
+    viewState = { yaw: Number(yaw) || 0, pitch: Number(pitch) || 0 };
+    CAMERA.rotation.set(viewState.pitch, viewState.yaw, 0);
+    if (typeof CAMERA.updateMatrixWorld === "function") CAMERA.updateMatrixWorld();
+  },
+  getView() { return { yaw: viewState.yaw, pitch: viewState.pitch }; },
   isInZone(x, z, zone, margin) {
     if (!zone) return false;
     const m = margin || 0;
     return x >= zone.minX - m && x <= zone.maxX + m && z >= zone.minZ - m && z <= zone.maxZ + m;
   },
 };
+/* Interaction also folds in magic + board interactables; both are stubs here. */
+GW.world.magic = GW.world.magic || {};
+/* Interaction owns the camera yaw/pitch each update (applyView -> world.setView),
+ * so aiming is done through the input look delta instead of writing world view. */
+function wrapAngle(value) {
+  return Math.atan2(Math.sin(value), Math.cos(value));
+}
+function aimAt(eye, target) {
+  const player = (() => { try { return interaction.getPlayer(); } catch (err) { return null; } })();
+  const currentYaw = player && Number.isFinite(player.yaw) ? player.yaw : Math.PI;
+  const currentPitch = player && Number.isFinite(player.pitch) ? player.pitch : 0;
+  CAMERA.position.x = Number(eye.x);
+  CAMERA.position.z = Number(eye.z);
+  CAMERA.position.y = 1.6;
+  const dx = Number(target.x) - Number(eye.x);
+  const dy = Number(target.y) - Number(eye.y);
+  const dz = Number(target.z) - Number(eye.z);
+  const flat = Math.hypot(dx, dz) || 1e-6;
+  const targetYaw = Math.atan2(-dx, -dz);
+  const targetPitch = Math.atan2(dy, flat);
+  inputStub.pendingLook = {
+    yaw: wrapAngle(targetYaw - currentYaw),
+    pitch: targetPitch - currentPitch,
+  };
+  return { yaw: targetYaw, pitch: targetPitch };
+}
+function aimFrom(eye, target) { return aimAt(eye, target); }
+function aimWindow(eye) {
+  return aimAt(eye || { x: 6.1, y: 1.6, z: 0.6 },
+    { x: WINDOW_CFG.x, y: WINDOW_CFG.y, z: WINDOW_CFG.z });
+}
+function aimTable(point) {
+  const target = point || { x: 2.0, y: TABLE_TOP, z: 0.6 };
+  return aimAt({ x: target.x - 1.2, y: 1.6, z: target.z - 1.0 }, target);
+}
+function aimAway() {
+  return aimAt({ x: 2.6, y: 1.6, z: 0.2 }, { x: 2.6, y: 3.2, z: 0.2 });
+}
 
 /* ---------------- real v6 core: state + golden + select ---------------- */
 const interactionSource = load("src/world/interaction.js");
@@ -336,12 +427,12 @@ const rigLog = {
   pourBox: [], pourBoxVisual: [], takeTableBoxVisual: [], takeBoxVisual: [], openCrate: [],
   unwrapHeldVisual: [], eatChocolateVisual: [], pickChocolateVisual: [], placeChocolatesVisual: [],
   trayPour: [], setTrayPosition: [], setTrayPositionVisual: [], setActionSpeed: [], setDragState: [],
-  goldenBurst: 0, spawnGolden: 0, clearGolden: 0,
+  conveyorDeposit: [], goldenBurst: 0, spawnGolden: 0, clearGolden: 0,
 };
 const rigMaps = { cratePile: Object.create(null), crateBox: Object.create(null) };
 const rigStub = {
   getInteractables() {
-    const list = [refs.table, refs.tray, refs.conveyor];
+    const list = [refs.table, refs.tray, refs.window];
     if (state && state.data && state.data.golden && state.data.golden.state === "revealed") {
       list.push(goldenObjectRef);
     }
@@ -419,27 +510,69 @@ const rigStub = {
   getPourState() { return null; },
   getTrayPourState() { return null; },
   isTrayPouring() { return false; },
-  pourTrayToWindow(options) { rigLog.trayPour.push(Object.assign({}, options || {})); return true; },
-  beginConveyorDeposit(options) { return true; },
-  conveyorDepositVisual(options) { return true; },
+  pourTrayToWindow(options) {
+    rigLog.trayPour.push(Object.assign({}, options || {}));
+    if (refs.tray && refs.tray.position) {
+      const data = state && state.data && state.data.tray ? state.data.tray : null;
+      refs.tray.position.set(data ? data.x : TRAY_HOME.x, TABLE_TOP, data ? data.z : TRAY_HOME.z);
+    }
+    return true;
+  },
+  beginConveyorDeposit(options) { rigLog.conveyorDeposit.push(Object.assign({}, options || {})); return true; },
+  conveyorDepositVisual(options) { rigLog.conveyorDeposit.push(Object.assign({}, options || {})); return true; },
   setActionSpeed(mult) { rigLog.setActionSpeed.push(Number(mult)); return true; },
   getActionDuration() { return null; },
   isBusy() { return false; },
-  setDragState(value) { rigLog.setDragState.push(!!value); return true; },
+  setDragState(object, dragging) {
+    const value = typeof dragging === "boolean" ? dragging : !!object;
+    rigLog.setDragState.push(value);
+    return true;
+  },
   syncTable() {}, syncStacks() {}, syncTray() {}, syncTableBoxes() {},
   setHandCount() { return true; }, setTrayCount() { return true; },
-  setTrayPositionVisual(x, z) { rigLog.setTrayPositionVisual.push([x, z]); return true; },
+  setTrayPositionVisual(x, z) {
+    rigLog.setTrayPositionVisual.push([x, z]);
+    if (refs.tray && refs.tray.position) refs.tray.position.set(Number(x), TABLE_TOP, Number(z));
+    return true;
+  },
   setTrayPosition(x, z) { rigLog.setTrayPosition.push([x, z]); return true; },
   getTrayObject() { return refs.tray; },
-  getTrayPosition() { return { x: TRAY_HOME.x, z: TRAY_HOME.z }; },
+  getTrayPosition() {
+    const data = state ? state.data : null;
+    const tray = data && data.tray ? data.tray : null;
+    return tray ? { x: tray.x, z: tray.z } : { x: TRAY_HOME.x, z: TRAY_HOME.z };
+  },
   getTrayWorldPosition() { return { x: refs.tray.position.x, y: refs.tray.position.y, z: refs.tray.position.z }; },
-  getConveyorObject() { return refs.conveyor; },
-  getConveyorZone() { return { minX: BELT.minX, maxX: BELT.maxX, minZ: 0.32, maxZ: 0.88, width: BELT.width, z: POUR.z, topY: BELT.topY }; },
-  getConveyorBeltPosition() { return { x: POUR.x, y: BELT.topY, z: POUR.z }; },
-  getConveyorPourPosition() { return { x: POUR.x, y: BELT.topY, z: POUR.z }; },
-  getConveyorPosition() { return { x: POUR.x, y: BELT.topY, z: POUR.z }; },
-  getDockPosition() { return { x: POUR.x, y: BELT.topY, z: POUR.z }; },
-  getConveyorState() { return { running: false, hatchOpen: false, phase: "idle" }; },
+  getWindowTarget() {
+    return {
+      type: "conveyor", kind: "window", id: "east-window",
+      x: WINDOW_CFG.x, y: WINDOW_CFG.y, z: WINDOW_CFG.z,
+      width: WINDOW_CFG.width, height: WINDOW_CFG.height,
+      opening: WINDOW_OPENING, mouth: WINDOW_MOUTH,
+      belt: null, beltRemoved: true, proxy: null, sceneOwned: true,
+    };
+  },
+  getWindowZone() {
+    return {
+      minX: WINDOW_OPENING.minX, maxX: WINDOW_OPENING.maxX,
+      minZ: WINDOW_OPENING.minZ, maxZ: WINDOW_OPENING.maxZ,
+      mouth: WINDOW_MOUTH, belt: null, beltRemoved: true,
+    };
+  },
+  getConveyorObject() { return refs.window; },
+  getConveyorZone() { return this.getWindowZone(); },
+  getConveyorBeltPosition() { return { x: WINDOW_CFG.x - 0.16, y: WINDOW_CFG.y, z: WINDOW_CFG.z }; },
+  getConveyorPourPosition() { return { x: WINDOW_MOUTH.x, y: WINDOW_MOUTH.y, z: WINDOW_MOUTH.z }; },
+  getConveyorPosition() { return this.getConveyorPourPosition(); },
+  getDockPosition() { return this.getConveyorPourPosition(); },
+  getConveyorState() {
+    return {
+      targetType: "conveyor", kind: "window", id: "east-window",
+      belt: null, beltRemoved: true, mouth: WINDOW_MOUTH,
+      windowTarget: this.getWindowTarget(), windowZone: this.getWindowZone(),
+      trayPour: this.getTrayPourState(),
+    };
+  },
   getHatchState() { return { open: false, fraction: 0 }; },
   setHatchOpen() { return true; },
   autoConveyorRun() { return true; },
@@ -461,6 +594,7 @@ const rigStub = {
   setGoldenHighlight() { return true; }, setChocolateHighlight() { return true; },
 };
 GW.world.rig = rigStub;
+const rig = rigStub;
 
 /* ---------------- magic stub (detector) ---------------- */
 const detectorProxy = makeObject("detector");
@@ -501,11 +635,28 @@ GW.world.board = {
 const inputStub = {
   control: true,
   primaryHeld: false,
+  secondaryHeld: false,
+  secondaryInterrupt: false,
+  interrupted: false,
+  pendingLook: null,
   lastActionAt: 0,
   getLastActionAt() { return this.lastActionAt; },
   canControl() { return this.control; },
   isPrimaryHeld() { return this.primaryHeld; },
-  consumeLook() { return { yaw: 0, pitch: 0 }; },
+  isSecondaryHeld() { return this.secondaryHeld; },
+  consumeSecondaryInterrupt() {
+    if (!this.secondaryInterrupt) return false;
+    this.secondaryInterrupt = false;
+    this.interrupted = true;
+    return true;
+  },
+  wasSecondaryInterrupted() { return !!this.interrupted; },
+  setSecondaryInterrupt(value) { this.secondaryInterrupt = !!value; },
+  consumeLook() {
+    const look = this.pendingLook || { yaw: 0, pitch: 0 };
+    this.pendingLook = null;
+    return look;
+  },
   consumeMove() { return null; },
   isLocked() { return true; },
   isFallback() { return false; },
@@ -561,7 +712,6 @@ function stackCount(entry) {
 }
 try { interaction.init({ camera: CAMERA }); } catch (err) { console.log("harness init error: " + err); }
 function setHits(list) { scriptedHits = (list || []).slice(); }
-function setPlaneHit(point) { planeHit = point ? { x: point.x, y: point.y, z: point.z } : null; }
 function manual() { try { return interaction.getManualState(); } catch (err) { return {}; } }
 function debugState() { try { return interaction.getDebug(); } catch (err) { return {}; } }
 function hitInfo() { try { return interaction.getHit(); } catch (err) { return null; } }
@@ -589,12 +739,21 @@ function newState(options) {
   if (opts.pry) state.data.pry = JSON.parse(JSON.stringify(opts.pry));
   if (opts.golden !== undefined) state.data.golden = opts.golden === null ? null : JSON.parse(JSON.stringify(opts.golden));
   if (typeof opts.sugarRushMsLeft === "number") state.data.sugarRushMsLeft = opts.sugarRushMsLeft;
-  setHits([]); setPlaneHit(null); frameClock = 0;
+  setHits([]);
+  frameClock = 0;
   clock.now = 0;
+  inputStub.primaryHeld = false;
+  inputStub.secondaryHeld = false;
+  inputStub.secondaryInterrupt = false;
+  inputStub.interrupted = false;
+  inputStub.pendingLook = null;
   CAMERA.position.set(0.9, 1.6, -1.9);
+  GW.world.setView(Math.PI, 0);
   refs.tray.position.set(TRAY_HOME.x, TABLE_TOP, TRAY_HOME.z);
+  refs.tray.visible = true;
   resetLogs();
   try { interaction.reset(state); } catch (err) { /* state shape mid-landing */ }
+  try { interaction.update(1 / 60); } catch (err) { /* settle one quiet frame */ }
   return state;
 }
 function frame(dt) {
@@ -607,8 +766,25 @@ function frame(dt) {
 function refreshHit() { frame(1 / 60); frame(1 / 60); return hitInfo(); }
 function primaryDown() { inputStub.primaryHeld = true; inputStub.lastActionAt = clock.now; interaction.onPrimary(); }
 function primaryUp() { inputStub.primaryHeld = false; interaction.onPrimaryUp(); }
-function secondaryDown() { interaction.onSecondaryDown(); }
-function secondaryUp() { interaction.onSecondaryUp(); }
+function secondaryDown() {
+  inputStub.secondaryHeld = true;
+  interaction.onSecondaryDown();
+}
+function secondaryUp() {
+  inputStub.secondaryHeld = false;
+  interaction.onSecondaryUp();
+}
+function secondaryInterrupt() {
+  inputStub.setSecondaryInterrupt(true);
+  interaction.onSecondaryUp();
+  inputStub.secondaryHeld = false;
+}
+function dragSnapshot() { return safeDragState(); }
+function safeDragState() { try { return drag.getState(); } catch (err) { return {}; } }
+function trayVisualPosition() {
+  return refs.tray && refs.tray.position
+    ? { x: refs.tray.position.x, y: refs.tray.position.y, z: refs.tray.position.z } : null;
+}
 function hold(seconds) {
   const dt = 1 / 60;
   const count = Math.round((seconds || 0.8) / dt);
@@ -632,7 +808,8 @@ function tableBoxHit(slot) {
 }
 function tableHit() { return hit(refs.table, { distance: 1 }); }
 function trayHit() { return hit(refs.tray, { distance: 1 }); }
-function conveyorHit() { return hit(refs.conveyor, { distance: 1 }); }
+function conveyorHit() { return hit(refs.window, { distance: 1 }); }
+function windowHit() { return hit(refs.window, { distance: 1 }); }
 function stackHit(stackId) { return hit(makeObject("table-stack", { stackId }), { distance: 1 }); }
 function detectorHit() { return hit(detectorProxy, { distance: 1 }); }
 function goldenHit() { return hit(goldenObjectRef, { distance: 1 }); }
@@ -678,8 +855,15 @@ group("load", () => {
   const c2 = Array.isArray(TUNING.challenge2Nodes) ? TUNING.challenge2Nodes.slice().sort() : [];
   eq(c2.join(","), "t2-auto-export,t2-auto-pry,t2-auto-unwrap", "challenge2Nodes are the 3 auto nodes");
   ok(typeof hud.formatFoil === "function", "real hud.js loaded with formatFoil");
-  ok(drag && typeof drag.begin === "function" && typeof drag.getDropZone === "function",
-    "real drag.js loaded (tray-only union clamp)");
+  ok(drag && typeof drag.begin === "function" && typeof drag.getState === "function"
+    && typeof drag.getDropZone === "function" && typeof drag.beginReturnTo === "function"
+    && typeof drag.getWindowAim === "function" && typeof drag.getCarriedPosition === "function",
+    "real drag.js hand-carry API loaded (begin/getState/getDropZone/beginReturnTo/getWindowAim)");
+  ok(typeof GW.world.getHatchInteractables === "function"
+    && typeof GW.world.getWindowTarget === "function",
+    "scene exposes the east-window direct pick target API");
+  ok(typeof rig.getWindowTarget === "function" && typeof rig.getWindowZone === "function",
+    "rig exposes the v0.7.5 window target/zone facts");
   ok(Array.isArray(core.STATE_FIELDS) && core.STATE_FIELDS.length === 21,
     "STATE_FIELDS has the 21 v6 fields", { count: core.STATE_FIELDS && core.STATE_FIELDS.length });
 });
@@ -867,81 +1051,227 @@ group("unwrap_hold", () => {
   });
 });
 
-group("tray_belt", () => {
-  newState({
-    nodes: ["t1-tray"],
-    tray: { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 12 },
-  });
-  movePlayer(6.0, 0.2);
-  refs.tray.position.set(TRAY_HOME.x, TABLE_TOP, TRAY_HOME.z);
+group("tray_carry_pose", () => {
+  /* docs/17 §4: RMB down on the tray lifts it into the lower-right camera-space
+   * hand pose; the data tray position never moves during the carry. */
+  newState({ nodes: ["t1-tray"], tray: { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 12 } });
   setHits([trayHit()]);
   refreshHit();
+  const dataBefore = { x: state.data.tray.x, z: state.data.tray.z };
   secondaryDown();
-  ok(interaction.isDragging() === true, "right press the tray begins the tray drag");
-  setPlaneHit({ x: POUR.x, z: POUR.z, y: BELT.topY });
-  frame(1 / 60);
-  const dragInfo = manual().drag;
-  eq(dragInfo && dragInfo.zone, "belt", "the tray drag detects the short belt drop zone");
-  secondaryUp();
+  ok(interaction.isDragging() === true, "right press the tray begins the hand carry");
+  ok(manual().trayCarried === true, "getManualState reports trayCarried during the carry");
+  eq(manual().dragMode, "hand", "getManualState reports the drag mode 'hand'");
   frame(2 / 60);
-  ok(rigLog.trayPour.length === 1, "releasing a non-empty tray on the belt starts pourTrayToWindow",
-    { trayPour: rigLog.trayPour });
-  const payload = rigLog.trayPour[0] || {};
-  ok(Number(payload.count) === 12, "tray pour payload carries the 12 bare chocolates", { payload });
-  eq(Number(state.data.chocolatesExported), 12, "exportTray credits 12 exported chocolates");
-  eq(Number(state.data.foil), 12, "exportTray gives +1 FOIL per bare chocolate");
-  const tray = state.data.tray || {};
-  near(tray.x, TRAY_HOME.x, 1e-6, "data tray x stays at the pre-drag table position");
-  near(tray.z, TRAY_HOME.z, 1e-6, "data tray z stays at the pre-drag table position");
-  eq(Number(tray.chocolates || 0), 0, "the exported tray is emptied in data");
-  ok(rigLog.setTrayPosition.length === 0,
-    "the belt pour never writes the tray data position via setTrayPosition",
-    { calls: rigLog.setTrayPosition });
+  const carry = manual();
+  eq(carry.prompt, "CARRYING THE TRAY", "the carry prompt is the COPY carryTray line",
+    { prompt: carry.prompt });
+  hold(0.28);
+  const dragPose = safeDragState();
+  eq(dragPose.phase, "carry", "drag.js is in the carry phase");
+  eq(dragPose.carried, true, "drag.js reports carried:true");
+  const visual = trayVisualPosition();
+  const defaultEye = { x: 0.9, y: 1.6, z: -1.9 };
+  const yaw = Math.PI;
+  const carriedX = defaultEye.x + (0.45 * Math.cos(yaw) + (-1.05) * Math.sin(yaw));
+  const carriedZ = defaultEye.z + (-0.45 * Math.sin(yaw) + (-1.05) * Math.cos(yaw));
+  ok(!!visual && Math.abs(visual.x - carriedX) <= 0.16 && Math.abs(visual.z - carriedZ) <= 0.16,
+    "the tray visual lifts into the lower-right camera-space hand pose",
+    { visual, expected: { x: round3(carriedX), z: round3(carriedZ) } });
+  ok(!!visual && visual.y > TABLE_TOP + 0.05, "the carried tray is lifted off the tabletop",
+    { visual, tableTop: TABLE_TOP });
+  eq(Number(state.data.tray.x), dataBefore.x, "data tray x does not follow the hand carry");
+  eq(Number(state.data.tray.z), dataBefore.z, "data tray z does not follow the hand carry");
+  secondaryInterrupt();
+  frame(3 / 60);
+  ok(interaction.isDragging() === false, "an input interrupt cancels the carry");
+  ok(rigLog.trayPour.length === 0 && rigLog.setTrayPosition.length === 0,
+    "an interrupted carry never pours/settles the tray",
+    { trayPour: rigLog.trayPour, setTrayPosition: rigLog.setTrayPosition });
+  eq(Number(state.data.tray.x), dataBefore.x, "interrupted carry leaves data tray x untouched");
+  eq(Number(state.data.tray.z), dataBefore.z, "interrupted carry leaves data tray z untouched");
 });
 
-group("tray_empty_invalid", () => {
-  newState({ nodes: ["t1-tray"], tray: { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 0 } });
-  movePlayer(6.0, 0.2);
+group("window_drop", () => {
+  /* docs/17 §4: release over the east iron window exports the tray ONCE and the
+   * pour animation starts from the carried hand transform. */
+  newState({ nodes: ["t1-tray"], tray: { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 12 } });
   setHits([trayHit()]);
   refreshHit();
+  const dataBefore = { x: state.data.tray.x, z: state.data.tray.z };
   secondaryDown();
-  setPlaneHit({ x: POUR.x, z: POUR.z, y: BELT.topY });
-  frame(1 / 60);
+  hold(0.3);
+  aimWindow();
+  frame(2 / 60);
+  eq(manual().dragZone, "window", "aiming at the iron window reports dragZone 'window'");
+  eq(manual().prompt, "DROP THE TRAY ON THE WINDOW", "the window aim shows the pour prompt",
+    { prompt: manual().prompt });
+  const carriedBeforeRelease = safeDragState().carriedPosition || null;
   secondaryUp();
   frame(2 / 60);
-  ok(rigLog.trayPour.length === 0, "an empty tray is not poured on the belt", { trayPour: rigLog.trayPour });
-  ok(/TRAY EMPTY/i.test(toasts.join(" ")), "empty tray shows the TRAY EMPTY prompt", { toasts: toasts.slice() });
+  ok(rigLog.trayPour.length === 1, "releasing over the window starts pourTrayToWindow exactly once",
+    { trayPour: rigLog.trayPour });
+  const payload = rigLog.trayPour[0] || {};
+  ok(Number(payload.count) === 12, "the pour payload carries the 12 bare chocolates", { payload });
+  ok(!!payload.from && Number.isFinite(Number(payload.from.x))
+    && (!carriedBeforeRelease || Math.hypot(payload.from.x - carriedBeforeRelease.x,
+      payload.from.z - carriedBeforeRelease.z) <= 0.2),
+    "the pour starts from the carried hand position", { from: payload.from, carriedBeforeRelease });
+  eq(Number(state.data.chocolatesExported), 12, "exportTray credits 12 exported chocolates");
+  eq(Number(state.data.foil), 12, "exportTray gives +1 FOIL per chocolate");
   const tray = state.data.tray || {};
-  near(tray.x, TRAY_HOME.x, 1e-6, "empty tray returns to its previous table position (x)");
-  near(tray.z, TRAY_HOME.z, 1e-6, "empty tray returns to its previous table position (z)");
+  near(tray.x, dataBefore.x, 1e-6, "the window pour leaves data tray x on the table");
+  near(tray.z, dataBefore.z, 1e-6, "the window pour leaves data tray z on the table");
+  eq(Number(tray.chocolates || 0), 0, "the exported tray is emptied in data");
+  ok(rigLog.setTrayPosition.length === 0, "the window pour never commits a table position",
+    { setTrayPosition: rigLog.setTrayPosition });
+  eq(manual().lastReleaseZone, "window", "lastReleaseZone records the window release");
+});
 
-  newState({ nodes: ["t1-tray"], tray: { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 9 } });
-  movePlayer(3.0, 0.2);
+group("empty_window_drop", () => {
+  /* Empty tray over the window: no export, no pour, TRAY EMPTY, smooth restore. */
+  newState({ nodes: ["t1-tray"], tray: { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 0 } });
   setHits([trayHit()]);
   refreshHit();
   secondaryDown();
-  setPlaneHit({ x: 2.0, z: 0.6, y: TABLE_TOP });
-  frame(1 / 60);
-  const tableDrag = manual().drag;
-  eq(tableDrag && tableDrag.zone, "table", "tray drag over the tabletop keeps the table zone");
+  hold(0.3);
+  aimWindow();
+  frame(2 / 60);
+  eq(manual().prompt, "TRAY EMPTY", "an empty tray over the window shows TRAY EMPTY");
   secondaryUp();
   frame(2 / 60);
+  ok(rigLog.trayPour.length === 0, "an empty tray is never poured", { trayPour: rigLog.trayPour });
+  ok(rigLog.setTrayPosition.length === 0, "an empty tray commits no table position");
+  eq(manual().lastReleaseZone, "window", "lastReleaseZone records the empty window release");
+  ok(/TRAY EMPTY/i.test(manual().prompt || "") || /TRAY EMPTY/i.test(toasts.join(" ")),
+    "the TRAY EMPTY feedback is shown", { prompt: manual().prompt, toasts: toasts.slice() });
+  hold(0.4);
+  ok(interaction.isDragging() === false, "the empty-tray restore animation completes");
+  const visual = trayVisualPosition();
+  ok(!!visual && Math.abs(visual.x - TRAY_HOME.x) <= 0.08 && Math.abs(visual.z - TRAY_HOME.z) <= 0.08,
+    "the empty tray smoothly returns to its table pose", { visual });
+  eq(Number(state.data.tray.chocolates), 0, "the empty tray data stays empty");
+});
+
+group("table_drop", () => {
+  /* Release over the tabletop: core.setTrayPosition commits; the visual settles
+   * through the continuous lower animation (not a teleport). */
+  newState({ nodes: ["t1-tray"], tray: { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 9 } });
+  setHits([trayHit()]);
+  refreshHit();
+  secondaryDown();
+  hold(0.3);
+  aimTable({ x: 2.0, y: TABLE_TOP, z: 0.6 });
+  frame(2 / 60);
+  eq(manual().dragZone, "table", "aiming at the tabletop reports dragZone 'table'");
+  eq(manual().prompt, "DROP THE TRAY BACK ON THE TABLE", "the table aim shows the place prompt",
+    { prompt: manual().prompt });
+  secondaryUp();
+  hold(0.35);
   ok(rigLog.trayPour.length === 0, "releasing on the table never pours the tray");
-  near((state.data.tray || {}).x, 2.0, 0.06, "core.setTrayPosition commits the tabletop drop (x)");
-  near((state.data.tray || {}).z, 0.6, 0.06, "core.setTrayPosition commits the tabletop drop (z)");
-  eq(Number((state.data.tray || {}).chocolates), 9, "the table drop keeps the tray chocolates");
+  near(state.data.tray.x, 2.0, 0.06, "core.setTrayPosition commits the table x");
+  near(state.data.tray.z, 0.6, 0.06, "core.setTrayPosition commits the table z");
+  eq(Number(state.data.tray.chocolates), 9, "the table drop keeps the tray chocolates");
+  ok(rigLog.setTrayPositionVisual.length >= 1, "the rig tray visual is synced after the settle",
+    { calls: rigLog.setTrayPositionVisual });
+  eq(manual().lastReleaseZone, "table", "lastReleaseZone records the table release");
+});
 
+group("none_restore", () => {
+  /* Aimed at nothing: no settlement, data untouched, continuous restore. */
   newState({ nodes: ["t1-tray"], tray: { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 9 } });
-  movePlayer(6.0, 0.2);
+  setHits([trayHit()]);
+  refreshHit();
+  secondaryDown();
+  hold(0.3);
+  aimAway();
+  frame(2 / 60);
+  eq(manual().dragZone, "none", "aiming away reports dragZone 'none'");
+  eq(manual().prompt, "CARRYING THE TRAY", "aiming away keeps the carry prompt");
+  secondaryUp();
+  hold(0.4);
+  ok(rigLog.trayPour.length === 0 && rigLog.setTrayPosition.length === 0,
+    "a nothing-aim release settles nothing",
+    { trayPour: rigLog.trayPour, setTrayPosition: rigLog.setTrayPosition });
+  eq(manual().lastReleaseZone, "none", "lastReleaseZone records the none release");
+  near(state.data.tray.x, TRAY_HOME.x, 1e-6, "data tray x is untouched by the restore");
+  near(state.data.tray.z, TRAY_HOME.z, 1e-6, "data tray z is untouched by the restore");
+  ok(interaction.isDragging() === false, "the restore animation completes and drops the carry");
+});
+
+group("quick_tap", () => {
+  /* Quick RMB tap keeps the old tray place/pick semantics (no export/pour). */
+  newState({ nodes: ["t1-tray"], tray: { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 0 },
+    hand: [{ kind: "chocolate", wrapped: false }] });
   setHits([trayHit()]);
   refreshHit();
   secondaryDown();
   frame(1 / 60);
   secondaryUp();
+  hold(0.3);
+  ok(rigLog.trayPour.length === 0, "a quick tap never pours the tray");
+  ok(state.data.hand.length === 0, "a quick tap places the held bare chocolate onto the tray",
+    { hand: state.data.hand });
+  eq(Number(state.data.tray.chocolates), 1, "the tray receives the placed chocolate");
+  eq(manual().lastReleaseZone, "tap", "lastReleaseZone records the tap");
+  newState({ nodes: ["t1-tray"], tray: { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 3 } });
+  setHits([trayHit()]);
+  refreshHit();
+  secondaryDown();
+  frame(1 / 60);
+  secondaryUp();
+  hold(0.3);
+  ok(rigLog.trayPour.length === 0, "a quick tap on a filled tray never pours");
+  eq(Number((state.data.tray || {}).chocolates), 2, "a quick tap picks one chocolate from the tray");
+  ok(state.data.hand.length === 1, "the picked chocolate is in the hand", { hand: state.data.hand });
+  eq(manual().lastReleaseZone, "tap", "picker tap reports lastReleaseZone 'tap'");
+});
+
+group("window_pick_target", () => {
+  /* The east iron window itself is the direct pick target (kind window). */
+  newState({ nodes: ["t1-tray"], hand: [{ kind: "chocolate", wrapped: false }] });
+  setHits([windowHit()]);
+  refreshHit();
+  const hit = hitInfo();
+  ok(!!hit && hit.type === "conveyor", "the window target classifies as the tolerant 'conveyor' type", { hit });
+  ok(!!hit && (hit.window === true || hit.kind === "window" || hit.id === "east-window"),
+    "the hit reports kind/id = east-window", { hit });
+  eq(manual().prompt, "SEND TO THE WINDOW", "the window target shows the SEND TO THE WINDOW prompt",
+    { prompt: manual().prompt });
+  secondaryDown();
   frame(2 / 60);
-  ok(rigLog.trayPour.length === 0, "releasing the tray without moving does not export");
-  near((state.data.tray || {}).x, TRAY_HOME.x, 1e-6, "no-move release restores the pre-drag table x");
-  near((state.data.tray || {}).z, TRAY_HOME.z, 1e-6, "no-move release restores the pre-drag table z");
+  ok(rigLog.conveyorDeposit.length >= 1, "RMB on the window sends the held bare chocolates to it",
+    { deposit: rigLog.conveyorDeposit });
+  ok(state.data.hand.length === 0, "the sent bare chocolates leave the hand", { hand: state.data.hand });
+  ok(Number(state.data.chocolatesExported) >= 1, "the window deposit credits chocolatesExported",
+    { exported: state.data.chocolatesExported });
+  newState({ nodes: ["t1-tray"], hand: [{ kind: "chocolate", wrapped: false }] });
+  setHits([windowHit()]);
+  refreshHit();
+  const before = JSON.stringify(state.data.hand);
+  primaryDown();
+  primaryUp();
+  frame(1 / 60);
+  eq(JSON.stringify(state.data.hand), before, "LMB on the window performs no action");
+});
+
+group("tray_prompt_zone", () => {
+  /* Carry/place/pour prompts come from COPY and follow the crosshair zone. */
+  newState({ nodes: ["t1-tray"], tray: { x: TRAY_HOME.x, z: TRAY_HOME.z, chocolates: 12 } });
+  setHits([trayHit()]);
+  refreshHit();
+  secondaryDown();
+  hold(0.3);
+  eq(manual().prompt, "CARRYING THE TRAY", "carry prompt when aiming at nothing");
+  aimTable({ x: 2.0, y: TABLE_TOP, z: 0.6 });
+  frame(2 / 60);
+  eq(manual().prompt, "DROP THE TRAY BACK ON THE TABLE", "place prompt over the tabletop");
+  aimWindow();
+  frame(2 / 60);
+  eq(manual().prompt, "DROP THE TRAY ON THE WINDOW", "pour prompt over the iron window");
+  secondaryInterrupt();
+  frame(2 / 60);
+  ok(interaction.isDragging() === false, "carry cancelled after the prompt checks");
 });
 
 group("detector", () => {
@@ -1067,7 +1397,10 @@ group("manual_fields", () => {
   const required = ["hand", "handCapacity", "stacks", "tray", "trayUnlocked", "drag", "hold", "pour",
     "auto", "automationPaused", "linePaused", "detector", "trayInfo", "counts", "tableBoxes"];
   const present = required.filter((key) => snapshot[key] !== undefined);
-  ok(present.length >= 12, "getManualState exposes the v0.7.4 QA fields", { present });
+  ok(present.length >= 12, "getManualState exposes the v0.7.5 QA fields", { present });
+  const v075 = ["dragZone", "dragMode", "trayCarried", "dragPose", "lastReleaseZone", "windowAim"];
+  const presentV075 = v075.filter((key) => snapshot[key] !== undefined);
+  ok(presentV075.length >= 5, "manual state exposes the hand-carry QA fields", { presentV075 });
   const counts = snapshot.counts || {};
   ok(["manualUnwrapped", "chocolatesUnwrapped", "chocolatesExported", "cratesCleared"].every(
     (key) => counts[key] !== undefined || snapshot[key] !== undefined),
@@ -1101,6 +1434,15 @@ group("hud_copy", () => {
   hud.update(state, "", []);
   eq(hudText("hud-foil-value"), "2.5", "HUD FOIL value uses x.5 formatting");
   ok(hud.getAutoText !== undefined, "hud exposes getAutoText for the automation line");
+  /* docs/17 §4 copy: carry/place/window pour prompts are COPY-driven. */
+  const copyPrompts = (COPY && COPY.prompt) || {};
+  eq(copyPrompts.carryTray, "CARRYING THE TRAY", "copy.json has the carryTray prompt");
+  eq(copyPrompts.placeTray, "DROP THE TRAY BACK ON THE TABLE", "copy.json has the placeTray prompt");
+  eq(copyPrompts.pourTray, "DROP THE TRAY ON THE WINDOW", "copy.json has the window pourTray prompt");
+  ok(String((COPY.title || {}).controls || "").indexOf("to carry") >= 0,
+    "copy.json title controls describe right-drag tray to carry it");
+  ok(String((COPY.title || {}).controls || "").indexOf("iron window") >= 0,
+    "copy.json title controls mention releasing on the iron window");
 });
 
 group("invariants", () => {

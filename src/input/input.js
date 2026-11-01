@@ -195,11 +195,20 @@
     emitPrimaryCancel();
   }
 
+  // v0.7.5 (docs/17 §4): focus loss / pause / lock loss must CANCEL a hand-carried
+  // tray, never release it over the frozen crosshair.  releaseHold() flags the
+  // interruption before forwarding onSecondaryUp; interaction.onSecondaryUp reads
+  // and clears it through consumeSecondaryInterrupt().  A real secondary mouseup
+  // never sets the flag (so it stays a release).  No mouse look/lock behaviour
+  // changes.
+  let secondaryInterrupted = false;
+
   function releaseHold() {
-    // Always notify: an active tabletop drag must be resolved before boot's
-    // pause overlay freezes the loop.  interaction.onSecondaryUp is a no-op when
-    // nothing is being dragged.
+    // Always notify: an active tray carry must be resolved before boot's pause
+    // overlay freezes the loop.  interaction.onSecondaryUp is a no-op when
+    // nothing is being carried.
     secondaryHeld = false;
+    secondaryInterrupted = true;
     if (callbacks.onSecondaryUp) callbacks.onSecondaryUp();
     cancelPrimaryHold();
   }
@@ -492,6 +501,7 @@
         return;
       }
       secondaryHeld = true;
+      secondaryInterrupted = false; // a fresh real press clears any stale cancel
       noteActionClick(event);
       if (callbacks.onSecondaryDown) callbacks.onSecondaryDown();
       return;
@@ -698,6 +708,21 @@
   };
   GW.input.onPrimaryCancel = function onPrimaryCancel() {
     emitPrimaryCancel();
+  };
+
+  // v0.7.5 (docs/17 §4): read-and-clear the "this secondary release was caused by
+  // focus/pause/lock loss, not by the player's real mouseup" flag.  interaction
+  // uses it to restore a carried tray instead of releasing it over the crosshair.
+  GW.input.consumeSecondaryInterrupt = function consumeSecondaryInterrupt() {
+    const interrupted = secondaryInterrupted;
+    secondaryInterrupted = false;
+    return interrupted;
+  };
+  GW.input.wasSecondaryInterrupted = function wasSecondaryInterrupted() {
+    return secondaryInterrupted;
+  };
+  GW.input.isSecondaryHeld = function isSecondaryHeld() {
+    return secondaryHeld;
   };
 
   GW.input.isRawMode = function isRawMode() {

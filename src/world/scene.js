@@ -1,7 +1,7 @@
-/* OWNER: world-scene — v0.7.4 warehouse room, 7.4 m work table, ONE main
- * north view window with REAL low-poly outside depth, a SHORT east cargo belt
- * through a black-canopy portal (no exterior), hanging work lamps, fake light
- * pools, camera + player spawn.
+/* OWNER: world-scene — v0.7.5 warehouse room, 7.4 m work table, ONE main
+ * north view window with REAL low-poly outside depth, an EAST IRON CARGO
+ * WINDOW (the v0.7.4 short belt is DELETED) through a black-canopy portal (no
+ * exterior), hanging work lamps, fake light pools, camera + player spawn.
  *
  * Public API consumed by boot.js / interaction.js / magic.js / rig / fx.js /
  * board.js:
@@ -11,11 +11,13 @@
  *   GW.world.tableTopY = 0.95
  *   GW.world.tableSlots = [{x,z}, ...]          -> 5 box stations (right->left order)
  *   GW.world.spawn = {x, z, yaw, pitch}         -> player start (looking +Z)
- *   GW.world.stations = {table,tray,conveyor,pile} world-space station points
- *   GW.world.zones = {table, conveyor}          -> 2D rects (release tests)
- *   GW.world.getConveyorBeltPosition()          -> {x,y,z} of the short belt centre
- *   GW.world.getConveyorPourPosition()          -> {x,y,z} of the short belt pour point
- *   GW.world.getConveyorZone()                  -> {minX,maxX,minZ,maxZ} short belt rect
+ *   GW.world.stations = {table,tray,conveyor,pile,window} station points (+legacy)
+ *   GW.world.zones = {table, conveyor, window}  -> 2D rects (conveyor is legacy data)
+ *   GW.world.getHatchInteractables()            -> [frame, housing, opening proxy] east-window raycast list
+ *   GW.world.windowTarget / .windowMouth        -> frozen east iron window target + mouth point
+ *   GW.world.getConveyorBeltPosition()          -> {x,y,z} legacy belt centre (data only, no mesh)
+ *   GW.world.getConveyorPourPosition()          -> {x,y,z} east window mouth pour point
+ *   GW.world.getConveyorZone()                  -> {minX,maxX,minZ,maxZ} legacy belt rect (data only)
  *   GW.world.workTriangle / .detectorSpot / .goldenSpot -> frozen {x,z} plan points
  *   GW.world.hatch                              -> east cargo portal metadata (+ mask)
  *   GW.world.getHatchState() / setHatchOpen(v)  -> delegate to GW.world.rig door leaf
@@ -30,7 +32,7 @@
  *   GW.world.getMeshStats()                     -> {meshes, visible, sprites, points, lines, lights, drawCalls, triangles}
  *   GW.world.getSceneQA()                       -> frozen scene facts for QA
  *
- * v0.7.4 frozen layout (docs/16 §2):
+ * v0.7.5 frozen layout (docs/16 §2, polish contract docs/17 §3):
  *   room 15 x 10 x 5, x in [-7.5,7.5], z in [-5,5], floor y=0, ceiling y=5.
  *   +z is the "north" wall: the ONE main view window, 4.4x2.8 at (-4.2, 3.0),
  *   plus the tech board at (1.6, 2.6). -z is the "south" wall: door at x=+4.8
@@ -39,26 +41,38 @@
  *   is x in [-3.3,4.1], z in [-0.2,1.4]. Five box stations at z=0.95 with
  *   x = -2.65, -1.60, -0.55, 0.50, 1.55 (array order = process order, rightmost
  *   station next to the pile); poured heaps sit at z=0.45 (pileOffset.z=-0.5).
- *   Tray home (3.35, 0.45). The SHORT cargo belt spans x in [6.3,7.5] at
- *   z width 0.56 (centre z=0.60), top y=0.98; its pour point is (6.9, 0.60) and
- *   the east-wall portal opening is 1.2 (z) x 0.95 (y) centred (7.49,1.45,0.60).
+ *   Tray home (3.35, 0.45). The v0.7.4 SHORT CARGO BELT IS DELETED: scene builds
+ *   no belt body/slats/legs/rails and no belt walk collider, so the floor under
+ *   x[6.3,7.5] is clear. Only the frozen belt numbers survive as compatibility
+ *   data (GW.world.hatch.belt, getConveyorBeltPosition/getConveyorZone and the
+ *   tuning layout.conveyor block); no tray rests on a belt any more.
+ *   The east-wall portal opening is 1.2 (z) x 0.95 (y) centred (7.49,1.45,0.60)
+ *   and is now the IRON WINDOW pick target: the actual steel frame/housing plus
+ *   one invisible proxy exactly covering the opening carry
+ *   userData.type="conveyor" (frozen internal tolerant target name),
+ *   userData.kind="window", userData.id="east-window". The window mouth pour
+ *   point is (7.21,1.35,0.60) = (hatch.x-0.28, hatch.y-0.10, hatch.z).
  *   The work triangle is (1.8,-0.5); the fixed foil detector stands on the
  *   table at (2.65,0.15); the golden safe spot is (2.0,0.2). Rig (pile.js) owns
- *   all belt slats, the animated portal door leaf and the tray; scene owns the
- *   wall hole, the static steel frame/reveal/header, the opaque black canopy
- *   mask and a low belt collider so the player walks around the short belt.
+ *   the animated portal door leaf, the tray and the crate pile visuals; scene
+ *   owns the wall hole, the static steel frame/reveal/header, the roller
+ *   housing, the hazard trim, the opaque black canopy mask and the window pick
+ *   proxy.
  *   The 50-crate pile stands on the floor against the west wall, origin
  *   (-5.505, -3.0) per docs/16 §2; r=0 is the front/east row, the open faces
  *   point +x, the whole pile spans x[-7.25,-5.26], z[-3.60,3.60].
  *   Spawn (0.9, 1.6, -1.9) yaw PI pitch -0.06: table in front, window and tech
  *   board on the far wall and to the right, the pile behind-right.
  *
- * East cargo portal (docs/16 §2/§3): there is NO exterior behind the east wall
- * in v0.7.4 — the old exterior kit, its brick back wall, bins, pipes, snow and
- * glow are all removed. Behind the 1.2 x 0.95 opening there is only the short
- * belt and a static opaque black Canvas gradient canopy (`hatchMask`) so the
- * player can never see outside; the door leaf opens only while pouring and the
- * north window stays the ONE real view window.
+ * East iron window (docs/17 §3; frozen portal facts in docs/16 §2/§3): there is
+ * NO exterior behind the east wall in v0.7.5 — the old exterior kit, its brick
+ * back wall, bins, pipes, snow and glow are all removed. Behind the 1.2 x 0.95
+ * opening there is only the iron window pick target (raycast frame/housing +
+ * the invisible padded opening proxy), the rig-owned animated steel door leaf
+ * and a static opaque black Canvas gradient canopy (`hatchMask`) so the player
+ * can never see outside; the door leaf opens only while pouring and the north
+ * window stays the ONE real view window. No belt exists: QA reports
+ * beltRemoved:true.
  *
  * North-window outside depth (v0.7.2 detail archived in docs/13; unchanged in
  * v0.7.4): the old near/mid per-frame Canvas parallax planes are gone. Real
@@ -78,10 +92,12 @@
   const MAT = GW.world.materials;
 
   /* ------------------------------------------------------------------ *
-   * layout: frozen v0.7.4 contract values (docs/16 §2), overridden by
-   * GW.TUNING.layout once the v6 tuning file carries the same numbers. Stale
-   * v5 tuning is deliberately ignored so a mid-migration build still gets the
-   * frozen 15x10 room / 7.4x1.6 table / short belt / portal mask.
+   * layout: frozen v0.7.5 contract values (docs/16 §2, docs/17 §3), overridden
+   * by GW.TUNING.layout once the v6 tuning file carries the same room/table and
+   * portal-hatch numbers. Stale v5 tuning is deliberately ignored so a
+   * mid-migration build still gets the frozen 15x10 room / 7.4x1.6 table / east
+   * iron window portal mask. The legacy belt numbers in the layout block are
+   * DATA ONLY in v0.7.5: scene never builds belt geometry from them.
    * ------------------------------------------------------------------ */
 
   const TUNING = GW.TUNING || {};
@@ -133,10 +149,13 @@
     return Number.isFinite(numeric) ? numeric : fallback;
   }
 
-  /* Only trust GW.TUNING.layout once it carries the frozen v0.7.4 room/table
-   * and the short-belt conveyor block; otherwise the frozen docs/16 values are
-   * used (stale v5 tuning still has the old long table/long belt and is ignored:
-   * the v6 conveyor block has `belt` and `pour` and drops the old x spot). */
+  /* Only trust GW.TUNING.layout once it carries the frozen v6 room/table and the
+   * east portal hatch block; otherwise the frozen docs/16 values are used (stale
+   * v5 tuning still has the old long table/long belt and is ignored: the v6
+   * block has the 1.2 x 0.95 hatch and drops the old x/z/dock keys). v0.7.5 does
+   * NOT require the legacy `belt` key — if tuning still carries it the numbers
+   * are read as data-only, and if it is dropped the scene still builds the iron
+   * window from the hatch block. */
   const TUNING_HAS_V074 =
     Number(TUNING.version) >= 6 &&
     !!TUNING_LAYOUT.room &&
@@ -144,7 +163,7 @@
     !!TUNING_LAYOUT.table &&
     numberOr(TUNING_LAYOUT.table.length, 0) >= 7.3 &&
     !!TUNING_LAYOUT.conveyor &&
-    !!TUNING_LAYOUT.conveyor.belt &&
+    !!TUNING_LAYOUT.conveyor.hatch &&
     Number.isFinite(Number(TUNING_LAYOUT.conveyor.x)) === false;
   const LAYOUT = TUNING_HAS_V074 ? TUNING_LAYOUT : {};
   const FROZEN = FROZEN_LAYOUT;
@@ -188,10 +207,11 @@
     x: numberOr(LAYOUT_TRAY.x, FROZEN.table.tray.x),
     z: numberOr(LAYOUT_TRAY.z, FROZEN.table.tray.z),
   };
-  /* v0.7.4 short cargo belt (docs/16 §2/§3): a self-supported stub belt east of
-   * the table, running x 6.3..7.5 through the east portal. The belt slats,
-   * supports, guardrails, portal door leaf and tray drop all live in the rig;
-   * scene only needs the frozen anchors, the wall opening and the opaque mask. */
+  /* v0.7.4 short cargo belt numbers are frozen compatibility data only: docs/17
+   * §3 deletes the belt and makes the east iron window the recycle pick target.
+   * Scene never builds belt geometry from this block — it keeps the historical
+   * pour/hatch/belt numbers for tolerant readers (GW.world.hatch.belt and the
+   * legacy conveyor* getters) plus the wall opening and the opaque mask. */
   const LAYOUT_CONVEYOR = LAYOUT.conveyor || {};
   const LAYOUT_POUR = LAYOUT_CONVEYOR.pour || {};
   const POUR = {
@@ -208,11 +228,22 @@
     height: numberOr(LAYOUT_HATCH.height, FROZEN.conveyor.hatch.height),
   };
   const LAYOUT_BELT = LAYOUT_CONVEYOR.belt || {};
+  /* legacy short-belt numbers: DATA ONLY (docs/17 §3 removed the belt). They
+   * feed GW.world.hatch.belt / getConveyorBeltPosition / getConveyorZone for
+   * tolerant readers and QA facts; nothing renders, collides or picks a belt. */
   const BELT = {
     minX: numberOr(LAYOUT_BELT.minX, FROZEN.conveyor.belt.minX),
     maxX: numberOr(LAYOUT_BELT.maxX, FROZEN.conveyor.belt.maxX),
     width: numberOr(LAYOUT_BELT.width, FROZEN.conveyor.belt.width),
     topY: numberOr(LAYOUT_BELT.topY, FROZEN.conveyor.belt.topY),
+  };
+  /* v0.7.5 (docs/17 §3): the east iron window is the recycle pick target. The
+   * pour point is the window mouth — (hatch.x-0.28, hatch.y-0.10, hatch.z) =
+   * (7.21, 1.35, 0.60) — instead of a point on the deleted belt. */
+  const WINDOW_MOUTH = {
+    x: HATCH.x - 0.28,
+    y: HATCH.y - 0.1,
+    z: HATCH.z,
   };
   /* plan decision (docs/16 §2): work triangle, fixed detector and golden safe
    * spot. Tuning v6 carries them; the frozen defaults keep the scene valid
@@ -305,9 +336,11 @@
     maxZ: TABLE_CENTER.z + TABLE.width / 2,
   };
 
-  /* v0.7.4 short-belt zone (docs/16 §2/§3): the tray drag clamp union and the
-   * chocolate-deposit target. GW.world.rig.getConveyorZone() is canonical for
-   * interaction; this rect is the scene-side frozen default + QA fact. */
+  /* The v0.7.4 short-belt zone is now LEGACY DATA ONLY (docs/17 §3): there is
+   * no belt mesh, no belt collider and no tray clamp any more. The rect and the
+   * belt/pour points stay as the historical tuning footprint for tolerant
+   * readers; QA marks them dataOnly:true/rendered:false so nothing claims a
+   * rendered belt. The live pour target is WINDOW_MOUTH above. */
   const BELT_CENTER_Z = POUR.z;
   const CONVEYOR_ZONE = {
     minX: BELT.minX,
@@ -316,12 +349,17 @@
     maxZ: BELT_CENTER_Z + BELT.width / 2,
   };
   const BELT_POSITION = { x: POUR.x, y: BELT.topY, z: BELT_CENTER_Z };
+  /* legacy belt pour point (data only): the live pour point is WINDOW_MOUTH. */
   const POUR_POSITION = { x: POUR.x, y: BELT.topY, z: POUR.z };
+  /* live east-window mouth pose used by rig/magic/fx for the pour/export arc. */
+  const WINDOW_POUR_POSITION = { x: WINDOW_MOUTH.x, y: WINDOW_MOUTH.y, z: WINDOW_MOUTH.z };
 
   /* East-wall cargo portal opening in world coords: the wall plane is x=+7.5;
    * the opening is 1.2 wide along z and 0.95 tall (docs/16 §2). Scene owns the
-   * real hole, the static steel frame/reveal/header and the opaque black canopy
-   * mask; the animated door leaf, belt slats and supports are rig-owned. */
+   * real hole, the static steel frame/reveal/header, the roller housing, the
+   * hazard trim and the opaque black canopy mask; the animated steel door leaf
+   * is rig-owned. v0.7.5 (docs/17 §3): the frame/housing plus one invisible
+   * proxy exactly covering this opening are the east iron window pick target. */
   const HATCH_OPENING = {
     wallX: ROOM.width / 2,
     minX: ROOM.width / 2 - 0.08,
@@ -341,6 +379,29 @@
     height: HATCH.height,
     material: "hatchMask",
     opaque: true,
+  };
+  /* v0.7.5 east iron window pick target (docs/17 §3). The frozen internal
+   * target type "conveyor" is kept so tolerant interaction code keeps working;
+   * kind/id name the rendered target as the east iron window. The invisible
+   * proxy covers EXACTLY the 1.2 x 0.95 hatch opening in cross section (never a
+   * belt) and carries 0.30 m of padded depth toward the room so a crosshair ray
+   * lands on the window instead of the brick reveal. The real frame/housing are
+   * raycastable too, giving padded aim across the whole ironwork; the black
+   * canopy mask stays non-pickable. */
+  const WINDOW_TARGET_TYPE = "conveyor";
+  const WINDOW_TARGET_KIND = "window";
+  const WINDOW_TARGET_ID = "east-window";
+  const WINDOW_PROXY = {
+    name: "eastWindowPickProxy",
+    role: "opening",
+    x: HATCH_OPENING.wallX - 0.15,
+    y: HATCH.y,
+    z: HATCH.z,
+    depth: 0.3,
+    width: HATCH.width,
+    height: HATCH.height,
+    coversOpening: true,
+    padding: 0,
   };
 
   const scene = new THREE.Scene();
@@ -363,20 +424,34 @@
   const stations = {
     table: { x: TABLE_CENTER.x, z: TABLE_CENTER.z },
     tray: { x: TRAY_POS.x, z: TRAY_POS.z, capacity: TRAY_CAPACITY },
-    conveyor: { x: BELT_POSITION.x, z: BELT_POSITION.z, topY: BELT_POSITION.y },
-    pour: { x: POUR_POSITION.x, z: POUR_POSITION.z, topY: POUR_POSITION.y },
+    /* legacy short-belt station: DATA ONLY (docs/17 §3); no belt exists. */
+    conveyor: { x: BELT_POSITION.x, z: BELT_POSITION.z, topY: BELT_POSITION.y, dataOnly: true },
+    /* the live pour target is the east iron window mouth (docs/17 §3). */
+    pour: { x: WINDOW_MOUTH.x, z: WINDOW_MOUTH.z, topY: WINDOW_MOUTH.y },
+    window: { x: WINDOW_MOUTH.x, y: WINDOW_MOUTH.y, z: WINDOW_MOUTH.z, topY: WINDOW_MOUTH.y },
     pile: { x: PILE_ORIGIN.x, z: PILE_ORIGIN.z },
   };
 
   const zones = {
     table: { minX: TABLE_RECT.minX, maxX: TABLE_RECT.maxX, minZ: TABLE_RECT.minZ, maxZ: TABLE_RECT.maxZ },
+    /* legacy short-belt rect: DATA ONLY (no belt mesh/collider/pick exists). */
     conveyor: CONVEYOR_ZONE,
+    /* east iron window mouth footprint in plan (x/z), for tolerant aim helpers. */
+    window: {
+      minX: HATCH_OPENING.minX - 0.3,
+      maxX: HATCH_OPENING.maxX,
+      minZ: HATCH_OPENING.minZ,
+      maxZ: HATCH_OPENING.maxZ,
+    },
   };
 
-  /* Static metadata for the east cargo portal. The live open/closed state and
-   * the animated door leaf live in GW.world.rig; this object is the shared
-   * anchor/QA record for scene, rig, interaction and fx. There is deliberately
-   * no exterior metadata: the portal is backed by the opaque hatch mask only. */
+  /* Static metadata for the east iron window / cargo portal. The live
+   * open/closed state and the animated door leaf live in GW.world.rig; this
+   * object is the shared anchor/QA record for scene, rig, interaction and fx.
+   * There is deliberately no exterior metadata: the portal is backed by the
+   * opaque hatch mask only. v0.7.5 (docs/17 §3) adds the window pick-target
+   * facts and marks the frozen belt numbers as data-only: nothing renders,
+   * collides or picks a belt any more. */
   const HATCH_META = {
     wall: HATCH.wall,
     wallX: HATCH_OPENING.wallX,
@@ -394,6 +469,7 @@
       minZ: HATCH_OPENING.minZ,
       maxZ: HATCH_OPENING.maxZ,
     },
+    /* frozen v0.7.4 belt numbers, kept for tolerant readers only. */
     belt: {
       minX: BELT.minX,
       maxX: BELT.maxX,
@@ -402,6 +478,50 @@
       z: BELT_CENTER_Z,
       position: BELT_POSITION,
       pour: POUR_POSITION,
+      dataOnly: true,
+      rendered: false,
+      collider: false,
+      meshes: 0,
+      pickProxy: false,
+    },
+    /* v0.7.5 east iron window pick target (docs/17 §3): frozen internal target
+     * type "conveyor", kind "window", id "east-window". */
+    targetType: WINDOW_TARGET_TYPE,
+    kind: WINDOW_TARGET_KIND,
+    id: WINDOW_TARGET_ID,
+    beltRemoved: true,
+    /* window mouth point: the live pour/export target (docs/17 §3). Interaction
+     * and drag read GW.world.hatchPour; it is the same point as window.pour. */
+    pour: { x: WINDOW_MOUTH.x, y: WINDOW_MOUTH.y, z: WINDOW_MOUTH.z },
+    window: {
+      id: WINDOW_TARGET_ID,
+      type: WINDOW_TARGET_TYPE,
+      kind: WINDOW_TARGET_KIND,
+      wall: HATCH.wall,
+      x: HATCH.x,
+      y: HATCH.y,
+      z: HATCH.z,
+      width: HATCH.width,
+      height: HATCH.height,
+      opening: {
+        minX: HATCH_OPENING.minX,
+        maxX: HATCH_OPENING.maxX,
+        minY: HATCH_OPENING.minY,
+        maxY: HATCH_OPENING.maxY,
+        minZ: HATCH_OPENING.minZ,
+        maxZ: HATCH_OPENING.maxZ,
+      },
+      /* window mouth pour point (docs/17 §3): no tray rests on a belt. */
+      pour: { x: WINDOW_MOUTH.x, y: WINDOW_MOUTH.y, z: WINDOW_MOUTH.z },
+      proxy: WINDOW_PROXY,
+      frameRaycast: true,
+      housingRaycast: true,
+      maskRaycast: false,
+      doorLeafOwner: "rig",
+      pickable: false,
+      proxyMesh: null,
+      frameMesh: null,
+      housingMesh: null,
     },
     mask: HATCH_MASK,
     zone: CONVEYOR_ZONE,
@@ -412,6 +532,8 @@
     frame: null,
     housing: null,
     maskMesh: null,
+    pickProxy: null,
+    targets: [],
   };
 
   const refs = {
@@ -439,6 +561,11 @@
     hatchFrame: null,
     hatchHousing: null,
     hatchMask: null,
+    /* v0.7.5 east iron window pick target (docs/17 §3): the raycast targets and
+     * the invisible opening proxy exposed through GW.world.getHatchInteractables(). */
+    hatchTargets: [],
+    hatchPickProxy: null,
+    windowTarget: HATCH_META.window,
     ambient: null,
     key: null,
     /* inspection presentation: v0.7.4 keeps the room at natural light while a
@@ -607,11 +734,12 @@
     back.position.set(0, ROOM.height / 2, -wallZ);
     scene.add(back);
 
-    /* East wall (+x): real cargo-portal opening (docs/16 §2), 1.2 wide along z
+    /* East wall (+x): real cargo-window opening (docs/16 §2), 1.2 wide along z
      * x 0.95 tall, centred (y=1.45, z=0.60). Split into four segments so the
      * brick pattern lines up across the hole (same wallMaterial UV trick as the
-     * north main window). Behind it: the short belt (rig) + the opaque mask
-     * (buildHatch) only. West wall stays a plain plane. */
+     * north main window). Behind it: the east iron window target + the opaque
+     * mask (buildHatch) only; v0.7.5 deleted the belt, so nothing else sits
+     * behind the wall. West wall stays a plain plane. */
     const hatchMinZ = HATCH_OPENING.minZ;
     const hatchMaxZ = HATCH_OPENING.maxZ;
     const hatchMinY = HATCH_OPENING.minY;
@@ -749,19 +877,13 @@
       TABLE_CENTER.z
     );
 
-    /* v0.7.4 short cargo belt walk collider (docs/16 §2): the rig builds the
-     * tunnel/legs/guardrails; scene reserves the low footprint so the player
-     * walks around the belt instead of through it. The belt is short and free
-     * standing, so there is a genuine 2.2 m walking gap between the table end
-     * (x=4.1) and the belt (x=6.3). */
-    colliders.push({
-      kind: "belt",
-      minX: BELT.minX,
-      maxX: BELT.maxX,
-      minZ: CONVEYOR_ZONE.minZ,
-      maxZ: CONVEYOR_ZONE.maxZ,
-      topY: BELT.topY,
-    });
+    /* v0.7.5 (docs/17 §3): the short cargo belt and its low walk collider are
+     * DELETED. No belt footprint is reserved and no belt geometry is built from
+     * the legacy BELT/CONVEYOR_ZONE numbers (those stay data-only for tolerant
+     * readers), so the floor under x[6.3,7.5] is clear and the table collider
+     * above is the only walk collider in the room. The east iron window frame,
+     * housing and opening proxy become raycast pick targets in buildHatch();
+     * neither the window nor the wall hole is a walk collider. */
   }
 
   /* ------------------------------------------------------------------ *
@@ -1336,25 +1458,42 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * east cargo portal (docs/16 §2/§3)
+   * east iron window / cargo portal (docs/16 §2/§3, docs/17 §3)
    * Scene owns the real wall opening (buildRoomShell), this static steel
-   * frame/reveal/header and the opaque black canopy mask that fills the opening
-   * so there is NO exterior behind the east wall any more. The animated door
-   * leaf, short belt slats/supports and their timings are rig-owned, so there is
-   * exactly one belt and one door in the build. The portal is never a second
-   * view window.
+   * frame/reveal/header, the roller housing, the hazard trim and the opaque
+   * black canopy mask that fills the opening so there is NO exterior behind the
+   * east wall any more. v0.7.5 deletes the belt: the ACTUAL frame and housing
+   * are raycastable and one invisible proxy exactly covering the 1.2 x 0.95
+   * opening is the padded aim volume — all three carry the frozen tolerant
+   * target userData (type "conveyor", kind "window", id "east-window"). The
+   * animated steel door leaf is rig-owned (and is also a window target); the
+   * black canopy mask stays non-pickable. The portal is never a second view
+   * window.
    * ------------------------------------------------------------------ */
+
+  function markWindowTarget(mesh, role) {
+    mesh.userData.type = WINDOW_TARGET_TYPE;
+    mesh.userData.kind = WINDOW_TARGET_KIND;
+    mesh.userData.id = WINDOW_TARGET_ID;
+    mesh.userData.role = role;
+    mesh.userData.windowTarget = true;
+    return mesh;
+  }
 
   function buildHatch() {
     const group = new THREE.Group();
-    group.name = "conveyorHatch";
-    group.userData.type = "conveyor-hatch";
-    group.userData.id = "conveyor-hatch";
-    group.userData.kind = "conveyorHatch";
+    group.name = "eastWindow";
+    group.userData.type = WINDOW_TARGET_TYPE;
+    group.userData.kind = WINDOW_TARGET_KIND;
+    group.userData.id = WINDOW_TARGET_ID;
+    group.userData.role = "group";
 
     const frameX = HATCH.x;
     const opening = HATCH_OPENING;
-    const frame = new THREE.InstancedMesh(MAT.box(1, 1, 1), MAT.get("steelDark"), 12);
+    /* 9 structural instances + 9 v0.7.5 bolt heads / rivets, all in ONE
+     * InstancedMesh (one draw call): the ironwork reads as bolted plate without
+     * a new mesh or material. */
+    const frame = new THREE.InstancedMesh(MAT.box(1, 1, 1), MAT.get("steelDark"), 18);
     let index = 0;
     /* posts just outside the opening + header beam + threshold lip */
     for (const z of [opening.minZ - 0.05, opening.maxZ + 0.05]) {
@@ -1377,18 +1516,34 @@
       instanceAt(frame, index, frameX - 0.03, opening.minY + 0.12, z, 0.12, 0.16, 0.14);
       index += 1;
     }
+    /* v0.7.5 light ironwork refinement (docs/17 §3): bolt heads down both jambs
+     * and across the visible roller-housing face above the hazard trim (the
+     * header band itself is hidden by that trim). Same InstancedMesh/material =
+     * no extra draw call. */
+    for (const y of [opening.minY + 0.12, HATCH.y, opening.maxY - 0.12]) {
+      for (const z of [opening.minZ - 0.05, opening.maxZ + 0.05]) {
+        instanceAt(frame, index, frameX - 0.12, y, z, 0.045, 0.045, 0.045);
+        index += 1;
+      }
+    }
+    for (const z of [HATCH.z - 0.42, HATCH.z, HATCH.z + 0.42]) {
+      instanceAt(frame, index, frameX - 0.2, opening.maxY + 0.36, z, 0.045, 0.045, 0.045);
+      index += 1;
+    }
     frame.count = index;
     frame.instanceMatrix.needsUpdate = true;
     frame.frustumCulled = false;
-    frame.name = "conveyorHatchFrame";
-    frame.userData.type = "conveyor-hatch";
-    frame.raycast = () => {};
+    frame.name = "eastWindowFrame";
+    /* v0.7.5: the actual iron frame is raycastable (docs/17 §3) — the default
+     * Mesh/InstancedMesh raycast is kept, no stub. */
+    markWindowTarget(frame, "frame");
     group.add(frame);
 
     /* Static roller housing above the opening: the rig-owned hatch door leaf
      * slides UP inside the opening (travel = hatch height + 0.02, so its top
      * reaches ~y=2.90); this housing covers y 1.925..2.975 and hides it. It is
-     * trim, not the animated leaf (v0.7.3 split). */
+     * trim, not the animated leaf (v0.7.3 split) and it is raycastable window
+     * target surface in v0.7.5 (padded aim above the opening). */
     const housing = addBox(
       group,
       0.24,
@@ -1399,11 +1554,11 @@
       opening.maxY + 0.525,
       HATCH.z
     );
-    housing.name = "conveyorHatchHousing";
-    housing.raycast = () => {};
-    housing.userData.type = "conveyor-hatch";
+    housing.name = "eastWindowHousing";
+    markWindowTarget(housing, "housing");
 
-    /* hazard trim on the housing face above the opening (static) */
+    /* hazard trim on the housing face above the opening (static). It stays
+     * non-pickable so the ray behind it hits the actual housing target. */
     const hazard = addBox(
       group,
       0.03,
@@ -1414,14 +1569,16 @@
       opening.maxY + 0.07,
       HATCH.z
     );
+    hazard.name = "eastWindowHazardTrim";
     hazard.raycast = () => {};
-    hazard.userData.type = "conveyor-hatch";
+    hazard.userData.kind = "hazardTrim";
+    hazard.userData.role = "trim";
 
-    /* v0.7.4: the opening is backed by ONE opaque black Canvas gradient mask
+    /* v0.7.5: the opening is backed by ONE opaque black Canvas gradient mask
      * (docs/16 §2/§3) — there is no exterior model beyond the east wall. It is
-     * a static trim plane just inside the wall reveal, so the short belt (rig)
-     * still reads in front of it and the player can never see "outside".
-     * raycast stays off: the portal pick target is the rig-owned proxy. */
+     * a static trim plane just inside the wall reveal, so the iron window
+     * target and the rig-owned door leaf read in front of it and the player can
+     * never see "outside". raycast stays off: the mask is never a pick target. */
     const mask = addPlane(
       group,
       HATCH_MASK.width,
@@ -1442,13 +1599,41 @@
     refs.hatchMask = mask;
     HATCH_META.maskMesh = mask;
 
+    /* v0.7.5 pick proxy (docs/17 §3): invisible, EXACTLY the 1.2 x 0.95 opening
+     * in cross section — never a belt — with 0.30 m of padded depth toward the
+     * room so the crosshair lands on the window and the aim is forgiving in
+     * depth. Invisible meshes are still raycastable in three.js; the frame and
+     * housing above pad the aim across the ironwork. */
+    const pickProxy = new THREE.Mesh(
+      MAT.box(WINDOW_PROXY.depth, WINDOW_PROXY.height, WINDOW_PROXY.width),
+      new THREE.MeshBasicMaterial({ color: 0xffffff })
+    );
+    pickProxy.name = WINDOW_PROXY.name;
+    pickProxy.position.set(WINDOW_PROXY.x, WINDOW_PROXY.y, WINDOW_PROXY.z);
+    pickProxy.visible = false;
+    pickProxy.frustumCulled = false;
+    markWindowTarget(pickProxy, WINDOW_PROXY.role);
+    pickProxy.userData.coversOpening = true;
+    pickProxy.userData.opening = { width: HATCH.width, height: HATCH.height };
+    pickProxy.userData.padded = { depth: WINDOW_PROXY.depth, padding: WINDOW_PROXY.padding };
+    group.add(pickProxy);
+
     scene.add(group);
+    group.updateMatrixWorld(true);
     refs.hatchGroup = group;
     refs.hatchFrame = frame;
     refs.hatchHousing = housing;
+    refs.hatchPickProxy = pickProxy;
+    refs.hatchTargets = [pickProxy, frame, housing];
     HATCH_META.group = group;
     HATCH_META.frame = frame;
     HATCH_META.housing = housing;
+    HATCH_META.pickProxy = pickProxy;
+    HATCH_META.targets = refs.hatchTargets;
+    HATCH_META.window.pickable = true;
+    HATCH_META.window.proxyMesh = pickProxy;
+    HATCH_META.window.frameMesh = frame;
+    HATCH_META.window.housingMesh = housing;
   }
 
   /* ------------------------------------------------------------------ *
@@ -1839,12 +2024,105 @@
     };
   }
 
-  /* QA hook: frozen v0.7.4 scene facts (docs/16 §2/§3/§7/§10).
-   * QA consumes: 7.4 m table + rect + 5 slots + tray home; short belt
-   * x[6.3,7.5] z-width .56 top .98 + pour (6.9,0.6) + hatch (7.49,1.45,0.60,
-   * 1.2x0.95); opaque hatch mask present; NO exterior models behind the portal;
-   * work triangle (1.8,-0.5) / detector (2.65,0.15) / golden spot (2.0,0.2);
-   * table + belt colliders; main view window kept. */
+  /* QA hook: frozen v0.7.5 scene facts (docs/16 §2/§3/§7/§10, docs/17 §3).
+   * QA consumes: 7.4 m table + rect + 5 slots + tray home; the east iron window
+   * is the direct recycle pick target (beltRemoved:true, windowTarget facts,
+   * raycastable frame/housing + padded opening proxy, window mouth pour point
+   * (7.21,1.35,0.60)); NO belt mesh, belt collider or belt pick proxy exists
+   * (legacy belt numbers are dataOnly:true, rendered:false); opaque hatch mask
+   * present; NO exterior models behind the portal; work triangle (1.8,-0.5) /
+   * detector (2.65,0.15) / golden spot (2.0,0.2); the table collider is the only
+   * walk collider; main view window kept. */
+
+  function roundQa(value) {
+    return typeof value === "number" && Number.isFinite(value) ? Math.round(value * 1000) / 1000 : value;
+  }
+
+  function copyOpening() {
+    return {
+      minX: HATCH_OPENING.minX,
+      maxX: HATCH_OPENING.maxX,
+      minY: HATCH_OPENING.minY,
+      maxY: HATCH_OPENING.maxY,
+      minZ: HATCH_OPENING.minZ,
+      maxZ: HATCH_OPENING.maxZ,
+    };
+  }
+
+  /* v0.7.5 east iron window pick-target facts (docs/17 §3): frozen tolerant
+   * userData.type="conveyor", kind="window", id="east-window"; the rendered
+   * target is the iron window, never a belt. */
+  function windowTargetQA() {
+    const proxy = refs.hatchPickProxy;
+    const frame = refs.hatchFrame;
+    const housing = refs.hatchHousing;
+    const targets = refs.hatchTargets || [];
+    return {
+      id: WINDOW_TARGET_ID,
+      type: WINDOW_TARGET_TYPE,
+      kind: WINDOW_TARGET_KIND,
+      wall: HATCH.wall,
+      wallX: HATCH_OPENING.wallX,
+      x: HATCH.x,
+      y: HATCH.y,
+      z: HATCH.z,
+      width: HATCH.width,
+      height: HATCH.height,
+      opening: copyOpening(),
+      coversOpening: true,
+      pickable: !!(proxy && frame && housing),
+      belt: false,
+      beltProxy: false,
+      targets: targets.length,
+      raycastTargets: targets.length,
+      proxy: proxy
+        ? {
+            name: proxy.name,
+            role: (proxy.userData && proxy.userData.role) || "opening",
+            x: roundQa(proxy.position.x),
+            y: roundQa(proxy.position.y),
+            z: roundQa(proxy.position.z),
+            width: WINDOW_PROXY.width,
+            height: WINDOW_PROXY.height,
+            depth: WINDOW_PROXY.depth,
+            coversOpening: true,
+            padding: WINDOW_PROXY.padding,
+            visible: !!proxy.visible,
+            raycast: typeof proxy.raycast === "function",
+            belt: false,
+          }
+        : null,
+      frame: frame
+        ? {
+            name: frame.name,
+            role: "frame",
+            instances: frame.count,
+            raycast: typeof frame.raycast === "function",
+            visible: !!frame.visible,
+          }
+        : null,
+      housing: housing
+        ? {
+            name: housing.name,
+            role: "housing",
+            raycast: typeof housing.raycast === "function",
+            visible: !!housing.visible,
+          }
+        : null,
+      mask: { name: "hatchMask", present: !!refs.hatchMask, opaque: true, raycast: false },
+      hazardTrim: { name: "eastWindowHazardTrim", raycast: false },
+      doorLeaf: { owner: "rig", type: WINDOW_TARGET_TYPE, kind: WINDOW_TARGET_KIND, animatedBy: "rig" },
+      pour: { x: WINDOW_MOUTH.x, y: WINDOW_MOUTH.y, z: WINDOW_MOUTH.z },
+      legacyZone: {
+        minX: CONVEYOR_ZONE.minX,
+        maxX: CONVEYOR_ZONE.maxX,
+        minZ: CONVEYOR_ZONE.minZ,
+        maxZ: CONVEYOR_ZONE.maxZ,
+        dataOnly: true,
+      },
+    };
+  }
+
   function getSceneQA() {
     const rig = GW.world.rig;
     let rigState = null;
@@ -1865,9 +2143,29 @@
             : 0
       : 0;
     const tableCollider = colliders.find((collider) => collider && collider.kind === "table") || null;
-    const beltCollider = colliders.find((collider) => collider && collider.kind === "belt") || null;
+    /* v0.7.5: the belt collider is gone; keep counting belt kinds so QA can
+     * assert truthfully that none exists. */
+    const beltColliders = colliders.filter((collider) => collider && collider.kind === "belt");
+    const windowTarget = windowTargetQA();
     return {
-      version: "v0.7.4",
+      version: "v0.7.5",
+      /* v0.7.5 (docs/17 §3): the east cargo belt is DELETED and the east iron
+       * window is the direct recycle pick target. */
+      beltRemoved: true,
+      belt: {
+        removed: true,
+        rendered: false,
+        meshes: 0,
+        collider: false,
+        pickProxy: false,
+        dataOnly: true,
+        minX: BELT.minX,
+        maxX: BELT.maxX,
+        width: BELT.width,
+        topY: BELT.topY,
+        z: BELT_CENTER_Z,
+      },
+      windowTarget,
       room: { width: ROOM.width, depth: ROOM.depth, height: ROOM.height },
       bounds: { minX: bounds.minX, maxX: bounds.maxX, minZ: bounds.minZ, maxZ: bounds.maxZ },
       table: {
@@ -1878,7 +2176,10 @@
         rect: { minX: TABLE_RECT.minX, maxX: TABLE_RECT.maxX, minZ: TABLE_RECT.minZ, maxZ: TABLE_RECT.maxZ },
         slots: TABLE_SLOTS.map((slot) => ({ x: slot.x, z: slot.z })),
         tray: { x: TRAY_POS.x, z: TRAY_POS.z, capacity: TRAY_CAPACITY },
-        conveyor: { x: POUR.x, z: POUR.z },
+        /* v0.7.5: legacy short-belt pour coords are DATA ONLY (no belt exists);
+         * the live pour point is the east window mouth below. */
+        conveyor: { x: POUR.x, z: POUR.z, dataOnly: true },
+        windowPour: { x: WINDOW_MOUTH.x, y: WINDOW_MOUTH.y, z: WINDOW_MOUTH.z },
         pileOffset: { z: PILE_OFFSET_Z },
         colliders: tableCollider ? 1 : 0,
       },
@@ -1888,22 +2189,47 @@
       spawn: { x: spawn.x, z: spawn.z, yaw: spawn.yaw, pitch: spawn.pitch },
       interact: { range: INTERACT.range },
       pileOrigin: { x: PILE_ORIGIN.x, z: PILE_ORIGIN.z },
-      /* v0.7.4 short cargo belt (docs/16 §2/§3): freestanding x 6.3..7.5. */
+      /* v0.7.5 (docs/17 §3): the east belt is deleted; the east iron window is
+       * the direct pick/pour target. Legacy belt numbers stay for tolerant
+       * readers but are explicitly data-only (rendered:false, meshes:0,
+       * collider:false, pickProxy:false) and must never be treated as a belt. */
       conveyor: {
+        removed: true,
+        beltRemoved: true,
+        window: {
+          id: WINDOW_TARGET_ID,
+          type: WINDOW_TARGET_TYPE,
+          kind: WINDOW_TARGET_KIND,
+          x: HATCH.x,
+          y: HATCH.y,
+          z: HATCH.z,
+          width: HATCH.width,
+          height: HATCH.height,
+          targets: windowTarget.targets,
+          pickable: windowTarget.pickable,
+        },
+        pour: { x: WINDOW_MOUTH.x, y: WINDOW_MOUTH.y, z: WINDOW_MOUTH.z },
+        position: { x: WINDOW_MOUTH.x, y: WINDOW_MOUTH.y, z: WINDOW_MOUTH.z },
         belt: {
           minX: BELT.minX,
           maxX: BELT.maxX,
           width: BELT.width,
           topY: BELT.topY,
           z: BELT_CENTER_Z,
+          dataOnly: true,
+          rendered: false,
+          meshes: 0,
+          collider: false,
+          pickProxy: false,
         },
-        pour: { x: POUR_POSITION.x, y: POUR_POSITION.y, z: POUR_POSITION.z },
-        position: { x: BELT_POSITION.x, y: BELT_POSITION.y, z: BELT_POSITION.z },
         zone: {
           minX: CONVEYOR_ZONE.minX,
           maxX: CONVEYOR_ZONE.maxX,
           minZ: CONVEYOR_ZONE.minZ,
           maxZ: CONVEYOR_ZONE.maxZ,
+          dataOnly: true,
+          rendered: false,
+          legacy: true,
         },
       },
       windows: [
@@ -1947,6 +2273,8 @@
           minZ: HATCH_META.opening.minZ,
           maxZ: HATCH_META.opening.maxZ,
         },
+        /* v0.7.5 (docs/17 §3): frozen v0.7.4 belt numbers, DATA ONLY. Nothing
+         * renders, collides or picks a belt; windowTarget below is the target. */
         belt: {
           minX: HATCH_META.belt.minX,
           maxX: HATCH_META.belt.maxX,
@@ -1963,7 +2291,31 @@
             y: HATCH_META.belt.pour.y,
             z: HATCH_META.belt.pour.z,
           },
+          dataOnly: true,
+          rendered: false,
+          meshes: 0,
+          collider: false,
+          pickProxy: false,
         },
+        /* v0.7.5 east iron window pick target: frozen internal type "conveyor",
+         * kind "window", id "east-window". */
+        beltRemoved: true,
+        window: windowTarget,
+        pickTarget: {
+          type: WINDOW_TARGET_TYPE,
+          kind: WINDOW_TARGET_KIND,
+          id: WINDOW_TARGET_ID,
+          targets: windowTarget.targets,
+          pickable: windowTarget.pickable,
+          frameRaycast: true,
+          housingRaycast: true,
+          maskRaycast: false,
+          proxyCoversOpening: true,
+          pouring: { x: WINDOW_MOUTH.x, y: WINDOW_MOUTH.y, z: WINDOW_MOUTH.z },
+        },
+        frameRaycast: true,
+        housingRaycast: true,
+        maskRaycast: false,
         zone: {
           minX: HATCH_META.zone.minX,
           maxX: HATCH_META.zone.maxX,
@@ -2009,14 +2361,20 @@
         triangles: 0,
         view: false,
       },
+      /* v0.7.5 (docs/17 §3): the table AABB is the only walk collider. The
+       * short-belt walk collider is deleted, so QA reports belt:0 /
+       * beltRemoved:true and no belt zone. The east iron window is a raycast
+       * pick target, never a walk collider. */
       colliders: {
         count: colliders.length,
         table: tableCollider ? 1 : 0,
-        belt: beltCollider ? 1 : 0,
-        beltZone: beltCollider
-          ? { minX: beltCollider.minX, maxX: beltCollider.maxX, minZ: beltCollider.minZ, maxZ: beltCollider.maxZ }
-          : null,
-        beltTopY: beltCollider ? beltCollider.topY : BELT.topY,
+        belt: beltColliders.length,
+        beltRemoved: true,
+        beltZone: null,
+        beltTopY: null,
+        window: 0,
+        windowCollider: false,
+        kinds: colliders.map((collider) => (collider && collider.kind) || ""),
       },
       animationScale,
       inspection: {
@@ -2080,9 +2438,31 @@
   GW.world.spawn = spawn;
   GW.world.stations = stations;
   GW.world.zones = zones;
+  /* v0.7.5 (docs/17 §3): the belt is deleted — conveyorZone/conveyorBelt stay
+   * as LEGACY DATA ONLY for tolerant readers, and the live pour point is the
+   * east iron window mouth, never a belt. */
   GW.world.conveyorZone = CONVEYOR_ZONE;
   GW.world.conveyorBelt = BELT_POSITION;
-  GW.world.conveyorPour = POUR_POSITION;
+  GW.world.conveyorPour = WINDOW_POUR_POSITION;
+  /* East iron window pick target (docs/17 §3): frozen tolerant target
+   * (type "conveyor", kind "window", id "east-window") plus the raycast list
+   * interaction appends in interactables(). */
+  GW.world.windowTarget = HATCH_META.window;
+  GW.world.windowMouth = WINDOW_POUR_POSITION;
+  /* v0.7.5 (docs/17 §3): canonical window-mouth pour point for interaction /
+   * drag / magic tolerant readers; identical to HATCH_META.pour. */
+  GW.world.hatchPour = WINDOW_POUR_POSITION;
+  GW.world.getWindowTarget = function getWindowTarget() {
+    return HATCH_META.window;
+  };
+  GW.world.getWindowMouthPosition = function getWindowMouthPosition() {
+    return { x: WINDOW_POUR_POSITION.x, y: WINDOW_POUR_POSITION.y, z: WINDOW_POUR_POSITION.z };
+  };
+  GW.world.getHatchInteractables = function getHatchInteractables() {
+    const list = [];
+    for (const target of refs.hatchTargets) if (target) list.push(target);
+    return list;
+  };
   GW.world.workTriangle = WORK_TRIANGLE;
   GW.world.detectorSpot = DETECTOR_SPOT;
   GW.world.goldenSpot = GOLDEN_SPOT;
@@ -2099,10 +2479,12 @@
   GW.world.setAnimationScale = setAnimationScale;
   GW.world.getAnimationScale = getAnimationScale;
 
-  /* v0.7.4 short-belt anchors (docs/16 §2/§3/§9.2). The animated belt slats,
-   * supports and portal door leaf are rig-owned; scene exposes the frozen
-   * fallbacks and delegates to the rig as soon as those live getters land, so
-   * interaction/magic only ever need one stable entry point. */
+  /* v0.7.5 east-window anchors (docs/17 §3; frozen belt math in docs/16
+   * §2/§3/§9.2). The animated steel door leaf and the tray are rig-owned; scene
+   * exposes the window mouth / window target fallbacks and delegates to the rig
+   * as soon as those live getters land, so interaction/magic only ever need one
+   * stable entry point. The conveyor* names stay tolerant for older callers but
+   * they never render, collide or claim a belt any more. */
   function rigPosition(name, fallback) {
     const rig = GW.world.rig;
     if (rig && typeof rig[name] === "function") {
@@ -2122,12 +2504,17 @@
     return { x: fallback.x, y: fallback.y, z: fallback.z };
   }
 
+  /* LEGACY DATA ONLY: no belt exists any more (docs/17 §3). Kept so tolerant
+   * callers read the frozen v0.7.4 belt centre instead of throwing. */
   GW.world.getConveyorBeltPosition = function getConveyorBeltPosition() {
     return rigPosition("getConveyorBeltPosition", BELT_POSITION);
   };
+  /* v0.7.5 (docs/17 §3): the pour point is the east iron window mouth, e.g.
+   * (hatch.x-0.28, hatch.y-0.10, hatch.z) = (7.21, 1.35, 0.60); no belt. */
   GW.world.getConveyorPourPosition = function getConveyorPourPosition() {
-    return rigPosition("getConveyorPourPosition", POUR_POSITION);
+    return rigPosition("getConveyorPourPosition", WINDOW_POUR_POSITION);
   };
+  /* LEGACY DATA ONLY: the short-belt rect no longer collides, renders or picks. */
   GW.world.getConveyorZone = function getConveyorZone() {
     return {
       minX: CONVEYOR_ZONE.minX,

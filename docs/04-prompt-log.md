@@ -1,6 +1,6 @@
 # Prompt Log — The Golden Wrapper
 
-版本：v0.7.4 代码/静态完成 · 2026-11-01 · 手工修改/真人测试待办
+版本：v0.7.5 视觉/交互相位完成 · 2026-11-01 · 手工修改/真人测试待办
 
 作业要求：至少 **8 条** prompt，含至少 **2 次**改进示例。评分表 Excellent 档要求 **3+ 次迭代**，所以我们按 **10–12 条、3 条迭代（R1–R3）** 准备，另记 **≥2 条手工修改（M1–M2）**。
 
@@ -57,7 +57,11 @@
 | 33 | 分工/实施 | 11-01 | DeepSeek Harness Lead → core-rules / auto-rules / scene-vis / rig-vis / interaction-dev / qa-dev | 六条共享任务（task-1/2/3/4/5/6，完整 description 在 task board；均指向 docs/16 冻结合同）：tuning v6/state v6/save v6/challenges/select + core_test/select_test；golden/automation/economy + automation_test/balance_sim；7.4 m/短带/黑蒙版/无 alley/magic/探测器；手/壳/label/巧克力箱/空箱/托盘倾倒/金券模型/fx；长按倒箱/右键拿回/托盘带/探测器/慢动作/HUD；scene_probe/interaction_test/e2e static。Lead 先冻结 API/事件/写作用域，组员不 commit、不写 game/docs。 | 六个 owner 在互不重叠文件上交付；Lead 多次 review 接口（golden 标记迁移、onPick/onPlaceChocolates 顺序、onCrateOpened、auto 输出优先级、drawer 的 autoFlyMs 等）并修复真实跨模块 bug；构建初期超出 1.25 MB，Lead 停下给用户 1,400,035 B 数据与选项，用户选择**不压缩、预算提高到 1.40 MB**。 | 接受用户预算决定；修改 build/check/e2e/文档预算到 1,400,000 B；不改冻结成本、不 gzip。 | 最终 build 1,396,815 B；继续全门禁与文档。 |
 | 34 | 测试/平衡 | 11-01 | DeepSeek Harness Lead（无浏览器） | 用户要求"详细调试、逐项对齐、真实验证、不伪造"；本轮不启动浏览器。 | Lead 独立复跑最终 build（`d48e52b9…`，1,396,815 B）：check_copy OK；core **634/0**；select **134/0**；automation **339/0**；interaction **132/132**；scene_probe **232/232**；e2e static **37/0/0**；`node --check`/`py_compile` 干净。balance 1000×3：normal p50 3:46.1/p95 3:47.3、slow 5:20.4/5:22.4、fast 3:03.0/3:03.9、100% 完成；全清 slow 2.93 h/normal 2.91 h/fast 2.89 h（2.8–3.3 h 内）；**4–6 分钟 band 未达成**；policy 敏感度 tray-min normal 4:05/fast 3:17。 | 接受真实数据；不把 lower-bound 3:46 写成 4–6 分钟达标；不 tag、不声称浏览器/真人验收；记录已知限制。 | Chrome/Edge、真人 5 局、教室 fps、M4、M1/M2 手工修改仍 HELD/未做；下轮再决定平衡/验收。 |
 
-**v0.7.4 状态说明**：第 32–34 条为本轮真实记录；最终 build 1,396,815 B / `d48e52b9…`；浏览器无关门禁全绿，但 **4–6 分钟 band 未达成（lower-bound 3:46/3:03）**，**Chrome/Edge 运行验收 HELD**，M1/M2 手工修改仍未发生（保持“待用户手改”）。
+| 35 | 需求变更 | 11-01 | 用户 → DeepSeek Harness Lead | "优化几点：窗口延伸出来的传送带删了，触发回收的选中就直接是窗口本身（那个铁窗），优化托盘倒出巧克力，箱子开出巧克力的动画，有穿模。自动化开出奖券时，奖券会穿模，并且会留在箱子里被挡住而不是在外面。魔法全部用光点表现，不要那个手，而且光点也要加上巧克力/盒子的模型跟着，不然太抽象了，也细化光点表现。板条箱打开后仍然只有朝玩家的四个箱子可见，后四个箱子被一层贴图挡着。集中优化模型和动画的穿模问题。托盘右键拖拽时要'拿在手上'，而不是没反应，动画要连贯。细化开箱子，板条箱的建模和动画，细化自动化的动画。" | Lead 只读检查 pile/scene/magic/drag/interaction，定位短带代理/托盘中面拖拽/桌面箱实心 body/开壳 top 面+内衬/金券安全点/魔法手；写 docs/17 冻结合同，分给 rig-vis、scene-vis、window-dev、interaction-dev、auto-rules（软件审查渲染）并行实现。 | 接受用户全部 8 点优化；不启动浏览器、不打 tag；人工项仍留白。 | v0.7.5 实现与门禁。 |
+| 36 | 分工/实施 | 11-01 | DeepSeek Harness Lead → rig-vis / scene-vis / window-dev / interaction-dev / auto-rules / qa-dev | 共享任务 task-7..task-13（完整 description 在 task board；均指向 docs/17）：pile 删带+8 箱+开顶盒+托盘+金券；magic 光点载体；scene 删带碰撞+铁窗目标；drag/interaction 手托/铁窗释放；软件审查渲染；scene_probe/interaction/e2e/check_copy v0.7.5。Lead 冻结 API/QA 事实，组员不 commit、不写 game/docs。 | 组员真实交付；中途修两个 seam：scene 直选窗口需 interaction 追加 getHatchInteractables，pile 曾重复 opening proxy 已删；构建 1,445,846 B 超出上轮 1.40 MB，Lead 给用户 1,450,000 B 选项，用户批准**不压缩、预算提高到 1.45 MB**。 | 接受预算决定；不改冻结规则/成本，不 gzip；更新 build/check/e2e 预算到 1,450,000 B。 | 最终 build 1,446,840 B；继续 QA 修工具。 |
+| 37 | 测试 | 11-01 | DeepSeek Harness Lead（无浏览器） | 用户批准 1.45 MB 后要求继续完成；本轮不启动浏览器。 | Lead/qa 独立复跑最终 build（`13f538cc…`，1,446,840 B）：check_copy OK；core **634/0**；select **134/0**；automation **339/0**；interaction **186/186（23 groups）**；scene_probe **469/469（21 groups）**；e2e static **45/0/0**；`node --check`/`py_compile` 干净。balance 沿用 v0.7.4 lower-bound：normal p50 3:46.1/fast 3:03.0，band 未达成。soft_render.py 生成 pile/table/tray/magic/golden/window 审查渲染。 | 接受门禁数据；不把软件渲染/浏览器无关 probe 当 Chrome/Edge 验收；不 tag、不声称最终完成。 | 用户手动打开 build 做视觉冒烟；Chrome/Edge、真人 5 局、教室 fps、M4、M1/M2 手工修改仍 HELD/未做。 |
+
+**v0.7.5 状态说明**：第 35–37 条为本轮真实记录；最终 build 1,446,840 B / `13f538cc…`；浏览器无关门禁全绿，但 **4–6 分钟 band 未达成（lower-bound 3:46/3:03）**，**Chrome/Edge 运行验收 HELD**，M1/M2 手工修改仍未发生（保持“待用户手改”）。
 
 阶段取值建议：`垂直切片` / `交互` / `手感` / `数值` / `内容` / `修复` / `测试` / `需求变更` / `需求确认` / `设计/决策` / `诊断` / `分工`。
 
@@ -81,8 +85,8 @@
 
 ## 4. 提交前自检
 
-- [x] 主表 ≥ 8 条（当前 31 条；v0.7.2 条目 27–30、v0.7.3 条目 31 为真实记录）
+- [x] 主表 ≥ 8 条（当前 37 条；v0.7.4 条目 32–34、v0.7.5 条目 35–37 为真实记录）
 - [x] 迭代记录 ≥ 3 条（R1–R4；R4 为用户环境未验证的工程迭代）
 - [ ] 手工修改 ≥ 2 条（M1–M2）——**待用户亲手做**，当前未完成
 - [x] 所有 prompt 均为原文，没有事后补写（节选处标注原文节选/任务板 description 引用）
-- [x] 与最终代码对得上（v0.7.3 代码/静态完成；build `bf41db00…`；浏览器验收 HELD）
+- [x] 与最终代码对得上（v0.7.5 视觉/交互相位完成；build `13f538cc…`；浏览器验收 HELD）

@@ -1,61 +1,107 @@
-/* OWNER: interaction-dev — v0.7.4 table/short-belt tray drag (docs/16 §3).
+/* OWNER: interaction-dev — v0.7.5 tray HAND CARRY (docs/17 §4).
  *
- * v0.7.4 keeps the v0.7.3 rule that the ONLY draggable object is the recycle
- * tray.  The grab point is the crosshair ray intersected with the tabletop plane
- * (y = tableTopY); the tray keeps its initial offset from that point.
+ * v0.7.5 replaces the v0.7.4 table-plane telekinetic tray drag with a real hand
+ * carry:
+ *   - RMB down on the tray lifts it smoothly (CARRY_LIFT_MS) from its table pose
+ *     into a lower-right camera-space pose (≈ (0.45, -0.42, -1.05), slightly
+ *     tilted) and bobs gently while held; it follows the view through an
+ *     exponential follow, never a table-plane clamp.
+ *   - while carried the crosshair decides the drop:
+ *       "window" — the ray hits the east iron-window opening plane
+ *                  (GW.world.hatchOpening / GW.world.hatch, padded, in reach);
+ *       "table"  — the ray hits the tabletop rect;
+ *       "none"   — anything else (smooth restore).
+ *   - end()/cancel()/beginReturnTo() hand the visual back: beginReturnTo runs a
+ *     continuous 240 ms lower animation to the target (committed table position
+ *     or the original start pose).  The caller (interaction.js) keeps updating
+ *     the drag until isReturning() clears, then calls end()/cancel().
  *
- * The drag CLAMP is now the union of two rects (docs/16 §3):
- *   - the 7.4 m tabletop rect x[-3.3,4.1] z[-0.2,1.4] (inset dragInset), and
- *   - the short conveyor-belt rect x[6.3,7.5] z[.32,.88], where the tray rides at
- *     belt height (~1.00) instead of the tabletop.
- * The two rects are disjoint: the point snaps to the nearest rect edge when the
- * crosshair is in the 2.2 m walking gap, so the tray never floats between them.
- * X/Z are also clamped to interact.range − 0.05 so the tray can never be
- * telekinetically dragged beyond the player's physical reach — the player must
- * walk east towards the window to pour.
+ * The core data tray position never follows the carried visual: interaction.js
+ * commits core.setTrayPosition only on a table release and calls
+ * core.exportTray + rig.pourTrayToWindow({count, from: carriedPosition}) on a
+ * window release.
  *
- * release resolution is interaction.js: it reads getDropZone() ("table" or
- * "belt") and either commits a tabletop position (core.setTrayPosition) or runs
- * core.exportTray + rig.pourTrayToWindow.  The tray DATA position never follows
- * the visual to the belt; core.exportTray leaves the last tabletop position in
- * data (docs/16 §3/§9.1).
- *
- * This module never touches the cursor, pointer lock, focus or any DOM style:
- * it only moves the object the rig hands it.  begin/update/end/cancel keep the
- * v0.7.2 signatures because tools read them; "camera" mode is rejected (false)
- * for compatibility.
+ * No belt exists in v0.7.5: this module never clamps to, or reads, a belt rect.
+ * begin/update/end/cancel keep their historical signatures; "camera" mode is
+ * still rejected.  This module never touches the cursor, pointer lock, focus or
+ * any DOM style: it only moves the object the rig hands it.
  */
 (() => {
   const GW = window.GW;
   GW.world = GW.world || {};
-  const L = (GW.TUNING && GW.TUNING.layout) || {};
+  const T = GW.TUNING || {};
+  const L = T.layout || {};
   const INTERACT = L.interact || {};
-  const INSET = typeof INTERACT.dragInset === "number" ? INTERACT.dragInset : 0.06;
-  const BELT_INSET = 0.02;
   const RANGE = typeof INTERACT.range === "number" ? INTERACT.range : 2.6;
-  // Frozen v0.7.4 layout fallbacks (docs/16 §2) for the window before
-  // tuning.json lands: table 7.4 / centre (0.4,0.6) / top 0.95; short belt
-  // x[6.3,7.5], z width 0.56, top 0.98, centred at z 0.60.
+
+  // Frozen layout fallbacks (docs/16 §2 + docs/17 §3) for the window before the
+  // scene/tuning owners land their files.  No belt fallback exists.
   const TABLE_DEFAULTS = { length: 7.4, width: 1.6, topY: 0.95, centerX: 0.4, centerZ: 0.6 };
-  const BELT_DEFAULTS = { minX: 6.3, maxX: 7.5, width: 0.56, topY: 0.98, z: 0.6 };
-  const REACH_MARGIN = 0.05;
+  const HATCH_DEFAULTS = { x: 7.49, y: 1.45, z: 0.6, width: 1.2, height: 0.95 };
 
-  const CENTER = new THREE.Vector2(0, 0);
-  const raycaster = new THREE.Raycaster();
-  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -TABLE_DEFAULTS.topY);
-  const point = new THREE.Vector3();
+  // Hand-carry pose in camera space: lower right, slightly in front, tilted.
+  const CARRY = { x: 0.45, y: -0.42, z: -1.05 };
+  const CARRY_TILT = { x: 0.55, y: 0.18, z: -0.18 };
+  const CARRY_LIFT_MS = 260; // smooth lift from table to hand (250-300 ms)
+  const CARRY_RETURN_MS = 240; // continuous lower animation on restore/commit
+  const CARRY_TAP_MS = 180; // release before this = quick tap (old semantics)
+  const CARRY_FOLLOW = 22; // exponential follow rate (1/s)
+  const CARRY_BOB_Y = 0.012;
+  const CARRY_BOB_X = 0.006;
+  const WINDOW_PAD = 0.1; // ray must land within opening + small padding
+  const TWO_PI = Math.PI * 2;
 
-  let target = null; // object being moved (tray)
-  let kind = ""; // "tray"
-  let mode = "table";
+  let target = null; // tray object being carried
+  let kind = "";
+  let mode = "";
   let options = null;
-  let start = null; // original {x,y,z} (restored by cancel)
-  let offset = { x: 0, z: 0 }; // grab offset from the table plane hit
-  let lastPlane = { x: 0, z: 0 }; // last clamped tray position
-  let lastZone = "table"; // "table" | "belt"
-  let lastAimPoint = { x: 0, y: 0, z: 0 };
+  let start = null; // {position:{x,y,z}, rotation:{x,y,z}} captured at begin
+  let phase = "idle"; // idle | carry | return | done
+  let carryAge = 0; // seconds since the carry began
+  let elapsed = 0; // total seconds since begin
+  let returnAge = 0;
+  let returnTotal = CARRY_RETURN_MS / 1000;
+  let returnFrom = null;
+  let returnFromRot = null;
+  let returnDest = null; // absolute {x,y,z}; null = the original table pose
+  let pose = { x: 0, y: 0, z: 0 };
+  let rot = { x: 0, y: 0, z: 0 };
+  let zone = "none"; // window | table | none
+  let zonePoint = null; // {x,y,z} of the crosshair drop target
+  let tap = true; // release before CARRY_TAP_MS / no meaningful carry
   let moved = false;
-  let startedAt = 0;
+  let aimMoved = 0; // accumulated look movement while carrying (radians)
+  let lastYaw = 0;
+  let lastPitch = 0;
+
+  function numOr(value, fallback) {
+    return typeof value === "number" && isFinite(value) ? value : fallback;
+  }
+
+  function clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
+  }
+
+  function lerp(from, to, k) {
+    return from + (to - from) * k;
+  }
+
+  function smoothstep(k) {
+    const t = clamp(k, 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+
+  function easeOutCubic(k) {
+    const t = clamp(k, 0, 1);
+    return 1 - Math.pow(1 - t, 3);
+  }
+
+  function wrapAngle(value) {
+    let next = value % TWO_PI;
+    if (next > Math.PI) next -= TWO_PI;
+    if (next < -Math.PI) next += TWO_PI;
+    return next;
+  }
 
   function camera() {
     return (GW.world && GW.world.camera) || null;
@@ -66,8 +112,8 @@
     if (world.tableRect) return world.tableRect;
     const table = L.table || {};
     const center = table.center && typeof table.center.x === "number" ? table.center : null;
-    const length = typeof table.length === "number" ? table.length : TABLE_DEFAULTS.length;
-    const width = typeof table.width === "number" ? table.width : TABLE_DEFAULTS.width;
+    const length = numOr(table.length, TABLE_DEFAULTS.length);
+    const width = numOr(table.width, TABLE_DEFAULTS.width);
     const centerX = center ? center.x : TABLE_DEFAULTS.centerX;
     const centerZ = center ? center.z : TABLE_DEFAULTS.centerZ;
     return {
@@ -84,251 +130,426 @@
     return (L.table && typeof L.table.topY === "number" && L.table.topY) || TABLE_DEFAULTS.topY;
   }
 
-  // Short-belt zone: core.conveyorBelt() is authoritative once the v6 rules
-  // land; the rig zone is the geometric fallback; tuning is the last resort.
-  function beltInfo() {
-    const core = GW.core || {};
-    const source =
-      (typeof core.conveyorBelt === "function" && safeCall(core, "conveyorBelt")) ||
-      (function () {
-        const rig = GW.world && GW.world.rig;
-        if (rig && typeof rig.getConveyorZone === "function") {
-          const zone = safeCall(rig, "getConveyorZone");
-          if (zone && typeof zone.minX === "number") return zone;
-        }
-        return null;
-      })() ||
-      (GW.world && GW.world.zones && GW.world.zones.conveyor) ||
-      null;
-    const belt = (L.conveyor && L.conveyor.belt) || {};
-    const minX = numOr(source && source.minX, numOr(belt.minX, BELT_DEFAULTS.minX));
-    const maxX = numOr(source && source.maxX, numOr(belt.maxX, BELT_DEFAULTS.maxX));
-    const width = numOr(belt.width, numOr(source && source.width, BELT_DEFAULTS.width));
-    const z = numOr(
-      source && typeof source.z === "number" ? source.z : null,
-      numOr(belt.z, numOr(L.conveyor && L.conveyor.pour && L.conveyor.pour.z, BELT_DEFAULTS.z))
+  // East iron-window opening (docs/17 §3): the frozen hatch metadata stays; the
+  // pick target is the window itself (type "conveyor", kind "window").
+  function hatchInfo() {
+    const world = GW.world || {};
+    const hatch = world.hatch && typeof world.hatch === "object" ? world.hatch : {};
+    const opening =
+      (world.hatchOpening && typeof world.hatchOpening === "object" ? world.hatchOpening : null) ||
+      (hatch.opening && typeof hatch.opening === "object" ? hatch.opening : null);
+    const tuningHatch = (L.conveyor && L.conveyor.hatch) || {};
+    const centerX = numOr(hatch.x, numOr(tuningHatch.x, HATCH_DEFAULTS.x));
+    const centerY = numOr(hatch.y, numOr(tuningHatch.y, HATCH_DEFAULTS.y));
+    const centerZ = numOr(hatch.z, numOr(tuningHatch.z, HATCH_DEFAULTS.z));
+    const width = numOr(hatch.width, numOr(tuningHatch.width, HATCH_DEFAULTS.width));
+    const height = numOr(hatch.height, numOr(tuningHatch.height, HATCH_DEFAULTS.height));
+    const planeX = numOr(
+      opening && opening.wallX,
+      numOr(opening && opening.minX, numOr(opening && opening.maxX, numOr(hatch.wallX, numOr(hatch.x, centerX))))
     );
-    const minZ = numOr(source && source.minZ, z - width / 2);
-    const maxZ = numOr(source && source.maxZ, z + width / 2);
-    const topY = numOr(belt.topY, numOr(source && source.topY, BELT_DEFAULTS.topY));
-    return { minX, maxX, minZ, maxZ, width, z, topY };
-  }
-
-  function safeCall(api, name) {
-    try {
-      if (!api || typeof api[name] !== "function") return null;
-      return api[name]();
-    } catch (error) {
-      return null;
-    }
-  }
-
-  function numOr(value, fallback) {
-    return typeof value === "number" && isFinite(value) ? value : fallback;
-  }
-
-  function clamp(value, min, max) {
-    return Math.max(min, Math.min(max, value));
-  }
-
-  function insideRect(x, z, rect, inset) {
-    return x >= rect.minX + inset && x <= rect.maxX - inset && z >= rect.minZ + inset && z <= rect.maxZ - inset;
-  }
-
-  function clampRect(x, z, rect, inset) {
+    const minZ = numOr(opening && opening.minZ, centerZ - width / 2);
+    const maxZ = numOr(opening && opening.maxZ, centerZ + width / 2);
+    const minY = numOr(opening && opening.minY, centerY - height / 2);
+    const maxY = numOr(opening && opening.maxY, centerY + height / 2);
+    // docs/17 §3: the pour point is the window mouth, e.g. (hatch.x-0.28,
+    // hatch.y-0.10, hatch.z).  The rig owns the real animation; this is the
+    // shared QA/aim fact.
+    const pour = {
+      x: numOr(world.hatchPour && world.hatchPour.x, centerX - 0.28),
+      y: numOr(world.hatchPour && world.hatchPour.y, centerY - 0.1),
+      z: numOr(world.hatchPour && world.hatchPour.z, centerZ),
+    };
     return {
-      x: clamp(x, rect.minX + inset, rect.maxX - inset),
-      z: clamp(z, rect.minZ + inset, rect.maxZ - inset),
+      id: "east-window",
+      kind: "window",
+      planeX,
+      minZ,
+      maxZ,
+      minY,
+      maxY,
+      width,
+      height,
+      center: { x: centerX, y: centerY, z: centerZ },
+      pour,
     };
   }
 
-  function distanceSq(x, z, point2) {
-    const dx = x - point2.x;
-    const dz = z - point2.z;
-    return dx * dx + dz * dz;
-  }
-
-  // Union clamp: inside either rect keeps the point; otherwise snap to the
-  // nearest rect edge (the 2.2 m gap between table tail and short belt is never
-  // a valid tray position).
-  function clampToUnion(x, z) {
-    const table = tableRect();
-    const belt = beltInfo();
-    if (insideRect(x, z, table, INSET)) return { x, z, zone: "table" };
-    if (insideRect(x, z, belt, BELT_INSET)) return { x, z, zone: "belt" };
-    const tablePoint = clampRect(x, z, table, INSET);
-    const beltPoint = clampRect(x, z, belt, BELT_INSET);
-    if (distanceSq(x, z, tablePoint) <= distanceSq(x, z, beltPoint)) {
-      return { x: tablePoint.x, z: tablePoint.z, zone: "table" };
-    }
-    return { x: beltPoint.x, z: beltPoint.z, zone: "belt" };
-  }
-
-  // Interaction range clamp on the horizontal plane: the tray can never be
-  // dragged further from the player than interact.range (docs/12 §1.2).
-  function clampReach(x, z) {
-    const cam = camera();
-    if (!cam || !cam.position) return { x, z };
-    const dx = x - cam.position.x;
-    const dz = z - cam.position.z;
-    const distance = Math.hypot(dx, dz);
-    const max = Math.max(0.2, RANGE - REACH_MARGIN);
-    if (!isFinite(distance) || distance <= max) return { x, z };
-    const scale = max / distance;
-    return { x: cam.position.x + dx * scale, z: cam.position.z + dz * scale };
-  }
-
-  // Intersect the current crosshair ray with the tabletop plane.  Returns null
-  // when the camera looks up/away (parallel ray) so the tray holds still instead
-  // of jumping to a wrap-around point.
-  function planePoint() {
+  // Camera yaw/pitch from the live camera.  Real three keeps camera.rotation
+  // (YXZ) in sync with the view; the world-direction fallback covers frozen /
+  // synthetic cameras used by browser-free probes.
+  function cameraPose() {
     const cam = camera();
     if (!cam || !cam.position) return null;
-    if (typeof cam.updateMatrixWorld === "function") cam.updateMatrixWorld();
-    raycaster.setFromCamera(CENTER, cam);
-    plane.constant = -tableTopY();
-    const hit = raycaster.ray.intersectPlane(plane, point);
-    if (!hit) return null;
-    lastAimPoint = { x: point.x, y: tableTopY(), z: point.z };
-    return { x: point.x, z: point.z };
+    let yaw = null;
+    let pitch = null;
+    // Live scene view (GW.world.setView/getView) is the canonical first source:
+    // interaction.applyView writes it every frame and it mirrors camera.rotation.
+    const world = GW.world || {};
+    if (typeof world.getView === "function") {
+      try {
+        const view = world.getView();
+        if (view && isFinite(view.yaw) && isFinite(view.pitch)) {
+          yaw = view.yaw;
+          pitch = view.pitch;
+        }
+      } catch (error) {
+        // fall through to the camera rotation below
+      }
+    }
+    if (yaw === null && cam.rotation && typeof cam.rotation.x === "number" && typeof cam.rotation.y === "number") {
+      yaw = cam.rotation.y;
+      pitch = cam.rotation.x;
+    }
+    if ((yaw === null || pitch === null) && typeof cam.getWorldDirection === "function") {
+      const direction = new THREE.Vector3();
+      try {
+        cam.getWorldDirection(direction);
+        if (isFinite(direction.x) && isFinite(direction.z) && (direction.x || direction.y || direction.z)) {
+          const flat = Math.hypot(direction.x, direction.z);
+          if (flat > 1e-6) {
+            yaw = Math.atan2(-direction.x, -direction.z);
+            pitch = Math.atan2(direction.y, flat);
+          }
+        }
+      } catch (error) {
+        // keep the defaults below
+      }
+    }
+    return {
+      x: numOr(cam.position.x, 0),
+      y: numOr(cam.position.y, 1.6),
+      z: numOr(cam.position.z, 0),
+      yaw: numOr(yaw, Math.PI),
+      pitch: numOr(pitch, 0),
+    };
   }
 
-  function applyPosition(x, z) {
+  function cameraRay() {
+    const view = cameraPose();
+    if (!view) return null;
+    const cosPitch = Math.cos(view.pitch);
+    return {
+      origin: { x: view.x, y: view.y, z: view.z },
+      direction: {
+        x: -Math.sin(view.yaw) * cosPitch,
+        y: Math.sin(view.pitch),
+        z: -Math.cos(view.yaw) * cosPitch,
+      },
+    };
+  }
+
+  // Camera-space offset -> world (inverse of Ry(yaw)·Rx(pitch) applied to the
+  // camera-local point), matching three's YXZ camera rotation.
+  function cameraSpaceToWorld(offset, view) {
+    const cp = Math.cos(view.pitch);
+    const sp = Math.sin(view.pitch);
+    const cy = Math.cos(view.yaw);
+    const sy = Math.sin(view.yaw);
+    const y1 = offset.y * cp - offset.z * sp;
+    const z1 = offset.y * sp + offset.z * cp;
+    const x1 = offset.x;
+    return {
+      x: view.x + (x1 * cy + z1 * sy),
+      y: view.y + y1,
+      z: view.z + (-x1 * sy + z1 * cy),
+    };
+  }
+
+  function pointOrNull(value) {
+    if (!value) return null;
+    const x = Number(value.x);
+    const y = Number(value.y);
+    const z = Number(value.z);
+    if (!isFinite(x) || !isFinite(z)) return null;
+    return { x, y: isFinite(y) ? y : tableTopY(), z };
+  }
+
+  // Aim helper: does the crosshair hit the east window opening plane within the
+  // opening + small padding and the interaction reach?  (docs/17 §4)
+  function windowAim() {
+    const hatch = hatchInfo();
+    const ray = cameraRay();
+    if (!ray) return { on: false, zone: "window", point: null, distance: -1, opening: hatch };
+    const denom = ray.direction.x;
+    if (Math.abs(denom) < 1e-6) return { on: false, zone: "window", point: null, distance: -1, opening: hatch };
+    const t = (hatch.planeX - ray.origin.x) / denom;
+    if (!isFinite(t) || t <= 0 || t > RANGE) return { on: false, zone: "window", point: null, distance: -1, opening: hatch };
+    const point = {
+      x: ray.origin.x + ray.direction.x * t,
+      y: ray.origin.y + ray.direction.y * t,
+      z: ray.origin.z + ray.direction.z * t,
+    };
+    const on =
+      point.y >= hatch.minY - WINDOW_PAD &&
+      point.y <= hatch.maxY + WINDOW_PAD &&
+      point.z >= hatch.minZ - WINDOW_PAD &&
+      point.z <= hatch.maxZ + WINDOW_PAD;
+    return { on, zone: "window", point: on ? point : null, distance: t, opening: hatch, aimPoint: point };
+  }
+
+  // Aim helper: does the crosshair hit the tabletop rect?  (docs/17 §4)
+  function tableAim() {
+    const ray = cameraRay();
+    const topY = tableTopY();
+    if (!ray) return { on: false, zone: "table", point: null, distance: -1 };
+    const denom = ray.direction.y;
+    if (Math.abs(denom) < 1e-6) return { on: false, zone: "table", point: null, distance: -1 };
+    const t = (topY - ray.origin.y) / denom;
+    if (!isFinite(t) || t <= 0) return { on: false, zone: "table", point: null, distance: -1 };
+    const point = {
+      x: ray.origin.x + ray.direction.x * t,
+      y: topY,
+      z: ray.origin.z + ray.direction.z * t,
+    };
+    const rect = tableRect();
+    const on = point.x >= rect.minX && point.x <= rect.maxX && point.z >= rect.minZ && point.z <= rect.maxZ;
+    return { on, zone: "table", point: on ? point : null, distance: t };
+  }
+
+  function computeZone() {
+    const window = windowAim();
+    if (window.on) return { zone: "window", point: window.point };
+    const table = tableAim();
+    if (table.on) return { zone: "table", point: table.point };
+    return { zone: "none", point: null };
+  }
+
+  function applyPose() {
     if (!target || !target.position) return;
-    const union = clampToUnion(x, z);
-    const reach = clampReach(union.x, union.z);
-    if (Math.abs(reach.x - start.x) > 0.001 || Math.abs(reach.z - start.z) > 0.001) moved = true;
-    // Recompute the drop zone AFTER the reach clamp: if the player is too far
-    // away the clamp can pull the tray off the belt, and it must not count as a
-    // belt drop (that would pour a tray the player never actually reached).
-    const belt = beltInfo();
-    const onBelt = insideRect(reach.x, reach.z, belt, 0);
-    const wasOnBelt = lastZone === "belt";
-    target.position.x = reach.x;
-    target.position.z = reach.z;
-    // The tray rides at belt height (~1.00) over the short belt; on the table the
-    // rig keeps its own lift height (we only restore when coming back off the
-    // belt).  This is visual only — the core data position never follows the
-    // tray to the belt.
-    if (onBelt) target.position.y = belt.topY + 0.02;
-    else if (wasOnBelt) target.position.y = start && typeof start.y === "number" ? start.y : tableTopY();
-    lastPlane = { x: reach.x, z: reach.z };
-    lastZone = onBelt ? "belt" : "table";
+    target.position.x = pose.x;
+    target.position.y = pose.y;
+    target.position.z = pose.z;
+    if (target.rotation && typeof target.rotation.set === "function") {
+      target.rotation.set(rot.x, rot.y, rot.z);
+    } else if (target.rotation) {
+      target.rotation.x = rot.x;
+      target.rotation.y = rot.y;
+      target.rotation.z = rot.z;
+    }
   }
 
   function setDraggingFlag(value) {
     const rig = GW.world && GW.world.rig;
-    if (rig && typeof rig.setDragState === "function") {
-      try {
-        rig.setDragState(value);
-      } catch (error) {
-        // Highlight is cosmetic; dragging itself must keep working.
-      }
+    if (!rig || typeof rig.setDragState !== "function") return;
+    try {
+      // rig.setDragState(object, dragging) releases highlight/position sync.
+      if (rig.setDragState(target, value) === false) rig.setDragState(value);
+    } catch (error) {
+      // Highlight is cosmetic; carrying itself must keep working.
     }
+  }
+
+  function copyVector(source) {
+    return source ? { x: numOr(source.x, 0), y: numOr(source.y, 0), z: numOr(source.z, 0) } : { x: 0, y: 0, z: 0 };
   }
 
   function clear() {
     const previous = target;
     target = null;
     kind = "";
-    mode = "table";
+    mode = "";
     options = null;
     start = null;
-    offset = { x: 0, z: 0 };
-    lastZone = "table";
+    phase = "idle";
+    carryAge = 0;
+    elapsed = 0;
+    returnAge = 0;
+    returnFrom = null;
+    returnFromRot = null;
+    returnDest = null;
+    pose = { x: 0, y: 0, z: 0 };
+    rot = { x: 0, y: 0, z: 0 };
+    zone = "none";
+    zonePoint = null;
+    tap = true;
     moved = false;
+    aimMoved = 0;
     return previous;
   }
 
   GW.world.drag = {
     /*
      * begin(obj, dragKind, opts)
-     *   obj       rig object to move (the tray group; required)
-     *   dragKind  only "tray" is supported in v0.7.4
-     *   opts      optional; "camera" mode is rejected because the chocolate drag
-     *             was removed in v0.7.3.
+     *   obj       rig tray object to carry (required)
+     *   dragKind  only "tray" is carried
+     *   opts      optional; "camera" mode is rejected (removed in v0.7.3).
      */
     begin(obj, dragKind, opts) {
       if (target) return false;
-      if (opts && opts.mode === "camera") return false; // removed in v0.7.3
+      if (opts && opts.mode === "camera") return false;
       const chosenKind = dragKind || "tray";
       if (chosenKind !== "tray") return false;
       if (!obj || !obj.position) return false;
       target = obj;
       kind = chosenKind;
-      mode = "table";
+      mode = "hand";
       options = opts || null;
-      startedAt = performance.now();
-      start = { x: obj.position.x, y: obj.position.y, z: obj.position.z };
-      const hit = planePoint();
-      if (hit) {
-        offset.x = obj.position.x - hit.x;
-        offset.z = obj.position.z - hit.z;
-      } else {
-        offset.x = 0;
-        offset.z = 0;
-      }
-      lastPlane = { x: obj.position.x, z: obj.position.z };
-      lastAimPoint = { x: obj.position.x, y: obj.position.y, z: obj.position.z };
-      const belt = beltInfo();
-      lastZone =
-        obj.position.x >= belt.minX && obj.position.x <= belt.maxX && obj.position.z >= belt.minZ && obj.position.z <= belt.maxZ
-          ? "belt"
-          : "table";
+      start = {
+        position: copyVector(obj.position),
+        rotation: obj.rotation ? copyVector(obj.rotation) : { x: 0, y: 0, z: 0 },
+      };
+      pose = copyVector(obj.position);
+      rot = obj.rotation ? copyVector(obj.rotation) : { x: 0, y: 0, z: 0 };
+      phase = "carry";
+      carryAge = 0;
+      elapsed = 0;
+      tap = true;
       moved = false;
+      aimMoved = 0;
+      zone = "none";
+      zonePoint = null;
+      const view = cameraPose();
+      lastYaw = view ? view.yaw : 0;
+      lastPitch = view ? view.pitch : 0;
       setDraggingFlag(true);
       return true;
     },
 
-    update() {
+    // dt in seconds.  Advances the lift/follow or the return animation.
+    update(dt) {
       if (!target) return;
-      const hit = planePoint();
-      if (!hit) return;
-      applyPosition(hit.x + offset.x, hit.z + offset.z);
+      const step = clamp(numOr(dt, 0), 0, 0.1);
+      elapsed += step;
+      if (phase === "carry") {
+        carryAge += step;
+        const view = cameraPose();
+        if (!view) return;
+        aimMoved += Math.abs(wrapAngle(view.yaw - lastYaw)) + Math.abs(view.pitch - lastPitch);
+        lastYaw = view.yaw;
+        lastPitch = view.pitch;
+        const lift = smoothstep(carryAge / (CARRY_LIFT_MS / 1000));
+        const bob = Math.sin(carryAge * 2.6) * CARRY_BOB_Y * lift;
+        const sway = Math.sin(carryAge * 1.9) * CARRY_BOB_X * lift;
+        const carried = cameraSpaceToWorld({ x: CARRY.x + sway, y: CARRY.y + bob, z: CARRY.z }, view);
+        const desired = {
+          x: lerp(start.position.x, carried.x, lift),
+          y: lerp(start.position.y, carried.y, lift),
+          z: lerp(start.position.z, carried.z, lift),
+        };
+        const k = 1 - Math.exp(-step * CARRY_FOLLOW);
+        pose.x = lerp(pose.x, desired.x, k);
+        pose.y = lerp(pose.y, desired.y, k);
+        pose.z = lerp(pose.z, desired.z, k);
+        const desiredRot = {
+          x: lerp(start.rotation.x, view.pitch + CARRY_TILT.x, lift),
+          y: lerp(start.rotation.y, view.yaw + CARRY_TILT.y, lift),
+          z: lerp(start.rotation.z, CARRY_TILT.z, lift),
+        };
+        rot.x = lerp(rot.x, desiredRot.x, k);
+        rot.y = lerp(rot.y, desiredRot.y, k);
+        rot.z = lerp(rot.z, desiredRot.z, k);
+        applyPose();
+        const next = computeZone();
+        zone = next.zone;
+        zonePoint = next.point;
+        moved = carryAge >= CARRY_TAP_MS / 1000;
+        tap = !moved;
+      } else if (phase === "return") {
+        returnAge += step;
+        const t = returnTotal > 0 ? clamp(returnAge / returnTotal, 0, 1) : 1;
+        const e = easeOutCubic(t);
+        const dest = returnDest || start.position;
+        pose.x = lerp(returnFrom.x, dest.x, e);
+        pose.y = lerp(returnFrom.y, dest.y, e);
+        pose.z = lerp(returnFrom.z, dest.z, e);
+        rot.x = lerp(returnFromRot.x, start.rotation.x, e);
+        rot.y = lerp(returnFromRot.y, start.rotation.y, e);
+        rot.z = lerp(returnFromRot.z, start.rotation.z, e);
+        applyPose();
+        zone = "none";
+        zonePoint = null;
+        if (t >= 1) phase = "done";
+      }
     },
 
-    // Returns {kind, mode, target, x, y, z, zone, moved, start, aim, plane,
-    // elapsedMs}; interaction decides keep/pour/restore.
+    // Continuous lower animation to a committed table position ({x,y,z}) or,
+    // when dest is null, back to the pose captured at begin().
+    beginReturnTo(dest) {
+      if (!target) return false;
+      phase = "return";
+      returnAge = 0;
+      returnTotal = CARRY_RETURN_MS / 1000;
+      returnFrom = copyVector(pose);
+      returnFromRot = copyVector(rot);
+      const target3 = pointOrNull(dest);
+      returnDest = target3 ? { x: target3.x, y: numOr(target3.y, tableTopY()), z: target3.z } : null;
+      zone = "none";
+      zonePoint = null;
+      return true;
+    },
+
+    // Releases the object.  Returns the final carry snapshot for interaction.
     end() {
       if (!target) return null;
       const result = {
         kind,
-        mode,
+        mode: mode || "hand",
         target,
-        x: lastPlane.x,
-        y: target && target.position ? target.position.y : tableTopY(),
-        z: lastPlane.z,
-        zone: lastZone,
+        x: target.position ? target.position.x : pose.x,
+        y: target.position ? target.position.y : pose.y,
+        z: target.position ? target.position.z : pose.z,
+        zone,
+        point: zonePoint ? copyVector(zonePoint) : null,
         moved,
-        start: start ? { x: start.x, y: start.y, z: start.z } : null,
-        aim: { x: lastAimPoint.x, y: lastAimPoint.y, z: lastAimPoint.z },
-        plane: { x: lastPlane.x, z: lastPlane.z },
-        elapsedMs: Math.max(0, performance.now() - startedAt),
+        tap,
+        aimMoved: Math.round(aimMoved * 1000) / 1000,
+        elapsedMs: Math.round(elapsed * 1000),
+        start: start ? copyVector(start.position) : null,
+        pose: copyVector(pose),
       };
       setDraggingFlag(false);
       clear();
       return result;
     },
 
-    // Restores the original table position (invalid drop / pause / lock loss).
+    // Immediate restore (pause / focus loss / end of run): snaps the visual back
+    // to the original table pose; data is untouched.
     cancel() {
       if (!target) return null;
       const restored = start;
-      if (target.position && restored) {
-        target.position.x = restored.x;
-        target.position.y = restored.y;
-        target.position.z = restored.z;
+      const cancelled = {
+        kind,
+        mode: mode || "hand",
+        cancelled: true,
+        zone: "none",
+        x: restored ? restored.position.x : 0,
+        y: restored ? restored.position.y : 0,
+        z: restored ? restored.position.z : 0,
+        start: restored ? copyVector(restored.position) : null,
+      };
+      if (restored && target.position) {
+        target.position.x = restored.position.x;
+        target.position.y = restored.position.y;
+        target.position.z = restored.position.z;
+        if (target.rotation && typeof target.rotation.set === "function") {
+          target.rotation.set(restored.rotation.x, restored.rotation.y, restored.rotation.z);
+        }
       }
-      const cancelledKind = kind;
       setDraggingFlag(false);
       clear();
-      return restored
-        ? { kind: cancelledKind, mode: "table", x: restored.x, y: restored.y, z: restored.z, zone: "table", cancelled: true }
-        : { kind: cancelledKind, mode: "table", zone: "table", cancelled: true };
+      return cancelled;
     },
 
     isDragging() {
       return !!target;
+    },
+
+    isCarried() {
+      return !!target && phase === "carry";
+    },
+
+    isReturning() {
+      return !!target && phase === "return";
+    },
+
+    isReturnDone() {
+      return !!target && phase === "done";
+    },
+
+    // Quick tap = released before CARRY_TAP_MS, i.e. no meaningful carry.
+    isTap() {
+      return !!tap;
     },
 
     getTarget() {
@@ -340,28 +561,11 @@
     },
 
     getMode() {
-      return mode;
-    },
-
-    getPlanePoint() {
-      return { x: lastPlane.x, z: lastPlane.z };
-    },
-
-    // "table" | "belt" — interaction.js uses this on release (docs/16 §3).
-    getDropZone() {
-      return { zone: lastZone, x: lastPlane.x, z: lastPlane.z };
-    },
-
-    getZone() {
-      return lastZone;
-    },
-
-    getAim() {
-      return { x: lastAimPoint.x, y: lastAimPoint.y, z: lastAimPoint.z };
+      return mode; // "hand"
     },
 
     getStart() {
-      return start ? { x: start.x, y: start.y, z: start.z } : null;
+      return start ? copyVector(start.position) : null;
     },
 
     getReach() {
@@ -372,12 +576,106 @@
       return tableRect();
     },
 
-    getBeltRect() {
-      return beltInfo();
+    getWindowOpening() {
+      return hatchInfo();
+    },
+
+    // {zone:"window"|"table"|"none", x,y,z} for interaction release handling.
+    getDropZone() {
+      const point =
+        zonePoint || (zone === "window" ? windowAim().point : zone === "table" ? tableAim().point : null);
+      return {
+        zone: target ? zone : "none",
+        x: point ? point.x : 0,
+        y: point ? point.y : 0,
+        z: point ? point.z : 0,
+        point: point ? copyVector(point) : null,
+      };
+    },
+
+    getZone() {
+      return target ? zone : "none";
+    },
+
+    // Crosshair window-aim fact (works while carrying or not).
+    getWindowAim() {
+      const aim = windowAim();
+      return {
+        on: !!aim.on,
+        zone: "window",
+        point: aim.point ? copyVector(aim.point) : null,
+        aimPoint: aim.aimPoint ? copyVector(aim.aimPoint) : null,
+        distance: Math.round(numOr(aim.distance, -1) * 1000) / 1000,
+        opening: aim.opening,
+      };
+    },
+
+    getTableAim() {
+      const aim = tableAim();
+      return {
+        on: !!aim.on,
+        zone: "table",
+        point: aim.point ? copyVector(aim.point) : null,
+        distance: Math.round(numOr(aim.distance, -1) * 1000) / 1000,
+      };
+    },
+
+    // Current carried tray world position (used as pourTrayToWindow `from`).
+    getCarriedPosition() {
+      if (!target || !target.position) return null;
+      return { x: target.position.x, y: target.position.y, z: target.position.z };
+    },
+
+    getPose() {
+      return { x: pose.x, y: pose.y, z: pose.z, rotation: copyVector(rot) };
+    },
+
+    // Compat shims for older QA helpers.
+    getPlanePoint() {
+      const point = zonePoint || (target ? pose : null) || { x: 0, z: 0 };
+      return { x: point.x, z: point.z };
+    },
+
+    getAim() {
+      const view = cameraPose();
+      const point = zonePoint || (view ? { x: view.x, y: view.y, z: view.z } : { x: 0, y: 0, z: 0 });
+      return { x: point.x, y: point.y, z: point.z };
     },
 
     isMoved() {
-      return moved;
+      return !!moved;
+    },
+
+    // Compact QA snapshot (interaction.getDebug/drag facts).
+    getState() {
+      const view = cameraPose();
+      const dragApi = GW.world.drag;
+      return {
+        mode: target ? (phase === "return" ? "return" : "hand") : "",
+        phase,
+        carried: !!target && phase === "carry",
+        returning: !!target && phase === "return",
+        dragging: !!target,
+        tap: !!tap,
+        moved: !!moved,
+        zone: target ? zone : "none",
+        point: zonePoint ? copyVector(zonePoint) : null,
+        pose: copyVector(pose),
+        rotation: copyVector(rot),
+        start: start ? copyVector(start.position) : null,
+        carriedPosition: target && target.position ? copyVector(target.position) : null,
+        elapsedMs: Math.round(elapsed * 1000),
+        carryMs: Math.round(carryAge * 1000),
+        aimMoved: Math.round(aimMoved * 1000) / 1000,
+        view: view ? { x: view.x, y: view.y, z: view.z, yaw: view.yaw, pitch: view.pitch } : null,
+        windowAim: dragApi.getWindowAim(),
+        tableAim: dragApi.getTableAim(),
+        windowOpening: hatchInfo(),
+        tapMs: CARRY_TAP_MS,
+        liftMs: CARRY_LIFT_MS,
+        returnMs: CARRY_RETURN_MS,
+        carryPose: { x: CARRY.x, y: CARRY.y, z: CARRY.z },
+      };
     },
   };
 })();

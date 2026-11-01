@@ -108,6 +108,8 @@ EXPECTED_TIMINGS = {
     "autoUnwrapMs": 380,
     "autoExportMs": 420,
     "autoFlyMs": 300,
+    "goldenRevealMs": 380,
+    "openCrateSettleMs": 320,
     "goldenSlowMs": 700,
     "goldenSlowScale": 0.35,
     "eatMs": 500,
@@ -309,7 +311,7 @@ def build_tuning_checks(tuning: dict) -> list[tuple[str, bool, str]]:
 
     # ------------------------------------------------------------- timings #
     timings = get("timings", {})
-    add("timings v0.7.4 frozen keys+costs", timings == EXPECTED_TIMINGS, timings)
+    add("timings v0.7.5 frozen keys+costs", timings == EXPECTED_TIMINGS, timings)
     add("no trayDockMs timing", "trayDockMs" not in timings)
     add("no dock timing remnants", "conveyorDepositMs" not in timings and "glovesMult" not in timings)
 

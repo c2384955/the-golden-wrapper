@@ -19,8 +19,15 @@
  *   materials.unitBoxEdges()            -> shared unit-box EdgesGeometry
  *   materials.disposeAll()              -> QA/teardown helper (unused in game)
  *
- * v0.7.4 (docs/16 §2/§3/§7): the exterior beyond the east cargo portal is gone;
- * the portal is closed by a static black gradient canopy (`hatchMask`, Canvas
+ * v0.7.5 (docs/17 §3): the short conveyor belt is DELETED, so the belt Canvas
+ * painter, its 128x128 texture and its Lambert material are removed with it.
+ * The opaque black `hatchMask` canopy stays — the east portal is now the iron
+ * window pick target (frame/housing + padded opening proxy, built in scene.js),
+ * so this file keeps the mask but renders no belt asset anywhere. The north
+ * window stays the ONE real view.
+ *
+ * v0.7.4 (docs/16 §2/§3/§7): the exterior beyond the east portal is gone; the
+ * portal is closed by a static black gradient canopy (`hatchMask`, Canvas
  * Basic, fully opaque) so the north window stays the ONE real view. New shell
  * wood material names (`woodCrate` / `woodShell`) all map the procedural
  * "woodCrate" canvas with one unified UV so open crates never show white faces;
@@ -906,12 +913,13 @@
       ctx.fillRect(0, 0, w, h);
     },
 
-    /* v0.7.4 east-portal canopy (docs/16 §2/§3): a fully opaque near-black
-     * Canvas gradient that fills the 1.2 x 0.95 opening so the player can never
-     * see outside through the cargo hatch. No exterior geometry, no snow, no
-     * glow: the short belt and this canopy are all that exist behind the wall.
-     * The bottom edge is very slightly lighter so the belt opening still reads
-     * as a shallow recess instead of a flat black sticker. */
+    /* v0.7.5 east iron window canopy (frozen v0.7.4 painter docs/16 §2/§3): a
+     * fully opaque near-black Canvas gradient that fills the 1.2 x 0.95 opening
+     * so the player can never see outside through the cargo window. No exterior
+     * geometry, no snow, no glow: the iron window target (scene.js) and this
+     * canopy are all that exist behind the wall — the short belt is deleted in
+     * v0.7.5 (docs/17 §3). The bottom edge is very slightly lighter so the
+     * opening still reads as a shallow recess instead of a flat black sticker. */
     hatchMask(ctx, w, h, rng) {
       ctx.fillStyle = "#000000";
       ctx.fillRect(0, 0, w, h);
@@ -922,7 +930,7 @@
       depth.addColorStop(1, "rgba(16,22,30,1)");
       ctx.fillStyle = depth;
       ctx.fillRect(0, 0, w, h);
-      /* faint cool spill along the very bottom lip where the belt enters */
+      /* faint cool spill along the bottom lip where the iron sill meets it */
       const lip = ctx.createLinearGradient(0, h * 0.82, 0, h);
       lip.addColorStop(0, "rgba(24,32,42,0)");
       lip.addColorStop(1, "rgba(38,50,64,0.5)");
@@ -1013,42 +1021,9 @@
       ctx.fill();
     },
 
-    /* Dark rubber conveyor belt with chevron treads (u scrolls with motion). */
-    belt(ctx, w, h, rng) {
-      const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, "#151618");
-      grad.addColorStop(0.18, "#2b2d31");
-      grad.addColorStop(0.5, "#232529");
-      grad.addColorStop(0.82, "#2b2d31");
-      grad.addColorStop(1, "#141517");
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, w, h);
-      /* chevron treads */
-      ctx.strokeStyle = "rgba(122,128,136,0.28)";
-      ctx.lineWidth = 7;
-      for (let x = -h; x < w + h; x += 26) {
-        ctx.beginPath();
-        ctx.moveTo(x, h);
-        ctx.lineTo(x + h, 0);
-        ctx.stroke();
-      }
-      ctx.strokeStyle = "rgba(90,94,100,0.2)";
-      ctx.lineWidth = 2;
-      for (let x = -h; x < w + h; x += 26) {
-        ctx.beginPath();
-        ctx.moveTo(x + 8, h);
-        ctx.lineTo(x + h + 8, 0);
-        ctx.stroke();
-      }
-      /* centre groove and edge wear */
-      ctx.fillStyle = "rgba(0,0,0,0.45)";
-      ctx.fillRect(0, h / 2 - 1, w, 2);
-      ctx.fillStyle = "rgba(0,0,0,0.5)";
-      ctx.fillRect(0, 0, w, 3);
-      ctx.fillRect(0, h - 3, w, 3);
-      splotches(ctx, w, h, rng, 8, [12, 12, 12], 6, 24, 0.25);
-      grain(ctx, w, h, rng, 800, 0.07);
-    },
+    /* v0.7.5 (docs/17 §3): the old "belt" conveyor Canvas painter was removed
+     * together with the belt itself — the east portal is now an iron window pick
+     * target built in scene.js, so no belt texture exists in the build. */
 
     /* Soft warm screen vignette for the Sugar Rush flash: clear centre, warm
      * edges so the HUD and scene stay readable. */
@@ -1149,7 +1124,7 @@
     hatchMask: [128, 128],
     detectorDial: [256, 256],
     exitSign: [128, 64],
-    belt: [128, 128],
+    /* v0.7.5 (docs/17 §3): no "belt" texture — the belt is deleted. */
     sugarVignette: [256, 256],
     goldFoil: [256, 128],
     glow: [64, 64],
@@ -1241,7 +1216,8 @@
     bulb: () => basic({ color: 0xffe3ac }),
     snow: () => basic({ color: 0xdfeaf8 }),
     snowSoft: () => lambert({ color: 0xccd9ea }),
-    belt: () => lambert({ map: repeated("belt", 8, 1), color: 0xffffff }),
+    /* v0.7.5 (docs/17 §3): the "belt" material is removed with the belt — the
+     * east portal is an iron window pick target, not a conveyor. */
     indicator: () => basic({ color: 0x8dffb0 }),
     goldWrapper: () =>
       lambert({
@@ -1259,11 +1235,13 @@
      * far/mid geometry uses scene fog; near stays crisp. */
     outsideNear: () => basic({ color: 0xffffff, fog: false }),
     outsideFar: () => basic({ color: 0xffffff, fog: true }),
-    /* v0.7.4 east portal canopy (docs/16 §2/§3): a near-black Canvas gradient
-     * behind the short belt. It is fully opaque (opacity 1, painted alpha 1) so
-     * the exterior is never visible, but `transparent` stays true because the
-     * Canvas painter is a gradient overlay and QA reads it as a mask material.
-     * There is deliberately NO exterior geometry behind the portal any more. */
+    /* v0.7.4 east portal canopy (docs/16 §2/§3), still used by the v0.7.5 east
+     * iron window: a near-black Canvas gradient behind the pick target. It is
+     * fully opaque (opacity 1, painted alpha 1) so the exterior is never
+     * visible, but `transparent` stays true because the Canvas painter is a
+     * gradient overlay and QA reads it as a mask material. The belt is gone
+     * (docs/17 §3); there is deliberately NO exterior geometry behind the
+     * portal any more. */
     hatchMask: () =>
       basic({ map: texture("hatchMask"), transparent: true, opacity: 1, depthWrite: true, toneMapped: false, fog: false }),
     outsideGlow: () =>

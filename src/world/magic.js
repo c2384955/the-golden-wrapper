@@ -1,17 +1,21 @@
-/* OWNER: world-scene — v0.7.4 magic automation visuals + the fixed foil detector.
+/* OWNER: world-scene — v0.7.5 magic automation visuals + fixed foil detector.
  *
- * Replaces objects.js (docs/16 §6.1/§7/§9.3): floating node-gated orbs, two
- * additive magic hands, light trails, gold dust, stage 1 box flight, stage 2
- * unwrap ring/trails and the stage 3 export stream — no mechanical models, no
- * external assets. The foil detector is a fixed tabletop prop (brass housing +
- * glass dome + Canvas dial + needle) at (2.65, 0.15) with exactly ONE extra
- * raycast target: an invisible proxy with userData.type="detector".
+ * docs/17 §8 polish: all magic is refined light motes carrying readable
+ * models (no hand props, no mechanical arms):
+ *   stage 1  mini chocolate-box carrier hovers at the reserved crate, then
+ *            arcs to the table slot on autoBoxPlaced;
+ *   stage 2  carrier lifts a wrapped chocolate out of the open table box,
+ *            peels the wrapper away (foil scraps + warm sparks), and flies the
+ *            bare chocolate to the output stack / tray;
+ *   stage 3  bare-chocolate carrier flies from stack/tray to the iron window
+ *            mouth and vanishes into the hatch.
+ * Stage 2 and 3 run concurrently on a small carrier pool. The foil detector is
+ * unchanged: fixed brass/glass/Canvas-dial prop at (2.65, 0.15) with exactly
+ * ONE raycast target (invisible proxy, userData.type="detector").
  *
- * Public API (docs/16 §9.3):
- *   init(scene) / reset(state) / update(dt,state,events) / getState() / isBusy()
- *   getInteractables() / getDetectorHint(state,player) / getDetectorState()
- *   setAutomation(state) / onNodeBought(state,id) / setActionTimeScale(mult)
- *   isInitialized() / isBuilt() / NODES
+ * Public API (frozen): init / reset / update / getState / isBusy /
+ * getInteractables / getDetectorHint / getDetectorState / setAutomation /
+ * onNodeBought / setActionTimeScale / isInitialized / isBuilt / NODES.
  */
 (() => {
   const GW = window.GW;
@@ -19,75 +23,93 @@
   const MAT = GW.world.materials || null;
   const TUNING = GW.TUNING || {};
   const LAYOUT = TUNING.layout || {};
-  const FROZEN = {
-    tableTopY: 0.95,
-    slots: [{ x: -2.65, z: 0.95 }, { x: -1.6, z: 0.95 }, { x: -0.55, z: 0.95 }, { x: 0.5, z: 0.95 }, { x: 1.55, z: 0.95 }],
-    pileOffsetZ: -0.5,
-    tray: { x: 3.35, z: 0.45 },
-    detector: { x: 2.65, z: 0.15 },
-    goldenSpot: { x: 2.0, z: 0.2 },
-    pour: { x: 6.9, y: 0.98, z: 0.6 },
-    hatch: { x: 7.49, y: 1.45, z: 0.6 },
-    pile: { x: -5.5, z: -3.0 },
-    tableCenter: { x: 0.4, z: 0.6 },
-  };
   const NODES = { autoPry: "t2-auto-pry", autoUnwrap: "t2-auto-unwrap", autoExport: "t2-auto-export", detector: "t3-detector" };
-  const ORB_CAP = 32;
-  const MOTE_CAP = 48;
-  const DUST_CAP = 96;
-  const DUST_AMBIENT = 64;
-  const BEAT_CAP = 26;
-  const NEAR_METERS = 3.0;
+  const BOX = Object.assign({ w: 0.572, h: 0.35, d: 0.222 }, TUNING.chocolateBox || {});
+  const WRAP = Object.assign({ w: 0.182, h: 0.034, d: 0.097 }, TUNING.wrappedChocolate || {});
+  const CHOCO = Object.assign({ w: 0.18, h: 0.032, d: 0.095 }, TUNING.chocolate || {});
+  const FROZEN = {
+    slots: [{ x: -2.65, z: 0.95 }, { x: -1.6, z: 0.95 }, { x: -0.55, z: 0.95 }, { x: 0.5, z: 0.95 }, { x: 1.55, z: 0.95 }],
+    topY: 0.95, pileOffsetZ: -0.5,
+    tray: { x: 3.35, z: 0.45 }, detector: { x: 2.65, z: 0.15 }, golden: { x: 2.0, z: 0.2 },
+    hatch: { x: 7.49, y: 1.45, z: 0.6 }, pile: { x: -5.5, z: -3.0 }, center: { x: 0.4, z: 0.6 },
+  };
+  const MOTE_CAP = 36;
+  const TRAIL_CAP = 64;
+  const COCOA = 4;
+  const MODEL_SCALE = 1.8;
+  const MINI_BOX = 0.34;
+  const FLIGHT_DUR = 0.95;
+  const UNWRAP_DUR = 0.64;
+  const LIFT_END = 0.18;
+  const PEEL_END = 0.38;
+  const UNWRAP_TRAVEL = 0.58;
+  const EXPORT_DUR = 0.68;
+  const RISE_END = 0.12;
+  const EXPORT_TRAVEL = 0.58;
+  const SPARK_CAP = 14;
+  const NEAR_METERS = 3;
   const ARROWS = ["\u2191", "\u2197", "\u2192", "\u2198", "\u2193", "\u2199", "\u2190", "\u2196"];
   const num = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const isObject = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 
   const M = {
-    built: false,
-    scene: null,
-    elapsed: 0,
+    built: false, scene: null, elapsed: 0,
     flags: { autoPry: false, autoUnwrap: false, autoExport: false, detector: false },
-    nodesKey: "",
-    actionTimeScale: 1,
+    nodesKey: "", actionTimeScale: 1,
     reduceMotion: typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-    orbs: null,
-    motes: null,
-    dust: null,
-    dustBase: null,
-    dustPhase: null,
-    ring: null,
-    hands: [],
-    beats: [],
-    beatSerial: 0,
-    ringUntil: 0,
-    ringPosition: { x: 0, y: 0, z: 0 },
-    detector: {
-      group: null,
-      proxy: null,
-      glassMesh: null,
-      needlePivot: null,
-      dialQuat: null,
-      installed: false,
-      visible: false,
-      needleAngle: 0,
-      targetBearing: 0,
-      hasTarget: false,
-      sparkUntil: 0,
-    },
-    counts: { orbs: 0, motes: 0, handSprites: 0, dustVisible: false, ringVisible: false },
-    lastState: null,
+    motes: null, trails: null,
+    boxCarrier: null, cocoaCarriers: [], sparks: [], sparkSerial: 0,
+    stackCache: Object.create(null), counts: { motes: 0, trails: 0 },
+    lastInfo: null,
+    detector: { group: null, proxy: null, glassMesh: null, needlePivot: null, dialQuat: null, needleAngle: 0, targetBearing: 0, hasTarget: false, sparkUntil: 0 },
   };
-
   const dummy = new THREE.Object3D();
   const colorScratch = new THREE.Color();
   const quatScratch = new THREE.Quaternion();
   const zAxis = new THREE.Vector3(0, 0, 1);
 
-  /* ---------------- layout reads (scene/tuning, frozen fallbacks) ------------- */
+  /* ------------------------- procedural helpers ------------------------------ */
+  const geo = (name, args) => (MAT && typeof MAT[name] === "function" ? MAT[name].apply(null, args) : (() => {
+    if (name === "box") return new THREE.BoxGeometry(args[0], args[1], args[2]);
+    if (name === "plane") return new THREE.PlaneGeometry(args[0], args[1]);
+    if (name === "torus") return new THREE.TorusGeometry(args[0], args[1], 8, 20);
+    if (name === "cylinder") return new THREE.CylinderGeometry(args[0], args[1], args[2], args[3] || 8);
+    return new THREE.SphereGeometry(args[0], args[1] || 10, Math.max(6, (args[1] || 10) - 2));
+  })());
+  const boxGeo = (w, h, d) => geo("box", [w, h, d]);
+  const planeGeo = (w, h) => geo("plane", [w, h]);
+  const torusGeo = (r, tube) => geo("torus", [r, tube]);
+  const cylinderGeo = (a, b, h, s) => geo("cylinder", [a, b, h, s]);
+  const sphereGeo = (r, s) => geo("sphere", [r, s]);
+  const materialOf = (name, fallback) => {
+    try {
+      const material = MAT && typeof MAT.get === "function" ? MAT.get(name) : null;
+      if (material) return material;
+    } catch (error) { /* fallback */ }
+    return new THREE.MeshLambertMaterial({ color: fallback === undefined ? 0x6b3f24 : fallback });
+  };
+  const glowTexture = () => { try { return MAT && typeof MAT.texture === "function" ? MAT.texture("glow") : null; } catch (error) { return null; } };
+  const mesh = (geometry, material, name) => {
+    const object = new THREE.Mesh(geometry, material);
+    object.name = name || "";
+    object.raycast = () => {};
+    return object;
+  };
+  const particleMaterial = () => new THREE.MeshBasicMaterial({
+    color: 0xffffff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false,
+  });
+  const spotOf = (source, fallback) => ({ x: num(source && source.x, fallback.x), z: num(source && source.z, fallback.z) });
+  const lerpPoint = (from, to, progress, arc) => ({
+    x: from.x + (to.x - from.x) * progress,
+    y: from.y + (to.y - from.y) * progress + (arc || 0),
+    z: from.z + (to.z - from.z) * progress,
+  });
+
+  /* ----------------------------- layout reads -------------------------------- */
   function tableTop() {
     const world = GW.world || {};
-    return typeof world.tableTopY === "number" ? world.tableTopY : num(LAYOUT.table && LAYOUT.table.topY, FROZEN.tableTopY);
+    return typeof world.tableTopY === "number" ? world.tableTopY : num(LAYOUT.table && LAYOUT.table.topY, FROZEN.topY);
   }
   let cachedSlots = null;
   function tableSlots() {
@@ -103,51 +125,78 @@
     const entry = slots[Number.isInteger(slot) ? clamp(slot, 0, slots.length - 1) : 0] || FROZEN.slots[0];
     return { x: entry.x, y: tableTop(), z: entry.z };
   }
-  function stackPosition(slot) {
-    const table = LAYOUT.table || {};
+  function stackFromSlot(slot) {
     const pos = slotPosition(slot);
-    return { x: pos.x, y: pos.y, z: pos.z + num(table.pileOffset && table.pileOffset.z, FROZEN.pileOffsetZ) };
+    return { x: pos.x, y: pos.y + 0.12, z: pos.z + num(LAYOUT.table && LAYOUT.table.pileOffset && LAYOUT.table.pileOffset.z, FROZEN.pileOffsetZ) };
   }
   function trayPosition(data) {
-    const tray = data && isObject(data.tray) ? data.tray : null;
+    const tray = data && isObject(data.tray) ? data.tray : {};
     const home = (LAYOUT.table && LAYOUT.table.tray) || FROZEN.tray;
-    return { x: num(tray && tray.x, num(home.x, FROZEN.tray.x)), z: num(tray && tray.z, num(home.z, FROZEN.tray.z)) };
-  }
-  function pourPosition() {
-    const world = GW.world || {};
-    if (typeof world.getConveyorPourPosition === "function") {
-      try {
-        const pos = world.getConveyorPourPosition();
-        if (pos && Number.isFinite(Number(pos.x))) return { x: Number(pos.x), y: num(pos.y, FROZEN.pour.y), z: num(pos.z, FROZEN.pour.z) };
-      } catch (error) { /* frozen fallback */ }
-    }
-    const pour = (LAYOUT.conveyor && LAYOUT.conveyor.pour) || {};
-    return { x: num(pour.x, FROZEN.pour.x), y: num(LAYOUT.conveyor && LAYOUT.conveyor.belt && LAYOUT.conveyor.belt.topY, FROZEN.pour.y), z: num(pour.z, FROZEN.pour.z) };
-  }
-  function hatchPosition() {
-    const hatch = ((GW.world || {}).hatch && isObject(GW.world.hatch) ? GW.world.hatch : null) || (LAYOUT.conveyor && LAYOUT.conveyor.hatch) || {};
-    return { x: num(hatch.x, FROZEN.hatch.x) - 0.06, y: num(hatch.y, FROZEN.hatch.y), z: num(hatch.z, FROZEN.hatch.z) };
+    return spotOf({ x: num(tray.x, home.x), z: num(tray.z, home.z) }, FROZEN.tray);
   }
   function pileAnchor() {
     const origin = (LAYOUT.pile && LAYOUT.pile.origin) || FROZEN.pile;
-    return { x: num(origin.x, FROZEN.pile.x), y: 0, z: num(origin.z, FROZEN.pile.z) };
+    return Object.assign(spotOf(origin, FROZEN.pile), { y: 0 });
   }
-  function detectorSpot() {
+  function detectorSpot() { return spotOf((GW.world || {}).detectorSpot || LAYOUT.detector || FROZEN.detector, FROZEN.detector); }
+  function goldenSpot() { return spotOf((GW.world || {}).goldenSpot || LAYOUT.goldenSpot || FROZEN.golden, FROZEN.golden); }
+  function tableCenter() { return spotOf((LAYOUT.table && LAYOUT.table.center) || FROZEN.center, FROZEN.center); }
+  /* docs/17 §3: the east iron window mouth is the export target. */
+  function windowMouth() {
     const world = GW.world || {};
-    const spot = world.detectorSpot || LAYOUT.detector || FROZEN.detector;
-    return { x: num(spot.x, FROZEN.detector.x), z: num(spot.z, FROZEN.detector.z) };
+    let supplied = null;
+    if (typeof world.getWindowMouth === "function") {
+      try { supplied = world.getWindowMouth(); } catch (error) { supplied = null; }
+    }
+    const hatch = isObject(world.hatch) ? world.hatch : (LAYOUT.conveyor && LAYOUT.conveyor.hatch) || {};
+    const mouth = supplied && Number.isFinite(Number(supplied.x)) ? supplied
+      : isObject(hatch.windowMouth) && Number.isFinite(Number(hatch.windowMouth.x)) ? hatch.windowMouth : null;
+    if (mouth) return { x: Number(mouth.x), y: num(mouth.y, FROZEN.hatch.y), z: num(mouth.z, FROZEN.hatch.z), inward: Number(mouth.x) + 0.16 };
+    const x = num(hatch.x, FROZEN.hatch.x) - 0.28;
+    return { x, y: num(hatch.y, FROZEN.hatch.y) - 0.1, z: num(hatch.z, FROZEN.hatch.z), inward: x + 0.16 };
   }
-  function goldenSpot() {
-    const world = GW.world || {};
-    const spot = world.goldenSpot || LAYOUT.goldenSpot || FROZEN.goldenSpot;
-    return { x: num(spot.x, FROZEN.goldenSpot.x), z: num(spot.z, FROZEN.goldenSpot.z) };
+  function cratePosition(crate) {
+    const rig = GW.world.rig;
+    if (Number.isInteger(crate) && rig && typeof rig.getCrateCell === "function") {
+      try {
+        const cell = rig.getCrateCell(crate);
+        if (cell && Number.isFinite(Number(cell.x))) return { x: Number(cell.x), y: num(cell.y, 0.8) + 0.18, z: Number(cell.z) };
+      } catch (error) { /* pile anchor fallback */ }
+    }
+    const anchor = pileAnchor();
+    const index = Number.isInteger(crate) ? crate : 0;
+    return { x: anchor.x + 0.7 + (index % 6) * 0.18, y: 1 + (index % 4) * 0.2, z: anchor.z + ((index * 0.37) % 6.4) };
   }
-  function tableCenter() {
-    const center = (LAYOUT.table && LAYOUT.table.center) || FROZEN.tableCenter;
-    return { x: num(center.x, FROZEN.tableCenter.x), z: num(center.z, FROZEN.tableCenter.z) };
+  function trayAnchor(state) {
+    const tray = trayPosition(dataOf(state));
+    return { x: tray.x, y: tableTop() + 0.16, z: tray.z };
+  }
+  function stackFromData(state, stackId) {
+    const data = dataOf(state);
+    const record = Number.isInteger(stackId) && data && Array.isArray(data.stacks) ? data.stacks[stackId] : null;
+    let found = record && Number.isFinite(Number(record.x)) && Number.isFinite(Number(record.z)) ? { x: Number(record.x), z: Number(record.z) } : null;
+    const rig = Number.isInteger(stackId) && stackId >= 0 ? GW.world.rig : null;
+    if (!found && rig && typeof rig.getStackState === "function") {
+      try {
+        const stack = rig.getStackState(stackId);
+        if (stack && Number.isFinite(Number(stack.x))) found = { x: Number(stack.x), z: Number(stack.z) };
+      } catch (error) { /* cache fallback */ }
+    }
+    if (!found && Number.isInteger(stackId)) found = M.stackCache[stackId] || null;
+    return found ? { x: found.x, y: tableTop() + 0.12, z: found.z } : null;
+  }
+  function outputPosition(output, slot, state) {
+    const source = isObject(output) ? output : {};
+    if (source.kind !== "stack" || !Number.isInteger(source.stackId)) return trayAnchor(state);
+    return stackFromData(state, source.stackId) || stackFromSlot(slot);
+  }
+  function sourcePosition(source, state) {
+    if (!isObject(source)) return stackFromSlot(0);
+    if (source.kind === "tray") return trayAnchor(state);
+    return stackFromData(state, source.stackId) || stackFromSlot(0);
   }
 
-  /* ------------------------------- state helpers ------------------------------ */
+  /* ------------------------------ state helpers ------------------------------ */
   const dataOf = (state) => (state && isObject(state.data) ? state.data : null);
   function nodeList(state) {
     const data = dataOf(state);
@@ -156,8 +205,7 @@
   }
   function detectorOwned(state) {
     const data = dataOf(state);
-    if (data && data.detectorOwned === true) return true;
-    return nodeList(state).indexOf(NODES.detector) >= 0;
+    return !!(data && data.detectorOwned === true) || nodeList(state).indexOf(NODES.detector) >= 0;
   }
   function syncFlags(state) {
     const nodes = nodeList(state);
@@ -176,15 +224,51 @@
     return next;
   }
   const anyAuto = () => M.flags.autoPry || M.flags.autoUnwrap || M.flags.autoExport;
-  const anyMagic = () => anyAuto() || M.flags.detector;
   const coreGolden = () => (GW.core && GW.core.golden && typeof GW.core.golden === "object" ? GW.core.golden : null);
-
+  function popcountOf(bits) {
+    if (typeof bits !== "string" || !bits) return 0;
+    if (GW.core && GW.core.stacks && typeof GW.core.stacks.popcount === "function") {
+      try { return Math.max(0, Math.floor(Number(GW.core.stacks.popcount(bits)) || 0)); } catch (error) { /* hex fallback */ }
+    }
+    let count = 0;
+    for (const character of bits) {
+      const value = parseInt(character, 16);
+      if (Number.isFinite(value)) for (let bit = 0; bit < 4; bit += 1) if (value & (1 << bit)) count += 1;
+    }
+    return count;
+  }
+  function automationInfo(state) {
+    const data = dataOf(state) || {};
+    const automation = isObject(data.automation) ? data.automation : {};
+    const reservations = Array.isArray(automation.reservations) ? automation.reservations : [];
+    const jobs = Array.isArray(automation.jobs) ? automation.jobs : [];
+    const reserved = reservations.find((entry) => isObject(entry) && entry.kind === "crate" && Number.isInteger(entry.crate)) || null;
+    const job = jobs.find((entry) => isObject(entry) && Number(entry.stage) === 2 && Number.isInteger(entry.slot)) || null;
+    let status = null;
+    if (GW.core && GW.core.automation && typeof GW.core.automation.status === "function") {
+      try { status = GW.core.automation.status(state); } catch (error) { status = null; }
+    }
+    const stacks = Array.isArray(data.stacks) ? data.stacks : [];
+    for (let index = 0; index < stacks.length; index += 1) {
+      const stack = stacks[index];
+      if (stack && Number.isFinite(Number(stack.x)) && Number.isFinite(Number(stack.z))) M.stackCache[index] = { x: Number(stack.x), z: Number(stack.z) };
+    }
+    let bareStack = null;
+    for (const stack of stacks) {
+      if (!stack || stack.wrapped === true || Number.isInteger(stack.goldenBit)) continue;
+      if (popcountOf(stack.remaining) > 0) { bareStack = stack; break; }
+    }
+    return {
+      reservedCrate: reserved ? reserved.crate : null,
+      reservedSlot: reserved && Number.isInteger(reserved.slot) ? reserved.slot : null,
+      jobSlot: job ? job.slot : null,
+      bareStack, status,
+      paused: !!(status && status.paused) || !!(isObject(data.golden) && data.golden.state === "revealed"),
+    };
+  }
   function playerPose(player) {
     let source = isObject(player) ? player : null;
-    if (!source) {
-      const camera = GW.world && GW.world.camera;
-      source = camera && isObject(camera) ? camera : null;
-    }
+    if (!source) source = isObject(GW.world && GW.world.camera) ? GW.world.camera : null;
     const position = source && isObject(source.position) ? source.position : source || {};
     let yaw = source && Number.isFinite(Number(source.yaw)) ? Number(source.yaw) : null;
     if (yaw === null && source && isObject(source.rotation) && Number.isFinite(Number(source.rotation.y))) yaw = Number(source.rotation.y);
@@ -206,10 +290,6 @@
     const index = ((Math.round(bearing / (Math.PI / 4)) % 8) + 8) % 8;
     return { arrow: ARROWS[index], arrowIndex: index };
   }
-
-  /* Hidden-container target for the detector needle. core.golden owns the
-   * marker model; detectorTarget() takes the raw data object (hint/positionOf
-   * accept state-or-data), so magic passes the raw data. */
   function goldenTarget(state) {
     const source = dataOf(state) || state;
     const golden = coreGolden();
@@ -221,185 +301,121 @@
         if (target && Number.isFinite(Number(target.x)) && Number.isFinite(Number(target.z))) {
           return { x: Number(target.x), y: num(target.y, tableTop() + 0.05), z: Number(target.z) };
         }
-      } catch (error) { /* try the next resolver */ }
-    }
-    return null;
-  }
-  function shortcutPos(source) {
-    if (!isObject(source)) return null;
-    if (source.kind === "tray") return { x: trayPosition(dataOf(M.lastState)).x, y: tableTop() + 0.15, z: trayPosition(dataOf(M.lastState)).z };
-    if (source.kind === "stack" && Number.isInteger(source.stackId)) {
-      const rig = GW.world.rig;
-      if (rig && typeof rig.getStackState === "function" && source.stackId >= 0) {
-        try {
-          const stack = rig.getStackState(source.stackId);
-          if (stack && Number.isFinite(Number(stack.x))) return { x: Number(stack.x), y: tableTop() + 0.12, z: Number(stack.z) };
-        } catch (error) { /* fall through to the table slot */ }
-      }
-      return stackPosition(source.slot);
+      } catch (error) { /* next resolver */ }
     }
     return null;
   }
 
-  /* --------------------------------- build ------------------------------------ */
-  function makeInstanced(geometry, capacity, name) {
-    const material = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      fog: false,
-      toneMapped: false,
-    });
-    const mesh = new THREE.InstancedMesh(geometry, material, capacity);
-    mesh.name = name;
-    mesh.count = 0;
-    mesh.visible = false;
-    mesh.frustumCulled = false;
-    mesh.raycast = () => {};
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  /* -------------------------- light mote / trail pools ------------------------ */
+  function makePool(geometry, capacity, name) {
+    const object = new THREE.InstancedMesh(geometry, particleMaterial(), capacity);
+    object.name = name;
+    object.count = 0;
+    object.visible = false;
+    object.frustumCulled = false;
+    object.raycast = () => {};
+    object.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     for (let i = 0; i < capacity; i += 1) {
       colorScratch.set(0xffffff);
-      mesh.setColorAt(i, colorScratch);
+      object.setColorAt(i, colorScratch);
       dummy.position.set(0, -80, 0);
       dummy.scale.setScalar(0.001);
       dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
+      object.setMatrixAt(i, dummy.matrix);
     }
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    M.scene.add(mesh);
-    return mesh;
+    object.instanceMatrix.needsUpdate = true;
+    if (object.instanceColor) object.instanceColor.needsUpdate = true;
+    M.scene.add(object);
+    return object;
   }
-  function drawMagicHand(ctx, w, h) {
-    ctx.clearRect(0, 0, w, h);
-    const cx = w * 0.5;
-    const cy = h * 0.58;
-    const halo = ctx.createRadialGradient(cx, cy, 3, cx, cy, w * 0.5);
-    halo.addColorStop(0, "rgba(190,232,255,0.55)");
-    halo.addColorStop(0.45, "rgba(140,206,255,0.22)");
-    halo.addColorStop(1, "rgba(90,160,255,0)");
-    ctx.fillStyle = halo;
-    ctx.fillRect(0, 0, w, h);
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.lineWidth = Math.max(3, w * 0.045);
-    ctx.strokeStyle = "rgba(220,245,255,0.95)";
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + h * 0.06, w * 0.17, h * 0.13, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = "rgba(170,220,255,0.16)";
-    ctx.fill();
-    for (let i = 0; i < 4; i += 1) {
-      const angle = -Math.PI / 2 + (i - 1.5) * 0.24;
-      const length = h * (0.24 + (i === 1 || i === 2 ? 0.05 : 0));
-      const sx = cx + Math.cos(angle) * w * 0.09;
-      const sy = cy - h * 0.02 + Math.sin(angle) * h * 0.06;
-      ctx.beginPath();
-      ctx.moveTo(sx, sy);
-      ctx.lineTo(sx + Math.cos(angle) * length, sy + Math.sin(angle) * length);
-      ctx.strokeStyle = "rgba(210,242,255,0.88)";
-      ctx.stroke();
+  function writeParticles(object, entries) {
+    if (!object) return 0;
+    const count = Math.min(entries.length, object.instanceMatrix.count);
+    for (let i = 0; i < count; i += 1) {
+      const entry = entries[i];
+      dummy.position.set(entry.x, entry.y, entry.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(Math.max(0.001, entry.s === undefined ? 0.04 : entry.s));
+      dummy.updateMatrix();
+      object.setMatrixAt(i, dummy.matrix);
+      colorScratch.set(entry.color === undefined ? 0xffffff : entry.color);
+      object.setColorAt(i, colorScratch);
     }
-    ctx.beginPath();
-    ctx.moveTo(cx - w * 0.1, cy + h * 0.04);
-    ctx.lineTo(cx - w * 0.22, cy + h * 0.16);
-    ctx.strokeStyle = "rgba(190,226,255,0.8)";
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(cx, cy + h * 0.17);
-    ctx.lineTo(cx, cy + h * 0.4);
-    ctx.strokeStyle = "rgba(160,210,255,0.4)";
-    ctx.lineWidth = Math.max(2, w * 0.02);
-    ctx.stroke();
+    object.count = count;
+    object.visible = count > 0;
+    object.instanceMatrix.needsUpdate = true;
+    if (object.instanceColor) object.instanceColor.needsUpdate = true;
+    return count;
   }
-  function buildHands() {
-    let texture = null;
-    if (MAT && typeof MAT.canvasTexture === "function") {
-      try {
-        texture = MAT.canvasTexture(128, 128, drawMagicHand, { seed: 7071 });
-        if (texture && !texture.name) texture.name = "magicHand";
-      } catch (error) { texture = null; }
-    }
-    if (!texture && MAT && typeof MAT.texture === "function") texture = MAT.texture("glow");
-    for (let i = 0; i < 2; i += 1) {
-      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: texture || undefined,
-        color: 0xd8f0ff,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        opacity: 0.9,
-        fog: false,
-        toneMapped: false,
-      }));
-      sprite.name = "magicHand" + i;
-      sprite.scale.set(0.28, 0.28, 1);
-      sprite.visible = false;
-      sprite.raycast = () => {};
-      sprite.renderOrder = 6;
-      M.scene.add(sprite);
-      M.hands.push(sprite);
-    }
-  }
-  function buildDust() {
-    const positions = new Float32Array(DUST_CAP * 3);
-    const base = new Float32Array(DUST_CAP * 3);
-    const phase = new Float32Array(DUST_CAP);
-    const pile = pileAnchor();
-    const center = tableCenter();
-    for (let i = 0; i < DUST_CAP; i += 1) {
-      const golden = i >= DUST_AMBIENT;
-      const px = golden ? center.x + 0.2 : pile.x + 2.0 + Math.random() * 6.4;
-      const py = golden ? tableTop() + 0.15 : 1.05 + Math.random() * 0.95;
-      const pz = golden ? center.z : center.z - 0.5 + Math.random() * 1.2;
-      positions[i * 3] = base[i * 3] = px;
-      positions[i * 3 + 1] = base[i * 3 + 1] = py;
-      positions[i * 3 + 2] = base[i * 3 + 2] = pz;
-      phase[i] = Math.random() * Math.PI * 2;
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-    let material = null;
-    try { material = MAT && typeof MAT.clone === "function" ? MAT.clone("dust") : null; } catch (error) { material = null; }
-    if (!material) material = new THREE.PointsMaterial({ size: 0.026, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.4, sizeAttenuation: true });
-    material.color = new THREE.Color(0xffd487);
-    material.size = 0.03;
-    material.opacity = 0.42;
-    material.blending = THREE.AdditiveBlending;
-    material.depthWrite = false;
-    const points = new THREE.Points(geometry, material);
-    points.name = "magicGoldDust";
-    points.frustumCulled = false;
-    points.visible = false;
-    points.raycast = () => {};
-    points.renderOrder = 5;
-    M.scene.add(points);
-    M.dust = points;
-    M.dustBase = base;
-    M.dustPhase = phase;
-  }
-  function buildRing() {
-    const geometry = MAT && typeof MAT.torus === "function" ? MAT.torus(0.5, 0.035) : new THREE.TorusGeometry(0.5, 0.035, 8, 20);
-    const ring = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
-      color: 0xffd06a,
-      transparent: true,
-      opacity: 0.55,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      fog: false,
-      toneMapped: false,
+  function makeNucleus(color, scale) {
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTexture() || undefined, color, transparent: true, depthWrite: false,
+      blending: THREE.AdditiveBlending, opacity: 0.9, fog: false, toneMapped: false,
     }));
-    ring.name = "magicUnwrapRing";
-    ring.rotation.x = Math.PI / 2;
-    ring.scale.setScalar(0.32);
-    ring.visible = false;
-    ring.raycast = () => {};
-    ring.renderOrder = 5;
-    M.scene.add(ring);
-    M.ring = ring;
+    sprite.scale.set(scale, scale, 1);
+    sprite.renderOrder = 6;
+    sprite.raycast = () => {};
+    return sprite;
   }
+
+  /* ------------------------------ carrier models ----------------------------- */
+  function makeCarrier(kind, index) {
+    const group = new THREE.Group();
+    group.name = kind === "box" ? "magicCarrierBox" : "magicCarrierCocoa" + index;
+    group.visible = false;
+    group.raycast = () => {};
+    M.scene.add(group);
+    return { kind, index, group, active: false, ambient: false, beat: null, trail: [], nucleus: null };
+  }
+  function buildCarrierModels() {
+    const box = makeCarrier("box", 0);
+    const dims = { w: BOX.w * MINI_BOX, h: BOX.h * MINI_BOX, d: BOX.d * MINI_BOX };
+    const bodyMaterial = materialOf("chocolateBox", 0xe6d9bb);
+    const bodyGeometry = boxGeo(dims.w, dims.h, dims.d);
+    box.dims = dims;
+    box.body = mesh(bodyGeometry, bodyMaterial, "carrierBoxBody");
+    box.body.position.y = dims.h / 2;
+    box.lid = mesh(boxGeo(dims.w, dims.h * 0.16, dims.d), bodyMaterial, "carrierBoxLid");
+    box.lid.position.set(0, dims.h * 1.08, -dims.d * 0.08);
+    box.lid.rotation.x = -0.3;
+    if (MAT && typeof MAT.edgesOf === "function" && typeof MAT.outlineMaterial === "function") {
+      try {
+        box.rim = new THREE.LineSegments(MAT.edgesOf(bodyGeometry), MAT.outlineMaterial());
+        box.rim.name = "carrierBoxRim";
+        box.rim.position.copy(box.body.position);
+        box.rim.raycast = () => {};
+      } catch (error) { box.rim = null; }
+    }
+    box.group.add(box.body, box.lid);
+    if (box.rim) box.group.add(box.rim);
+    box.nucleus = makeNucleus(0xffd76a, 0.3);
+    box.nucleus.position.y = dims.h * 0.5;
+    box.group.add(box.nucleus);
+    M.boxCarrier = box;
+    const wrappedMaterial = materialOf("wrappedChocolate", 0x8f98a4);
+    const bareMaterial = materialOf("chocolate", 0x3a2216);
+    const foilMaterials = [materialOf("foil", 0xc8cfd9), materialOf("foilBright", 0xe8edf3)];
+    for (let index = 0; index < COCOA; index += 1) {
+      const carrier = makeCarrier("cocoa", index);
+      carrier.wrapped = mesh(boxGeo(WRAP.w * MODEL_SCALE, WRAP.h * MODEL_SCALE, WRAP.d * MODEL_SCALE), wrappedMaterial, "carrierWrappedChocolate" + index);
+      carrier.bare = mesh(boxGeo(CHOCO.w * MODEL_SCALE, CHOCO.h * MODEL_SCALE, CHOCO.d * MODEL_SCALE), bareMaterial, "carrierBareChocolate" + index);
+      carrier.wrapped.position.y = 0.02;
+      carrier.bare.position.y = 0.02;
+      carrier.bare.visible = false;
+      carrier.scraps = [0, 1].map((scrap) => {
+        const piece = mesh(boxGeo(0.06, 0.004, 0.045), foilMaterials[scrap], "carrierFoilScrap" + index + "_" + scrap);
+        piece.visible = false;
+        carrier.group.add(piece);
+        return piece;
+      });
+      carrier.nucleus = makeNucleus(0xffe3a0, 0.24);
+      carrier.nucleus.position.y = 0.06;
+      carrier.group.add(carrier.wrapped, carrier.bare, carrier.nucleus);
+      M.cocoaCarriers.push(carrier);
+    }
+  }
+
+  /* ------------------------------ detector model ----------------------------- */
   function buildDetector() {
     const top = tableTop();
     const spot = detectorSpot();
@@ -410,86 +426,58 @@
     group.position.set(spot.x, top, spot.z);
     group.visible = false;
     group.raycast = () => {};
-    const steelDark = MAT && typeof MAT.get === "function" ? MAT.get("steelDark") : new THREE.MeshLambertMaterial({ color: 0x545b60 });
-    const brass = MAT && typeof MAT.get === "function" ? MAT.get("brass") : new THREE.MeshLambertMaterial({ color: 0xb98a48 });
-    const dialMaterial = MAT && typeof MAT.get === "function" ? MAT.get("detectorDial") : new THREE.MeshBasicMaterial({ color: 0xe8dcbc });
-    const glassMaterial = MAT && typeof MAT.get === "function" ? MAT.get("detectorGlass") : new THREE.MeshBasicMaterial({ color: 0xcfe4ff, transparent: true, opacity: 0.16, depthWrite: false });
-    const addMesh = (geometry, material, position, name) => {
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.position.set(position[0], position[1], position[2]);
-      mesh.name = name;
-      mesh.userData.type = "detector";
-      mesh.raycast = () => {};
-      group.add(mesh);
-      return mesh;
+    const steelDark = materialOf("steelDark", 0x545b60);
+    const brass = materialOf("brass", 0xb98a48);
+    const add = (geometry, material, position, name) => {
+      const object = mesh(geometry, material, name);
+      object.position.set(position[0], position[1], position[2]);
+      object.userData.type = "detector";
+      group.add(object);
+      return object;
     };
-    addMesh(MAT.box(0.3, 0.03, 0.24), steelDark, [0, 0.015, 0], "detectorBase");
-    addMesh(MAT.box(0.26, 0.1, 0.2), brass, [0, 0.085, 0], "detectorHousing");
-    addMesh(MAT.box(0.27, 0.014, 0.21), steelDark, [0, 0.14, 0], "detectorLid");
-    addMesh(MAT.cylinder(0.018, 0.022, 0.05, 8), brass, [0.15, 0.075, 0.02], "detectorKnob");
-    addMesh(MAT.box(0.06, 0.016, 0.02), steelDark, [-0.1, 0.148, -0.06], "detectorSetting");
-    const tilt = -Math.PI / 2 - 0.35;
-    const dialQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, 0, 0, "XYZ"));
+    [
+      [boxGeo(0.3, 0.03, 0.24), steelDark, [0, 0.015, 0], "detectorBase"],
+      [boxGeo(0.26, 0.1, 0.2), brass, [0, 0.085, 0], "detectorHousing"],
+      [boxGeo(0.27, 0.014, 0.21), steelDark, [0, 0.14, 0], "detectorLid"],
+      [cylinderGeo(0.018, 0.022, 0.05, 8), brass, [0.15, 0.075, 0.02], "detectorKnob"],
+      [boxGeo(0.06, 0.016, 0.02), steelDark, [-0.1, 0.148, -0.06], "detectorSetting"],
+    ].forEach((part) => add(part[0], part[1], part[2], part[3]));
+    const dialQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2 - 0.35, 0, 0, "XYZ"));
     const dialPos = new THREE.Vector3(0, 0.158, -0.022);
     const normal = new THREE.Vector3(0, Math.cos(0.35), -Math.sin(0.35));
-    const dialMesh = new THREE.Mesh(MAT.plane(1, 1), dialMaterial);
-    dialMesh.name = "detectorDialMesh";
-    dialMesh.userData.type = "detector";
+    const dialMesh = add(planeGeo(1, 1), materialOf("detectorDial", 0xe8dcbc), [0, 0, 0], "detectorDialMesh");
     dialMesh.position.copy(dialPos);
     dialMesh.quaternion.copy(dialQuat);
     dialMesh.scale.set(0.19, 0.16, 1);
-    dialMesh.raycast = () => {};
-    group.add(dialMesh);
-    const glassMesh = new THREE.Mesh(MAT.plane(1, 1), glassMaterial);
-    glassMesh.name = "detectorGlassDome";
-    glassMesh.userData.type = "detector";
+    const glassMesh = add(planeGeo(1, 1), materialOf("detectorGlass", 0xcfe4ff), [0, 0, 0], "detectorGlassDome");
     glassMesh.position.copy(dialPos).addScaledVector(normal, 0.012);
     glassMesh.quaternion.copy(dialQuat);
     glassMesh.scale.set(0.21, 0.18, 1);
     glassMesh.renderOrder = 3;
-    glassMesh.raycast = () => {};
-    group.add(glassMesh);
-    const bezel = new THREE.Mesh(MAT && typeof MAT.torus === "function" ? MAT.torus(0.5, 0.04) : new THREE.TorusGeometry(0.5, 0.04, 8, 20), brass);
-    bezel.name = "detectorBezel";
-    bezel.userData.type = "detector";
+    const bezel = add(torusGeo(0.5, 0.04), brass, [0, 0, 0], "detectorBezel");
     bezel.position.copy(dialPos).addScaledVector(normal, 0.004);
     bezel.quaternion.copy(dialQuat);
     bezel.scale.set(0.42, 0.36, 1);
-    bezel.raycast = () => {};
-    group.add(bezel);
     const pivot = new THREE.Group();
     pivot.name = "detectorNeedlePivot";
     pivot.userData.type = "detector";
     pivot.position.copy(dialPos).addScaledVector(normal, 0.008);
     pivot.quaternion.copy(dialQuat);
-    const needle = new THREE.Mesh(MAT.box(0.006, 0.09, 0.004), new THREE.MeshBasicMaterial({ color: 0xff5a3c, toneMapped: false }));
-    needle.name = "detectorNeedle";
-    needle.userData.type = "detector";
+    const needle = mesh(boxGeo(0.006, 0.09, 0.004), new THREE.MeshBasicMaterial({ color: 0xff5a3c, toneMapped: false }), "detectorNeedle");
     needle.position.set(0, 0.045, 0.002);
-    needle.raycast = () => {};
+    needle.userData.type = "detector";
     pivot.add(needle);
-    const needleCap = new THREE.Mesh(MAT.cylinder(0.014, 0.014, 0.008, 8), brass);
-    needleCap.name = "detectorNeedleCap";
-    needleCap.userData.type = "detector";
-    needleCap.rotation.x = Math.PI / 2;
-    needleCap.position.set(0, 0, 0.004);
-    needleCap.raycast = () => {};
-    pivot.add(needleCap);
+    const cap = mesh(cylinderGeo(0.014, 0.014, 0.008, 8), brass, "detectorNeedleCap");
+    cap.rotation.x = Math.PI / 2;
+    cap.position.set(0, 0, 0.004);
+    cap.userData.type = "detector";
+    pivot.add(cap);
     group.add(pivot);
     M.scene.add(group);
-    M.detector.group = group;
-    M.detector.glassMesh = glassMesh;
-    M.detector.needlePivot = pivot;
-    M.detector.dialQuat = dialQuat;
-    const proxyMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
-    proxyMaterial.visible = false;
-    const proxy = new THREE.Mesh(MAT.box(0.34, 0.24, 0.3), proxyMaterial);
-    proxy.name = "detectorTarget";
+    Object.assign(M.detector, { group, glassMesh, needlePivot: pivot, dialQuat });
+    const proxy = mesh(boxGeo(0.34, 0.24, 0.3), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, visible: false }), "detectorTarget");
     proxy.position.set(spot.x, top + 0.13, spot.z);
-    proxy.userData.type = "detector";
-    proxy.userData.id = "detector";
-    proxy.userData.kind = "detector";
-    proxy.userData.draggable = false;
+    Object.assign(proxy.userData, { type: "detector", id: "detector", kind: "detector", draggable: false });
     proxy.visible = false;
     M.scene.add(proxy);
     M.detector.proxy = proxy;
@@ -497,315 +485,288 @@
   function build() {
     if (M.built || !M.scene) return false;
     M.built = true;
-    const sphere = (radius, segments) => (MAT && typeof MAT.sphere === "function" ? MAT.sphere(radius, segments) : new THREE.SphereGeometry(radius, segments, Math.max(6, segments - 2)));
-    M.orbs = makeInstanced(sphere(0.5, 10), ORB_CAP, "magicOrbs");
-    M.motes = makeInstanced(sphere(0.5, 8), MOTE_CAP, "magicTrails");
-    buildDust();
-    buildRing();
-    buildHands();
+    M.motes = makePool(sphereGeo(0.5, 10), MOTE_CAP, "magicMotes");
+    M.trails = makePool(sphereGeo(0.5, 8), TRAIL_CAP, "magicTrails");
+    buildCarrierModels();
     buildDetector();
     return true;
   }
 
-  /* ------------------------ events -> scripted beats -------------------------- */
-  function cratePosition(crate) {
-    const rig = GW.world.rig;
-    if (Number.isInteger(crate) && rig && typeof rig.getCrateCell === "function") {
-      try {
-        const cell = rig.getCrateCell(crate);
-        if (cell && Number.isFinite(Number(cell.x))) return { x: Number(cell.x), y: num(cell.y, 0.8) + 0.2, z: Number(cell.z) };
-      } catch (error) { /* pile anchor fallback */ }
-    }
-    const anchor = pileAnchor();
-    const index = Number.isInteger(crate) ? crate : 0;
-    return { x: anchor.x + 0.7 + (index % 6) * 0.18, y: 1.0 + (index % 4) * 0.2, z: anchor.z + ((index * 0.37) % 6.4) };
-  }
-  function outputPosition(output, slot) {
-    const source = isObject(output) ? output : {};
-    if (source.kind === "tray") {
-      const tray = trayPosition(dataOf(M.lastState));
-      return { x: tray.x, y: tableTop() + 0.16, z: tray.z };
-    }
-    return stackPosition(Number.isInteger(source.slot) ? source.slot : Number.isInteger(slot) ? slot : 0);
-  }
-  function spawnBeat(kind, spec) {
+  /* ------------------------------ sparks / events ---------------------------- */
+  function spawnSparks(kind, position, count, color, spread) {
     if (!M.built) return;
-    M.beats.push(Object.assign({ kind, t: 0, dur: 0.8, serial: M.beatSerial += 1 }, spec || {}));
-    if (M.beats.length > BEAT_CAP) M.beats.shift();
+    M.sparks.push({
+      kind, x: num(position && position.x, 0), y: num(position && position.y, 0), z: num(position && position.z, 0),
+      t: 0, dur: kind === "gold" ? 1.15 : kind === "foil" ? 0.5 : 0.6,
+      count: Math.max(2, Math.floor(num(count, 6))), color: color === undefined ? 0xffd76a : color,
+      spread: num(spread, 0.22), serial: M.sparkSerial += 1,
+    });
+    if (M.sparks.length > SPARK_CAP) M.sparks.shift();
   }
-  function spawnSparkle(position, duration, color) {
-    spawnBeat("sparkle", { dur: duration === undefined ? 0.6 : duration, pos: { x: position.x, y: position.y, z: position.z }, color: color === undefined ? 0xbfe2ff : color });
+  function updateSparks(dt) {
+    for (let i = M.sparks.length - 1; i >= 0; i -= 1) {
+      M.sparks[i].t += dt;
+      if (M.sparks[i].t >= M.sparks[i].dur) M.sparks.splice(i, 1);
+    }
   }
-  function handleEvent(event) {
+  function carrierTrail(carrier, color) {
+    carrier.trail.unshift({ x: carrier.group.position.x, y: carrier.group.position.y, z: carrier.group.position.z, color });
+    if (carrier.trail.length > 6) carrier.trail.pop();
+  }
+  function resetCarrierModels(carrier) {
+    carrier.group.visible = true;
+    carrier.group.rotation.set(0, 0, 0);
+    carrier.group.scale.setScalar(1);
+    carrier.nucleus.material.opacity = 0.9;
+    if (carrier.kind === "box") {
+      carrier.body.visible = true;
+      carrier.lid.visible = true;
+      if (carrier.rim) carrier.rim.visible = true;
+      carrier.lid.rotation.x = -0.3;
+      return;
+    }
+    carrier.wrapped.visible = true;
+    carrier.wrapped.rotation.set(0, 0, 0);
+    carrier.wrapped.scale.setScalar(1);
+    carrier.bare.visible = false;
+    carrier.bare.scale.setScalar(1);
+    for (const scrap of carrier.scraps) {
+      scrap.visible = false;
+      scrap.scale.setScalar(1);
+      scrap.position.set(0, 0.02, 0);
+    }
+  }
+  function finishCarrier(carrier) {
+    carrier.beat = null;
+    carrier.ambient = false;
+    carrier.active = false;
+    carrier.trail.length = 0;
+    carrier.group.visible = false;
+  }
+  function hideCarrier(carrier) {
+    if (carrier.beat) return;
+    carrier.ambient = false;
+    carrier.group.visible = false;
+  }
+  function allocateCocoaCarrier() {
+    const free = M.cocoaCarriers.find((carrier) => !carrier.beat && !carrier.ambient);
+    if (free) return free;
+    const idle = M.cocoaCarriers.find((carrier) => !carrier.beat);
+    if (idle) { idle.ambient = false; return idle; }
+    return M.cocoaCarriers.reduce((oldest, carrier) => (carrier.beat.t > oldest.beat.t ? carrier : oldest), M.cocoaCarriers[0]);
+  }
+  function carrierBeat(carrier, beat) {
+    resetCarrierModels(carrier);
+    carrier.ambient = false;
+    carrier.active = true;
+    carrier.beat = beat;
+  }
+  function handleEvent(state, event) {
     if (!event || typeof event.type !== "string") return;
-    switch (event.type) {
-      case "autoPryDone":
-        spawnSparkle(cratePosition(event.crate), 0.55, 0xa8dcff);
-        break;
-      case "autoBoxPlaced":
-        spawnBeat("boxFlight", { dur: 0.95, from: cratePosition(event.crate), to: slotPosition(event.slot), slot: event.slot });
-        break;
-      case "autoUnwrapPiece": {
-        const from = slotPosition(event.slot);
-        spawnBeat("unwrapTrail", { dur: 0.42, from: { x: from.x, y: from.y + 0.22, z: from.z }, to: outputPosition(event.output, event.slot) });
-        M.ringPosition = { x: from.x, y: from.y + 0.16, z: from.z };
-        M.ringUntil = M.elapsed + 1.1;
-        break;
-      }
-      case "autoExportPiece":
-        spawnBeat("exportTrail", { dur: 0.7, from: shortcutPos(event.source) || stackPosition(0), to: pourPosition(), hatch: hatchPosition() });
-        break;
-      case "detectorInstalled":
-        spawnSparkle({ x: detectorSpot().x, y: tableTop() + 0.2, z: detectorSpot().z }, 0.9, 0xffd76a);
-        break;
-      case "goldenReveal":
-        spawnBeat("goldBurst", { dur: 1.4, pos: { x: num(event.x, goldenSpot().x), y: num(event.y, tableTop() + 0.08), z: num(event.z, goldenSpot().z) } });
-        break;
-      case "automationStarted":
-        spawnSparkle({ x: tableCenter().x, y: tableTop() + 0.3, z: tableCenter().z }, 0.6, 0x9fdcff);
-        break;
-      case "autoPaused":
-        spawnSparkle({ x: tableCenter().x, y: tableTop() + 0.35, z: tableCenter().z }, 0.4, 0x6f8fb0);
-        break;
-      default:
-        break;
+    const type = event.type;
+    if (type === "autoPryDone") { spawnSparks("cool", cratePosition(event.crate), 7, 0xa9d8ff, 0.26); return; }
+    if (type === "autoBoxPlaced") {
+      if (!M.boxCarrier) return;
+      const to = slotPosition(event.slot);
+      const from = cratePosition(event.crate);
+      carrierBeat(M.boxCarrier, { kind: "flight", t: 0, dur: FLIGHT_DUR, from, to: { x: to.x, y: to.y + 0.16, z: to.z }, slot: event.slot });
+      spawnSparks("warm", from, 5, 0xffd76a, 0.22);
+      return;
+    }
+    if (type === "autoUnwrapPiece") {
+      const box = slotPosition(event.slot);
+      const hover = { x: box.x, y: box.y + 0.4, z: box.z };
+      carrierBeat(allocateCocoaCarrier(), {
+        kind: "unwrap", stage: 2, t: 0, dur: UNWRAP_DUR,
+        from: { x: box.x, y: box.y + 0.14, z: box.z }, hover,
+        to: outputPosition(event.output, event.slot, state), slot: event.slot,
+      });
+      spawnSparks("foil", hover, 8, 0xe8f0fb, 0.3);
+      return;
+    }
+    if (type === "autoExportPiece") {
+      const mouth = windowMouth();
+      carrierBeat(allocateCocoaCarrier(), {
+        kind: "export", stage: 3, t: 0, dur: EXPORT_DUR,
+        from: sourcePosition(event.source, state),
+        mouth: { x: mouth.x, y: mouth.y, z: mouth.z },
+        to: { x: mouth.inward, y: mouth.y, z: mouth.z },
+      });
+      return;
+    }
+    if (type === "detectorInstalled") spawnSparks("warm", { x: detectorSpot().x, y: tableTop() + 0.2, z: detectorSpot().z }, 9, 0xffd76a, 0.3);
+    else if (type === "goldenReveal") spawnSparks("gold", { x: num(event.x, goldenSpot().x), y: num(event.y, tableTop() + 0.08), z: num(event.z, goldenSpot().z) }, 12, 0xffd76a, 0.4);
+    else if (type === "autoPaused") spawnSparks("cool", { x: tableCenter().x, y: tableTop() + 0.35, z: tableCenter().z }, 5, 0x6f8fb0, 0.18);
+    else if (type === "automationStarted") {
+      const stage = Math.floor(num(event.stage, 1));
+      const anchor = stage === 1 ? pileAnchor() : stage === 2 ? tableCenter() : windowMouth();
+      spawnSparks("cool", { x: anchor.x + (stage === 1 ? 1.2 : 0), y: stage === 2 ? tableTop() + 0.3 : 1.1, z: anchor.z + (stage === 1 ? 1.2 : 0) }, 7, 0x9fdcff, 0.24);
     }
   }
 
-  /* -------------------------------- per-frame --------------------------------- */
-  function updateBeats(dt) {
-    for (let i = M.beats.length - 1; i >= 0; i -= 1) {
-      const beat = M.beats[i];
+  /* ------------------------------ carrier motion ----------------------------- */
+  function updateBoxCarrier(dt, info) {
+    const carrier = M.boxCarrier;
+    if (!carrier) return;
+    if (carrier.beat) {
+      const beat = carrier.beat;
       beat.t += dt;
-      if (beat.t >= beat.dur) M.beats.splice(i, 1);
-    }
-  }
-  function handHome(index) {
-    const center = tableCenter();
-    if (index === 0) {
-      const pile = pileAnchor();
-      return { x: pile.x + 2.9, y: 1.5, z: pile.z + 3.1 };
-    }
-    return { x: center.x - 0.9, y: 1.62, z: center.z + 0.1 };
-  }
-  function composeHands() {
-    let visible = 0;
-    for (let i = 0; i < M.hands.length; i += 1) {
-      const sprite = M.hands[i];
-      const enabled = i === 0 ? M.flags.autoPry : M.flags.autoUnwrap;
-      let target = null;
-      let scale = 0.26;
-      let opacity = 0.55;
-      if (enabled) {
-        const home = handHome(i);
-        target = { x: home.x, y: home.y + Math.sin(M.elapsed * 1.7 + i * 2.1) * 0.05, z: home.z };
-        opacity = 0.5 + Math.sin(M.elapsed * 2.4 + i) * 0.08;
-      }
-      for (const beat of M.beats) {
-        const progress = clamp(beat.t / beat.dur, 0, 1);
-        if (beat.kind === "boxFlight" && i === 0) {
-          target = lerpPoint(beat.from, beat.to, progress, Math.sin(progress * Math.PI) * 0.5);
-          scale = 0.3 + Math.sin(progress * Math.PI) * 0.08;
-          opacity = 0.85;
-        } else if (beat.kind === "unwrapTrail" && i === 1) {
-          target = { x: beat.from.x, y: beat.from.y + 0.18 + Math.sin(progress * Math.PI) * 0.08, z: beat.from.z };
-          scale = 0.28;
-          opacity = 0.8;
-        }
-      }
-      if (!target) {
-        sprite.visible = false;
-        continue;
-      }
-      sprite.position.set(target.x, target.y, target.z);
-      sprite.scale.set(scale, scale, 1);
-      sprite.material.opacity = opacity;
-      sprite.material.rotation = Math.sin(M.elapsed * 0.9 + i) * 0.12;
-      sprite.visible = true;
-      visible += 1;
-    }
-    M.counts.handSprites = visible;
-  }
-  function lerpPoint(from, to, progress, arc) {
-    const lift = arc === undefined ? 0 : arc;
-    return {
-      x: from.x + (to.x - from.x) * progress,
-      y: from.y + (to.y - from.y) * progress + lift,
-      z: from.z + (to.z - from.z) * progress,
-    };
-  }
-  function pushTrail(motes, from, to, progress, count, color, arc, start) {
-    const first = start === undefined ? 0.045 : start;
-    for (let i = 1; i <= count; i += 1) {
-      const p = clamp(progress - i * first, 0, 1);
-      const point = lerpPoint(from, to, p, Math.sin(p * Math.PI) * (arc === undefined ? 0 : arc));
-      motes.push({ x: point.x, y: point.y, z: point.z, s: Math.max(0.012, 0.045 - i * 0.006), color });
-    }
-  }
-  function exportPoint(beat, progress) {
-    if (progress < 0.62) return lerpPoint(beat.from, beat.to, progress / 0.62, Math.sin((progress / 0.62) * Math.PI) * 0.35);
-    const p = (progress - 0.62) / 0.38;
-    return { x: beat.to.x + (beat.hatch.x - beat.to.x) * p, y: beat.to.y + (beat.hatch.y - beat.to.y) * p, z: beat.to.z + (beat.hatch.z - beat.to.z) * p };
-  }
-  function composeOrbs() {
-    const orbs = [];
-    const motes = [];
-    const t = M.elapsed;
-    if (M.flags.autoPry) {
-      const pile = pileAnchor();
-      for (let i = 0; i < 5; i += 1) {
-        const phase = i * 1.9;
-        orbs.push({ x: pile.x + 2.2 + Math.cos(t * 0.33 + phase) * 1.1, y: 1.25 + Math.sin(t * 0.6 + phase) * 0.22, z: pile.z + 2.6 + Math.sin(t * 0.26 + phase) * 1.7, s: 0.055, color: 0xa9d8ff });
-      }
-    }
-    if (M.flags.autoUnwrap) {
-      const center = tableCenter();
-      for (let i = 0; i < 5; i += 1) {
-        const phase = i * 2.3;
-        orbs.push({ x: center.x - 1.4 + Math.cos(t * 0.4 + phase) * 1.5, y: 1.42 + Math.sin(t * 0.75 + phase) * 0.2, z: center.z + Math.sin(t * 0.32 + phase) * 0.35, s: 0.05, color: 0xb9e6ff });
-      }
-    }
-    if (M.flags.autoExport) {
-      const pour = pourPosition();
-      for (let i = 0; i < 5; i += 1) {
-        const phase = i * 1.6;
-        const drift = ((t * 0.18 + i * 0.2) % 1 + 1) % 1;
-        orbs.push({ x: 3.0 + drift * (pour.x - 2.4), y: 1.3 + Math.sin(t * 0.8 + phase) * 0.18, z: pour.z + Math.sin(t * 0.45 + phase) * 0.24, s: 0.05, color: 0xffe3a0 });
-      }
-    }
-    if (M.flags.detector) {
-      const spot = detectorSpot();
-      for (let i = 0; i < 2; i += 1) {
-        const phase = i * Math.PI;
-        orbs.push({ x: spot.x + Math.cos(t * 0.8 + phase) * 0.18, y: tableTop() + 0.24 + Math.sin(t * 1.1 + phase) * 0.03, z: spot.z + Math.sin(t * 0.8 + phase) * 0.14, s: 0.035, color: 0xffd76a });
-      }
-    }
-    for (const beat of M.beats) {
       const progress = clamp(beat.t / beat.dur, 0, 1);
-      const fade = Math.sin(progress * Math.PI);
-      if (beat.kind === "boxFlight") {
-        const point = lerpPoint(beat.from, beat.to, progress, Math.sin(progress * Math.PI) * 0.5);
-        orbs.push({ x: point.x, y: point.y, z: point.z, s: 0.09 + fade * 0.03, color: 0xd9f4ff });
-        pushTrail(motes, beat.from, beat.to, progress, 4, 0x9fd8ff, 0.5);
-      } else if (beat.kind === "unwrapTrail") {
-        const point = lerpPoint(beat.from, beat.to, progress, Math.sin(progress * Math.PI) * 0.18);
-        orbs.push({ x: point.x, y: point.y, z: point.z, s: 0.07, color: 0xffe0a0 });
-        pushTrail(motes, beat.from, beat.to, progress, 5, 0xffcf7a, 0.18, 0.04);
-      } else if (beat.kind === "exportTrail") {
-        const point = exportPoint(beat, progress);
-        orbs.push({ x: point.x, y: point.y, z: point.z, s: 0.065, color: 0xffe9b0 });
-        for (let i = 1; i <= 5; i += 1) {
-          const tail = exportPoint(beat, clamp(progress - i * 0.055, 0, 1));
-          motes.push({ x: tail.x, y: tail.y, z: tail.z, s: Math.max(0.012, 0.032 - i * 0.004), color: 0xffd76a });
-        }
-      } else if (beat.kind === "sparkle") {
-        for (let i = 0; i < 6; i += 1) {
-          const angle = (i / 6) * Math.PI * 2 + beat.serial * 0.7;
-          const radius = progress * (0.18 + (i % 3) * 0.1);
-          orbs.push({ x: beat.pos.x + Math.cos(angle) * radius, y: beat.pos.y + progress * (0.12 + (i % 2) * 0.1), z: beat.pos.z + Math.sin(angle) * radius, s: 0.035 * (1 - progress * 0.7), color: beat.color });
-        }
-      } else if (beat.kind === "goldBurst") {
-        for (let i = 0; i < 8; i += 1) {
-          const angle = (i / 8) * Math.PI * 2 + 0.4;
-          const radius = 0.08 + progress * (0.22 + (i % 4) * 0.05);
-          orbs.push({ x: beat.pos.x + Math.cos(angle) * radius, y: beat.pos.y + 0.03 + progress * (0.1 + (i % 3) * 0.06), z: beat.pos.z + Math.sin(angle) * radius, s: 0.045 * (1 - progress * 0.55), color: 0xffd76a });
-        }
-      }
+      const position = lerpPoint(beat.from, beat.to, progress, Math.sin(progress * Math.PI) * 0.55);
+      carrier.group.position.set(position.x, position.y, position.z);
+      carrier.group.rotation.y = 0.4 + progress * 2.4;
+      carrier.group.rotation.z = Math.sin(progress * Math.PI) * 0.12;
+      carrier.group.scale.setScalar(1 + Math.sin(progress * Math.PI) * 0.1);
+      carrier.lid.rotation.x = -0.3 - Math.sin(progress * Math.PI) * 0.4;
+      carrierTrail(carrier, 0xffd76a);
+      if (progress >= 1) finishCarrier(carrier);
+      return;
     }
-    return { orbs, motes };
-  }
-  function writeInstanced(mesh, entries) {
-    if (!mesh) return 0;
-    const count = Math.min(entries.length, mesh.instanceMatrix.count);
-    for (let i = 0; i < count; i += 1) {
-      const entry = entries[i];
-      dummy.position.set(entry.x, entry.y, entry.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.setScalar(entry.s === undefined ? 0.05 : entry.s);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-      colorScratch.set(entry.color === undefined ? 0xffffff : entry.color);
-      mesh.setColorAt(i, colorScratch);
+    if (!M.flags.autoPry || info.paused || !Number.isInteger(info.reservedCrate)) {
+      hideCarrier(carrier);
+      return;
     }
-    mesh.count = count;
-    mesh.visible = count > 0;
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    return count;
+    const crate = cratePosition(info.reservedCrate);
+    const bob = M.reduceMotion ? 0 : Math.sin(M.elapsed * 1.4) * 0.05;
+    carrier.ambient = true;
+    carrier.group.visible = true;
+    carrier.group.position.set(crate.x, crate.y + 0.5 + bob, crate.z);
+    carrier.group.rotation.y += dt * 0.6;
+    carrier.group.rotation.z = Math.sin(M.elapsed * 1.1) * 0.05;
+    carrier.group.scale.setScalar(1);
+    carrier.lid.rotation.x = -0.3 + Math.sin(M.elapsed * 1.8) * 0.05;
+    carrier.nucleus.scale.setScalar(0.3 + Math.sin(M.elapsed * 2.2) * 0.03);
   }
-  function updateRing() {
-    const ring = M.ring;
-    if (!ring) return;
-    const active = M.flags.autoUnwrap && M.elapsed < M.ringUntil;
-    ring.visible = active;
-    M.counts.ringVisible = active;
-    if (!active) return;
-    const progress = clamp(1 - (M.ringUntil - M.elapsed) / 1.1, 0, 1);
-    const scale = 0.22 + Math.sin(M.elapsed * 5.2) * 0.02 + progress * 0.02;
-    ring.position.set(M.ringPosition.x, M.ringPosition.y, M.ringPosition.z);
-    ring.scale.set(scale, scale, 1);
-    ring.rotation.z += 0.02;
-    ring.material.opacity = 0.35 + Math.sin(M.elapsed * 6.1) * 0.12;
+  function peelScraps(carrier, progress) {
+    for (let i = 0; i < carrier.scraps.length; i += 1) {
+      const scrap = carrier.scraps[i];
+      scrap.visible = true;
+      const angle = (i === 0 ? -1 : 1) * (0.4 + progress * 1.1);
+      scrap.position.set(Math.sin(angle) * 0.2 * progress, 0.04 + progress * 0.16, Math.cos(angle) * 0.14 * progress);
+      scrap.rotation.set(progress * 6, progress * 9, progress * 4);
+      scrap.scale.setScalar(Math.max(0.01, 1 - progress));
+    }
   }
-  function updateDust(state) {
-    const dust = M.dust;
-    if (!dust) return;
-    const visible = anyMagic();
-    dust.visible = visible;
-    M.counts.dustVisible = visible;
-    if (!visible) return;
-    const positions = dust.geometry.attributes.position.array;
-    const base = M.dustBase;
-    const phase = M.dustPhase;
-    const t = M.elapsed;
-    const data = dataOf(state);
-    const revealed = !!(data && isObject(data.golden) && data.golden.state === "revealed");
-    const target = revealed ? goldenTarget(state) : null;
-    for (let i = 0; i < DUST_CAP; i += 1) {
-      const ix = i * 3;
-      if (i < DUST_AMBIENT) {
-        const rise = ((t * 0.05 + phase[i] * 0.1) % 1 + 1) % 1;
-        positions[ix] = base[ix] + Math.sin(t * 0.3 + phase[i]) * 0.22;
-        positions[ix + 1] = 0.95 + rise * 1.15;
-        positions[ix + 2] = base[ix + 2] + Math.cos(t * 0.24 + phase[i]) * 0.16;
-      } else if (target) {
-        const index = i - DUST_AMBIENT;
-        const rise = ((t * 0.16 + index * 0.37) % 1 + 1) % 1;
-        const angle = t * 0.9 + index * 0.8;
-        positions[ix] = target.x + Math.cos(angle) * 0.09 * (1 - rise * 0.4);
-        positions[ix + 1] = target.y + 0.02 + rise * 0.42;
-        positions[ix + 2] = target.z + Math.sin(angle) * 0.09 * (1 - rise * 0.4);
+  function hideScraps(carrier) {
+    for (const scrap of carrier.scraps) scrap.visible = false;
+  }
+  function updateCocoaCarrier(dt, carrier) {
+    const beat = carrier.beat;
+    if (!beat) return;
+    beat.t += dt;
+    const t = beat.t;
+    const bare = carrier.bare;
+    let position = null;
+    if (beat.kind === "unwrap") {
+      const hover = beat.hover;
+      if (t < LIFT_END) {
+        const progress = t / LIFT_END;
+        position = lerpPoint(beat.from, hover, progress, 0);
+        carrier.group.rotation.y = progress * 1.2;
+        carrier.group.scale.setScalar(1 + progress * 0.12);
+        carrier.wrapped.visible = true;
+        carrier.wrapped.scale.setScalar(1);
+        bare.visible = false;
+      } else if (t < PEEL_END) {
+        const progress = (t - LIFT_END) / (PEEL_END - LIFT_END);
+        position = { x: hover.x, y: hover.y + Math.sin(progress * Math.PI) * 0.05, z: hover.z };
+        carrier.wrapped.rotation.y += dt * 9;
+        carrier.wrapped.scale.setScalar(Math.max(0.15, 1 - progress * 0.85));
+        bare.visible = true;
+        bare.scale.setScalar(0.15 + progress * 0.85);
+        bare.rotation.y += dt * 3;
+        peelScraps(carrier, progress);
+        carrier.nucleus.material.opacity = 0.9 - progress * 0.2;
+      } else if (t < UNWRAP_TRAVEL) {
+        const progress = (t - PEEL_END) / (UNWRAP_TRAVEL - PEEL_END);
+        position = lerpPoint(hover, beat.to, progress, Math.sin(progress * Math.PI) * 0.12);
+        carrier.group.rotation.y += dt * 2;
+        carrier.group.rotation.z = Math.sin(progress * Math.PI) * 0.1;
+        carrier.wrapped.visible = false;
+        hideScraps(carrier);
+        bare.visible = true;
+        bare.scale.setScalar(1);
+        bare.rotation.y += dt * 2;
+        carrierTrail(carrier, 0xffd76a);
       } else {
-        positions[ix + 1] = -80;
+        const progress = (t - UNWRAP_TRAVEL) / (UNWRAP_DUR - UNWRAP_TRAVEL);
+        position = beat.to;
+        bare.scale.setScalar(Math.max(0.1, 1 - progress * 0.9));
+        carrier.nucleus.material.opacity = 0.7 * (1 - progress);
       }
+    } else if (beat.kind === "export") {
+      carrier.wrapped.visible = false;
+      hideScraps(carrier);
+      const rise = { x: beat.from.x, y: beat.from.y + 0.16, z: beat.from.z };
+      if (t < RISE_END) {
+        position = lerpPoint(beat.from, rise, t / RISE_END, 0);
+      } else if (t < EXPORT_TRAVEL) {
+        const progress = (t - RISE_END) / (EXPORT_TRAVEL - RISE_END);
+        position = lerpPoint(rise, beat.mouth, progress, Math.sin(progress * Math.PI) * 0.24);
+        carrier.group.rotation.y += dt * 3;
+        carrierTrail(carrier, 0xffe3a0);
+      } else {
+        const progress = (t - EXPORT_TRAVEL) / (EXPORT_DUR - EXPORT_TRAVEL);
+        position = lerpPoint(beat.mouth, beat.to, progress, 0);
+        bare.scale.setScalar(Math.max(0.08, 1 - progress * 0.92));
+        carrier.nucleus.material.opacity = 0.8 * (1 - progress);
+      }
+      bare.visible = true;
     }
-    dust.geometry.attributes.position.needsUpdate = true;
+    if (position) carrier.group.position.set(position.x, position.y, position.z);
+    if (t >= beat.dur) finishCarrier(carrier);
   }
+  function claimAmbient(role, model) {
+    const carrier = M.cocoaCarriers.find((candidate) => !candidate.beat && !candidate.ambient);
+    if (!carrier) return null;
+    resetCarrierModels(carrier);
+    carrier.ambient = role;
+    carrier.wrapped.visible = model === "wrapped";
+    carrier.bare.visible = model !== "wrapped";
+    hideScraps(carrier);
+    return carrier;
+  }
+  function hoverAmbient(carrier, x, y, z) {
+    const bob = M.reduceMotion ? 0 : 0.04;
+    carrier.group.visible = true;
+    carrier.group.position.set(x, y + Math.sin(M.elapsed * 1.6) * bob, z);
+    carrier.group.rotation.y += 0.001;
+    carrier.nucleus.material.opacity = 0.75 + Math.sin(M.elapsed * 2.2) * 0.08;
+    carrier.nucleus.scale.setScalar(0.24 + Math.sin(M.elapsed * 2.7) * 0.02);
+  }
+  function updateAmbientCocoa(info) {
+    const countStage = (stage) => M.cocoaCarriers.filter((carrier) => carrier.beat && carrier.beat.stage === stage).length;
+    const allow2 = M.flags.autoUnwrap && !info.paused && Number.isInteger(info.jobSlot);
+    const allow3 = M.flags.autoExport && !info.paused && !!info.bareStack;
+    let ambient2 = M.cocoaCarriers.find((carrier) => carrier.ambient === "stage2") || null;
+    let ambient3 = M.cocoaCarriers.find((carrier) => carrier.ambient === "stage3") || null;
+    if (!allow2 && ambient2) { hideCarrier(ambient2); ambient2 = null; }
+    if (!allow3 && ambient3) { hideCarrier(ambient3); ambient3 = null; }
+    if (allow2 && !ambient2 && countStage(2) === 0) ambient2 = claimAmbient("stage2", "wrapped");
+    if (allow3 && !ambient3 && countStage(3) === 0) ambient3 = claimAmbient("stage3", "bare");
+    if (ambient2) {
+      const box = slotPosition(info.jobSlot);
+      hoverAmbient(ambient2, box.x, box.y + 0.42, box.z);
+      ambient2.wrapped.rotation.y += 0.01;
+    }
+    if (ambient3) hoverAmbient(ambient3, Number(info.bareStack.x), tableTop() + 0.36, Number(info.bareStack.z));
+  }
+
+  /* -------------------------------- per-frame -------------------------------- */
   function updateDetector(dt, state) {
     const detector = M.detector;
     if (!detector.group) return;
     const installed = M.flags.detector;
-    detector.installed = installed;
-    detector.visible = installed;
     detector.group.visible = installed;
     if (detector.proxy) {
       detector.proxy.visible = installed;
       detector.proxy.userData.draggable = false;
     }
-    if (!installed) {
-      detector.needleAngle = 0;
-      detector.hasTarget = false;
-      return;
-    }
+    if (!installed) { detector.needleAngle = 0; detector.hasTarget = false; return; }
     const target = goldenTarget(state);
     detector.hasTarget = !!target;
-    let targetBearing = 0;
-    if (target) {
-      const spot = detectorSpot();
-      targetBearing = Math.atan2(target.x - spot.x, -(target.z - spot.z));
-    } else {
-      targetBearing = Math.sin(M.elapsed * 0.7) * 1.1;
-    }
+    const spot = detectorSpot();
+    const targetBearing = target ? Math.atan2(target.x - spot.x, -(target.z - spot.z)) : Math.sin(M.elapsed * 0.7) * 1.1;
     let delta = targetBearing - detector.needleAngle;
     while (delta > Math.PI) delta -= Math.PI * 2;
     while (delta < -Math.PI) delta += Math.PI * 2;
@@ -819,49 +780,122 @@
       detector.glassMesh.material.opacity = 0.14 + Math.max(0, Math.sin(M.elapsed * 4.2)) * 0.06 + (M.elapsed < detector.sparkUntil ? 0.08 : 0);
     }
   }
-  function updateFrame(state) {
-    composeHands();
-    const composed = composeOrbs();
-    M.counts.orbs = writeInstanced(M.orbs, composed.orbs);
-    M.counts.motes = writeInstanced(M.motes, composed.motes);
-    updateRing();
-    updateDust(state);
+  function ambientMotes(state) {
+    const entries = [];
+    const t = M.elapsed;
+    const motion = M.reduceMotion ? 0.35 : 1;
+    const add = (x, y, z, size, color, phase) => entries.push({
+      x, z, color,
+      y: y + Math.sin(t * 0.9 + phase) * 0.03 * motion,
+      s: size * (0.85 + Math.sin(t * 2.1 + phase) * 0.22),
+    });
+    const addSet = (count, phaseStep, build, colorFor) => {
+      for (let i = 0; i < count; i += 1) {
+        const phase = i * phaseStep;
+        const point = build(phase, i);
+        add(point[0], point[1], point[2], 0.03 + (i % 3) * 0.007, colorFor(i), phase);
+      }
+    };
+    if (M.flags.autoPry) {
+      const pile = pileAnchor();
+      addSet(5, 1.9, (phase) => [
+        pile.x + 2.2 + Math.cos(t * 0.33 * motion + phase) * 1.1,
+        1.22 + Math.sin(t * 0.6 * motion + phase) * 0.2 * motion,
+        pile.z + 2.6 + Math.sin(t * 0.26 * motion + phase) * 1.7,
+      ], (i) => (i % 2 ? 0xd9f0ff : 0xa9d8ff));
+    }
+    if (M.flags.autoUnwrap) {
+      const center = tableCenter();
+      addSet(5, 2.3, (phase) => [
+        center.x - 1.4 + Math.cos(t * 0.4 * motion + phase) * 1.5,
+        1.42 + Math.sin(t * 0.75 * motion + phase) * 0.2 * motion,
+        center.z + Math.sin(t * 0.32 * motion + phase) * 0.35,
+      ], (i) => (i % 2 ? 0xeaf6ff : 0xbfe6ff));
+    }
+    if (M.flags.autoExport) {
+      const mouth = windowMouth();
+      addSet(5, 1.6, (phase, i) => {
+        const drift = ((t * 0.18 * motion + i * 0.2) % 1 + 1) % 1;
+        return [
+          3.2 + drift * (mouth.x - 2.6),
+          1.35 + Math.sin(t * 0.8 * motion + phase) * 0.16 * motion,
+          mouth.z + Math.sin(t * 0.45 * motion + phase) * 0.22,
+        ];
+      }, (i) => (i % 2 ? 0xffd76a : 0xffe3a0));
+    }
+    const data = dataOf(state);
+    if (isObject(data) && isObject(data.golden) && data.golden.state === "revealed") {
+      const target = goldenTarget(state);
+      if (target) addSet(4, 1.7, (phase) => [
+        target.x + Math.cos(t * 0.9 + phase) * 0.09,
+        target.y + 0.03 + Math.sin(t * 1.3 + phase) * 0.05,
+        target.z + Math.sin(t * 0.9 + phase) * 0.09,
+      ], () => 0xffd76a);
+    }
+    if (M.flags.detector) {
+      const spot = detectorSpot();
+      addSet(3, 2.1, (phase) => [
+        spot.x + Math.cos(t * 0.8 * motion + phase) * 0.18,
+        tableTop() + 0.24 + Math.sin(t * 1.1 * motion + phase) * 0.03,
+        spot.z + Math.sin(t * 0.8 * motion + phase) * 0.14,
+      ], () => 0xffd76a);
+    }
+    return entries;
+  }
+  function composeParticles(state) {
+    const motes = ambientMotes(state);
+    const trails = [];
+    for (const carrier of [M.boxCarrier].concat(M.cocoaCarriers)) {
+      if (!carrier || !carrier.group.visible) continue;
+      for (let i = 0; i < carrier.trail.length; i += 1) {
+        const point = carrier.trail[i];
+        trails.push({ x: point.x, y: point.y, z: point.z, s: Math.max(0.012, 0.045 - i * 0.006), color: point.color });
+      }
+    }
+    for (const spark of M.sparks) {
+      const progress = clamp(spark.t / spark.dur, 0, 1);
+      for (let i = 0; i < spark.count; i += 1) {
+        const angle = (i / spark.count) * Math.PI * 2 + spark.serial * 0.7;
+        const radius = progress * spark.spread * (0.75 + (i % 3) * 0.18);
+        trails.push({
+          x: spark.x + Math.cos(angle) * radius,
+          y: spark.y + progress * spark.spread * (0.5 + (i % 2) * 0.3),
+          z: spark.z + Math.sin(angle) * radius,
+          s: Math.max(0.008, 0.04 * (1 - progress)),
+          color: spark.kind === "foil" ? (i % 2 ? 0xc8d4e2 : 0xe8f0fb) : spark.color,
+        });
+      }
+    }
+    return { motes, trails };
   }
 
-  /* --------------------------------- public API -------------------------------- */
+  /* --------------------------------- public API ------------------------------- */
   function init(scene) {
     const nextScene = scene || (GW.world && GW.world.scene) || null;
     if (!nextScene) return false;
-    if (M.built) {
-      M.scene = nextScene;
-      return true;
-    }
+    if (M.built) { M.scene = nextScene; return true; }
     M.scene = nextScene;
     return build();
   }
   function reset(state) {
     M.elapsed = 0;
-    M.beats.length = 0;
-    M.ringUntil = 0;
-    M.lastState = state || null;
+    M.sparks.length = 0;
+    M.stackCache = Object.create(null);
+    M.lastInfo = null;
     syncFlags(state);
-    M.detector.needleAngle = 0;
-    M.detector.hasTarget = false;
-    M.detector.sparkUntil = 0;
+    Object.assign(M.detector, { needleAngle: 0, hasTarget: false, sparkUntil: 0 });
     if (M.detector.group) M.detector.group.visible = !!M.flags.detector;
     if (M.detector.proxy) M.detector.proxy.visible = !!M.flags.detector;
-    if (M.orbs) {
-      M.orbs.count = 0;
-      M.orbs.visible = false;
+    for (const pool of [M.motes, M.trails]) {
+      if (!pool) continue;
+      pool.count = 0;
+      pool.visible = false;
     }
-    if (M.motes) {
-      M.motes.count = 0;
-      M.motes.visible = false;
+    for (const carrier of [M.boxCarrier].concat(M.cocoaCarriers)) {
+      if (!carrier) continue;
+      finishCarrier(carrier);
     }
-    if (M.dust) M.dust.visible = false;
-    if (M.ring) M.ring.visible = false;
-    for (const sprite of M.hands) if (sprite) sprite.visible = false;
-    M.counts = { orbs: 0, motes: 0, handSprites: 0, dustVisible: false, ringVisible: false };
+    M.counts = { motes: 0, trails: 0 };
     return true;
   }
   function update(dt, state, events) {
@@ -869,14 +903,19 @@
       if (state && GW.world && GW.world.scene) init(GW.world.scene);
       if (!M.built) return;
     }
-    M.lastState = state || null;
     const animationDt = Math.max(0, Math.min(Number(dt) || 0, 0.1)) / clamp(M.actionTimeScale || 1, 0.2, 5);
     M.elapsed += animationDt;
     syncFlags(state);
-    if (Array.isArray(events)) for (const event of events) if (event) handleEvent(event);
-    updateBeats(animationDt);
+    if (Array.isArray(events)) for (const event of events) if (event) handleEvent(state, event);
+    M.lastInfo = automationInfo(state);
+    updateBoxCarrier(animationDt, M.lastInfo);
+    for (const carrier of M.cocoaCarriers) updateCocoaCarrier(animationDt, carrier);
+    updateAmbientCocoa(M.lastInfo);
+    updateSparks(animationDt);
     updateDetector(animationDt, state);
-    updateFrame(state);
+    const composed = composeParticles(state);
+    M.counts.motes = writeParticles(M.motes, composed.motes);
+    M.counts.trails = writeParticles(M.trails, composed.trails);
   }
   function getInteractables() {
     const proxy = M.detector.proxy;
@@ -898,87 +937,140 @@
         range: String(hint.range || "").toUpperCase() || (Number(hint.distance) <= NEAR_METERS ? "NEAR" : "FAR"),
       });
     }
-    /* No live container target yet: point at the frozen golden safe spot so the
-     * HUD line is useful and never claims a bearing the detector cannot know. */
     const spot = goldenSpot();
-    const target = { x: spot.x, y: tableTop() + 0.05, z: spot.z };
-    const dx = target.x - eye.x;
-    const dz = target.z - eye.z;
+    const dx = spot.x - eye.x;
+    const dz = spot.z - eye.z;
     const distance = Math.hypot(dx, dz);
-    const bearing = bearingTo(eye, target);
+    const bearing = bearingTo(eye, spot);
     const arrow = arrowForBearing(bearing);
     return {
-      available: true,
-      known: false,
-      fallback: true,
-      arrow: arrow.arrow,
-      arrowIndex: arrow.arrowIndex,
-      bearing,
-      distance,
-      range: distance <= NEAR_METERS ? "NEAR" : "FAR",
-      near: distance <= NEAR_METERS,
+      available: true, known: false, fallback: true,
+      arrow: arrow.arrow, arrowIndex: arrow.arrowIndex, bearing, distance,
+      range: distance <= NEAR_METERS ? "NEAR" : "FAR", near: distance <= NEAR_METERS,
       mode: hint && hint.mode ? hint.mode : data && data.golden ? data.golden.mode || null : null,
       state: hint && hint.state ? hint.state : data && data.golden ? data.golden.state || "hidden" : "none",
-      x: target.x,
-      z: target.z,
+      x: spot.x, z: spot.z,
     };
   }
   function getDetectorState() {
-    const detector = M.detector;
     const spot = detectorSpot();
     const installed = !!M.flags.detector;
     return {
-      installed,
-      owned: installed,
-      visible: !!(detector.group && detector.group.visible),
-      draggable: false,
+      installed, owned: installed, draggable: false,
+      visible: !!(M.detector.group && M.detector.group.visible),
       position: { x: spot.x, y: tableTop(), z: spot.z },
-      proxyType: "detector",
-      proxy: !!detector.proxy,
-      dial: "canvas",
-      dialCanvas: true,
-      glass: !!detector.glassMesh,
-      needle: !!detector.needlePivot,
-      needleAngle: Math.round(detector.needleAngle * 1000) / 1000,
-      bearing: Math.round(detector.targetBearing * 1000) / 1000,
-      hasGoldenTarget: !!detector.hasTarget,
+      proxyType: "detector", proxy: !!M.detector.proxy,
+      dial: "canvas", dialCanvas: true,
+      glass: !!M.detector.glassMesh, needle: !!M.detector.needlePivot,
+      needleAngle: Math.round(M.detector.needleAngle * 1000) / 1000,
+      bearing: Math.round(M.detector.targetBearing * 1000) / 1000,
+      hasGoldenTarget: !!M.detector.hasTarget,
       baseY: tableTop(),
-      spark: M.elapsed < detector.sparkUntil,
+      spark: M.elapsed < M.detector.sparkUntil,
     };
   }
-  function isBusy() {
-    return M.beats.length > 0 || (M.flags.autoUnwrap && M.elapsed < M.ringUntil);
+  function activeStageInfo() {
+    const info = M.lastInfo || {};
+    const cocoa = M.cocoaCarriers;
+    const paused = !!info.paused;
+    const stage1 = !!(M.boxCarrier && (M.boxCarrier.beat || M.boxCarrier.group.visible));
+    const stage2 = !paused && (cocoa.some((carrier) => (carrier.beat && carrier.beat.stage === 2) || carrier.ambient === "stage2") || Number.isInteger(info.jobSlot));
+    const stage3 = !paused && (cocoa.some((carrier) => (carrier.beat && carrier.beat.stage === 3) || carrier.ambient === "stage3") || (M.flags.autoExport && !!info.bareStack));
+    return { activeStage: stage3 ? 3 : stage2 ? 2 : stage1 ? 1 : 0, activeStages: { "1": stage1, "2": stage2, "3": stage3 } };
   }
-  function triangleCount(mesh) {
-    const geometry = mesh && mesh.geometry;
+  function isBusy() {
+    if (M.boxCarrier && M.boxCarrier.beat) return true;
+    return M.cocoaCarriers.some((carrier) => !!carrier.beat);
+  }
+  function triangleCount(geometry) {
     if (!geometry) return 0;
     if (geometry.index) return Math.floor(geometry.index.count / 3);
     const position = geometry.attributes && geometry.attributes.position;
     return position ? Math.floor(position.count / 3) : 0;
   }
+  function carrierRenderables() {
+    let drawCalls = 0;
+    let triangles = 0;
+    for (const carrier of [M.boxCarrier].concat(M.cocoaCarriers)) {
+      if (!carrier || !carrier.group || !carrier.group.visible) continue;
+      carrier.group.traverse((object) => {
+        if (!object || object.visible === false) return;
+        if (object.isMesh) {
+          drawCalls += 1;
+          triangles += triangleCount(object.geometry);
+        } else if (object.isLine) {
+          drawCalls += 1;
+        } else if (object.isSprite) {
+          drawCalls += 1;
+          triangles += 2;
+        }
+      });
+    }
+    return { drawCalls, triangles };
+  }
   function getState() {
     let detectorDraws = 0;
     if (M.detector.group && M.detector.group.visible) M.detector.group.traverse((object) => { if (object.isMesh) detectorDraws += 1; });
-    const orbsVisible = !!(M.orbs && M.orbs.visible);
     const motesVisible = !!(M.motes && M.motes.visible);
-    const beats = M.beats.map((beat) => ({ kind: beat.kind, progress: Math.round(clamp(beat.t / beat.dur, 0, 1) * 1000) / 1000 }));
+    const trailsVisible = !!(M.trails && M.trails.visible);
+    const renderables = carrierRenderables();
+    const carriers = [M.boxCarrier].concat(M.cocoaCarriers);
+    const visibleCarriers = carriers.filter((carrier) => carrier && carrier.group.visible);
+    const box = M.boxCarrier || {};
+    const cocoa = M.cocoaCarriers;
+    const cocoaVisible = cocoa.filter((carrier) => carrier.group.visible);
+    const cocoaCount = (predicate) => cocoa.filter(predicate).length;
+    const stages = activeStageInfo();
+    const sparks = M.sparks.map((spark) => ({ kind: spark.kind, progress: Math.round(clamp(spark.t / spark.dur, 0, 1) * 1000) / 1000 }));
+    const drawCalls = (motesVisible ? 1 : 0) + (trailsVisible ? 1 : 0) + renderables.drawCalls + detectorDraws;
     return {
       built: M.built,
       installed: { autoPry: !!M.flags.autoPry, autoUnwrap: !!M.flags.autoUnwrap, autoExport: !!M.flags.autoExport, detector: !!M.flags.detector },
       nodes: M.nodesKey ? M.nodesKey.split(",") : [],
       auto: anyAuto(),
       actionTimeScale: M.actionTimeScale,
-      orbs: { visible: orbsVisible, count: M.counts.orbs, cap: ORB_CAP, drawCalls: orbsVisible ? 1 : 0, triangles: orbsVisible ? triangleCount(M.orbs) * M.counts.orbs : 0 },
-      motes: { visible: motesVisible, count: M.counts.motes, cap: MOTE_CAP, drawCalls: motesVisible ? 1 : 0, triangles: motesVisible ? triangleCount(M.motes) * M.counts.motes : 0 },
-      hands: { visible: M.counts.handSprites, count: M.hands.length, drawCalls: M.counts.handSprites },
-      dust: { visible: M.counts.dustVisible, count: DUST_CAP, cap: DUST_CAP, drawCalls: M.counts.dustVisible ? 1 : 0 },
-      ring: { visible: M.counts.ringVisible, drawCalls: M.counts.ringVisible ? 1 : 0 },
-      beats,
-      beatCount: beats.length,
+      hands: 0,
+      handsRemoved: true,
+      counts: {
+        hands: 0, motes: M.counts.motes, trails: M.counts.trails, carriers: visibleCarriers.length,
+        boxCarriers: box.group && box.group.visible ? 1 : 0, cocoaCarriers: cocoaVisible.length,
+        dust: 0, ring: 0, sparks: M.sparks.length,
+      },
+      motes: { visible: motesVisible, count: M.counts.motes, cap: MOTE_CAP, drawCalls: motesVisible ? 1 : 0, palette: "cool/warm/gold", pulse: true },
+      trails: { visible: trailsVisible, count: M.counts.trails, cap: TRAIL_CAP, drawCalls: trailsVisible ? 1 : 0 },
+      carriers: {
+        total: 1 + COCOA,
+        visible: visibleCarriers.length,
+        box: {
+          count: 1, visible: !!(box.group && box.group.visible), active: !!box.beat, ambient: !!box.ambient, model: "miniChocolateBox",
+          size: { w: box.dims ? box.dims.w : 0, h: box.dims ? box.dims.h : 0, d: box.dims ? box.dims.d : 0 },
+        },
+        cocoa: {
+          count: COCOA, visible: cocoaVisible.length,
+          active: cocoaCount((carrier) => !!carrier.beat), ambient: cocoaCount((carrier) => !!carrier.ambient),
+          wrappedVisible: cocoaVisible.filter((carrier) => carrier.wrapped && carrier.wrapped.visible).length,
+          bareVisible: cocoaVisible.filter((carrier) => carrier.bare && carrier.bare.visible).length,
+          scrapsVisible: cocoaVisible.reduce((sum, carrier) => sum + carrier.scraps.filter((scrap) => scrap.visible).length, 0),
+          stage2Active: cocoaCount((carrier) => carrier.beat && carrier.beat.stage === 2),
+          stage3Active: cocoaCount((carrier) => carrier.beat && carrier.beat.stage === 3),
+        },
+      },
+      carrierModels: {
+        box: { parts: ["carrierBoxBody", "carrierBoxLid", "carrierBoxRim"], material: "chocolateBox", nucleus: "additiveGlowSprite" },
+        cocoa: { wrapped: "carrierWrappedChocolate", bare: "carrierBareChocolate", foilScraps: 2, materials: { wrapped: "wrappedChocolate", bare: "chocolate", scraps: ["foil", "foilBright"] }, scale: MODEL_SCALE, nucleus: "additiveGlowSprite" },
+      },
+      activeStage: stages.activeStage,
+      activeStages: stages.activeStages,
+      sparks,
+      beats: sparks,
+      beatCount: sparks.length,
       busy: isBusy(),
       detector: getDetectorState(),
       detectorDrawCalls: detectorDraws,
-      drawCalls: (orbsVisible ? 1 : 0) + (motesVisible ? 1 : 0) + M.counts.handSprites + (M.counts.dustVisible ? 1 : 0) + (M.counts.ringVisible ? 1 : 0) + detectorDraws,
+      drawCalls,
+      triangles:
+        (motesVisible ? triangleCount(M.motes.geometry) * M.counts.motes : 0) +
+        (trailsVisible ? triangleCount(M.trails.geometry) * M.counts.trails : 0) + renderables.triangles,
       reducedMotion: M.reduceMotion,
       mechanicalModels: 0,
       externalAssets: 0,
@@ -992,9 +1084,9 @@
     syncFlags(state);
     if (id === NODES.detector) {
       M.detector.sparkUntil = M.elapsed + 1.2;
-      spawnSparkle({ x: detectorSpot().x, y: tableTop() + 0.25, z: detectorSpot().z }, 1.0, 0xffd76a);
+      spawnSparks("gold", { x: detectorSpot().x, y: tableTop() + 0.25, z: detectorSpot().z }, 10, 0xffd76a, 0.3);
     } else if (id === NODES.autoPry || id === NODES.autoUnwrap || id === NODES.autoExport) {
-      spawnSparkle({ x: tableCenter().x, y: tableTop() + 0.35, z: tableCenter().z }, 0.8, 0xa9dcff);
+      spawnSparks("cool", { x: tableCenter().x, y: tableTop() + 0.35, z: tableCenter().z }, 8, 0xa9dcff, 0.26);
     }
     return true;
   }
@@ -1007,19 +1099,7 @@
   const isBuilt = () => M.built;
 
   GW.world.magic = {
-    init,
-    reset,
-    update,
-    getState,
-    isBusy,
-    isInitialized,
-    isBuilt,
-    getInteractables,
-    getDetectorHint,
-    getDetectorState,
-    setAutomation,
-    onNodeBought,
-    setActionTimeScale,
-    NODES,
+    init, reset, update, getState, isBusy, isInitialized, isBuilt,
+    getInteractables, getDetectorHint, getDetectorState, setAutomation, onNodeBought, setActionTimeScale, NODES,
   };
 })();

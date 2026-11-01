@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Golden Wrapper - browser-free scene probe (v0.7.4).
+"""The Golden Wrapper - browser-free scene probe (v0.7.5).
 
 Runs a Node harness that loads the REAL three.js r158 build from
 ``.tmp/vendor/three.inline.js`` plus the REAL ``src/world/materials.js``,
@@ -467,6 +467,7 @@ const LOAD_ORDER = [
   "src/world/scene.js",
   "src/world/magic.js",
   "src/world/pile.js",
+  "src/world/drag.js",
   "src/world/fx.js",
 ];
 for (const relative of LOAD_ORDER) {
@@ -495,6 +496,7 @@ const world = GW.world;
 const MAT = world.materials || null;
 const rig = world.rig || null;
 const magic = world.magic || null;
+const drag = world.drag || null;
 const fx = world.fx || null;
 const materialsPainters = safe(() => (MAT && MAT.painters ? Object.keys(MAT.painters) : []), []);
 const magicSource = readSource("src/world/magic.js");
@@ -566,6 +568,8 @@ function step(frames, dt) {
   const delta = typeof dt === "number" && dt > 0 ? dt : 1 / 60;
   for (let i = 0; i < count; i += 1) {
     if (rig && state && typeof rig.update === "function") safe(() => rig.update(delta, state, []));
+    if (drag && typeof drag.isDragging === "function" && safe(() => drag.isDragging(), false)
+      && typeof drag.update === "function") safe(() => drag.update(delta));
     if (magic && state && typeof magic.update === "function") safe(() => magic.update(delta, state, []));
   }
 }
@@ -712,6 +716,78 @@ function uniqueAxisCounts(positions) {
 function tableBoxRoot(slot) {
   return namedMesh("tableBox" + slot) || namedMesh("tableBoxRoot" + slot) || null;
 }
+/* Camera pose in the same YXZ convention drag.js uses; setView is preferred so
+ * scene.js keeps its own yaw/pitch in sync with the camera. */
+function setCameraPose(x, y, z, yaw, pitch) {
+  const camera = world.camera;
+  if (!camera) return false;
+  camera.position.set(x, y, z);
+  if (typeof world.setView === "function") safe(() => world.setView(yaw, pitch));
+  if (camera.rotation && typeof camera.rotation.set === "function") camera.rotation.set(pitch, yaw, 0);
+  if (typeof camera.updateMatrixWorld === "function") camera.updateMatrixWorld(true);
+  return true;
+}
+function aimCameraAt(point, eye) {
+  const camera = world.camera;
+  if (!camera || !point) return null;
+  const origin = eye || { x: camera.position.x, y: camera.position.y, z: camera.position.z };
+  const dx = Number(point.x) - origin.x;
+  const dy = Number(point.y) - origin.y;
+  const dz = Number(point.z) - origin.z;
+  const flat = Math.hypot(dx, dz) || 1e-6;
+  const yaw = Math.atan2(-dx, -dz);
+  const pitch = Math.atan2(dy, flat);
+  setCameraPose(origin.x, origin.y, origin.z, yaw, pitch);
+  return { x: origin.x, y: origin.y, z: origin.z, yaw, pitch };
+}
+function cameraSpaceToWorld(offset) {
+  const camera = world.camera;
+  if (!camera) return null;
+  const view = safe(() => world.getView(), null);
+  const yaw = view && isNum(view.yaw) ? view.yaw : (camera.rotation ? camera.rotation.y : 0);
+  const pitch = view && isNum(view.pitch) ? view.pitch : (camera.rotation ? camera.rotation.x : 0);
+  const cp = Math.cos(pitch);
+  const sp = Math.sin(pitch);
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  const y1 = offset.y * cp - offset.z * sp;
+  const z1 = offset.y * sp + offset.z * cp;
+  const x1 = offset.x;
+  return {
+    x: camera.position.x + (x1 * cy + z1 * sy),
+    y: camera.position.y + y1,
+    z: camera.position.z + (-x1 * sy + z1 * cy),
+  };
+}
+function vectorDistance(a, b) {
+  if (!a || !b) return Infinity;
+  return Math.hypot(Number(a.x) - Number(b.x), Number(a.y) - Number(b.y), Number(a.z) - Number(b.z));
+}
+function windowTargetFact() {
+  return safe(() => (typeof world.getWindowTarget === "function" ? world.getWindowTarget() : null), null)
+    || safe(() => world.windowTarget || null, null);
+}
+function windowZoneFact() {
+  return safe(() => (typeof world.getWindowZone === "function" ? world.getWindowZone() : null), null)
+    || safe(() => (rig && typeof rig.getWindowZone === "function" ? rig.getWindowZone() : null), null)
+    || safe(() => (rig && typeof rig.getConveyorZone === "function" ? rig.getConveyorZone() : null), null);
+}
+function hatchWorldBox() {
+  const hatch = safe(() => world.hatch || null, null);
+  const opening = safe(() => world.hatchOpening || (hatch && hatch.opening) || null, null);
+  if (!hatch || !opening) return null;
+  return {
+    min: { x: opening.minX, y: opening.minY, z: opening.minZ },
+    max: { x: opening.maxX, y: opening.maxY, z: opening.maxZ },
+  };
+}
+function cameraSpaceCarryTarget() {
+  /* docs/17 §4 frozen hand-carry pose in camera space. */
+  return cameraSpaceToWorld({ x: 0.45, y: -0.42, z: -1.05 });
+}
+function firstInstancedByName(regExp) {
+  return findMeshes((object) => object && object.isInstancedMesh && regExp.test(objectName(object)))[0] || null;
+}
 function materialInfo(material) {
   if (!material) return null;
   const map = material.map || null;
@@ -801,6 +877,29 @@ function instancePositions(mesh, limit) {
     const info = instanceMatrixInfo(mesh, i);
     if (!info || info.hidden) continue;
     list.push(info);
+  }
+  return list;
+}
+/* InstancedMesh matrices are local to the mesh; resolve them to world space so
+ * flight/clip assertions compare against the table/window in world coordinates. */
+function instanceWorldPositions(mesh, limit) {
+  const array = mesh && mesh.instanceMatrix && mesh.instanceMatrix.array;
+  if (!array || !THREE) return [];
+  if (typeof mesh.updateWorldMatrix === "function" && mesh.parent) mesh.updateWorldMatrix(true, false);
+  const count = Math.min(limit === undefined ? Infinity : limit, Math.floor(array.length / 16));
+  const matrix = mesh.matrixWorld;
+  const point = new THREE.Vector3();
+  const list = [];
+  for (let i = 0; i < count; i += 1) {
+    const info = instanceMatrixInfo(mesh, i);
+    if (!info || info.hidden) continue;
+    if (matrix && typeof point.set === "function" && typeof point.applyMatrix4 === "function") {
+      point.set(array[i * 16 + 12], array[i * 16 + 13], array[i * 16 + 14]);
+      point.applyMatrix4(matrix);
+      list.push({ x: point.x, y: point.y, z: point.z });
+    } else {
+      list.push({ x: info.x, y: info.y, z: info.z });
+    }
   }
   return list;
 }
@@ -995,17 +1094,38 @@ function collectEnvironmentFacts() {
     init: typeof (world.init),
     setAnimationScale: typeof (world.setAnimationScale),
     getAnimationScale: typeof (world.getAnimationScale),
+    getWindowTarget: typeof (world.getWindowTarget),
+    getHatchInteractables: typeof (world.getHatchInteractables),
     getConveyorBeltPosition: typeof (world.getConveyorBeltPosition),
     getConveyorPourPosition: typeof (world.getConveyorPourPosition),
   });
+  fact("api.drag", drag ? {
+    begin: typeof drag.begin,
+    update: typeof drag.update,
+    end: typeof drag.end,
+    cancel: typeof drag.cancel,
+    getDropZone: typeof drag.getDropZone,
+    getWindowAim: typeof drag.getWindowAim,
+    getTableAim: typeof drag.getTableAim,
+    getCarriedPosition: typeof drag.getCarriedPosition,
+    beginReturnTo: typeof drag.beginReturnTo,
+    isReturning: typeof drag.isReturning,
+    getState: typeof drag.getState,
+  } : null);
   fact("api.rig", rig ? {
     getRigState: typeof rig.getRigState,
     getPileMeshes: typeof rig.getPileMeshes,
     getHandState: typeof rig.getHandState,
     rattlePanelVisual: typeof rig.rattlePanelVisual,
     pourBox: typeof rig.pourBox,
+    getPourState: typeof rig.getPourState,
     spawnGolden: typeof rig.spawnGolden,
     getGoldenState: typeof rig.getGoldenState,
+    getWindowTarget: typeof rig.getWindowTarget,
+    getWindowZone: typeof rig.getWindowZone,
+    getCrateOpenState: typeof rig.getCrateOpenState,
+    getTrayPourState: typeof rig.getTrayPourState,
+    getTrayEdgeWorldPosition: typeof rig.getTrayEdgeWorldPosition,
     getConveyorBeltPosition: typeof rig.getConveyorBeltPosition,
     getConveyorZone: typeof rig.getConveyorZone,
   } : null);
@@ -1017,6 +1137,7 @@ function collectEnvironmentFacts() {
     getInteractables: typeof magic.getInteractables,
     getDetectorHint: typeof magic.getDetectorHint,
     getDetectorState: typeof magic.getDetectorState,
+    stateKeys: safe(() => Object.keys(magic.getState() || {}), []),
   } : null);
   fact("api.fx", fx ? {
     init: typeof fx.init,
@@ -1049,6 +1170,16 @@ function collectEnvironmentFacts() {
   fact("source.pile.takeTableBox", pileSource.indexOf("takeTableBoxVisual") >= 0);
   fact("source.scene.hatchMask", /hatchMask/.test(sceneSource));
   fact("source.materials.hatchMaskPainter", /hatchMask\s*\(/.test(readSource("src/world/materials.js")));
+  /* docs/17 §3/§5/§6/§7/§8 source markers (v0.7.5 polish). */
+  fact("source.pile.beltRender", /shortBeltBody|conveyorSlats|conveyorGuardRails|conveyorSupports|shortBeltProxy/.test(pileSource));
+  fact("source.pile.windowTarget", /getWindowTarget|east-window|beltRemoved/.test(pileSource));
+  fact("source.pile.openCrateEight", /getCrateOpenState|crateOpenState|rearVisible/.test(pileSource));
+  fact("source.pile.openTopBox", /buildOpenTrayGeometry|contentsBelowLid|openTop/.test(pileSource));
+  fact("source.pile.goldenOutside", /presentation|insideContainer|goldenRevealMs/.test(pileSource));
+  fact("source.magic.noHands", !/buildHands|drawMagicHand|composeHands|M\.hands|handSprites/.test(magicSource));
+  fact("source.magic.carriers", /carrierModel|carrierBoxBody|carrierWrappedChocolate|miniChocolateBox/.test(magicSource));
+  fact("source.scene.windowTarget", /getHatchInteractables|eastWindowPickProxy|beltRemoved/.test(sceneSource));
+  fact("source.drag.handCarry", /CARRY_LIFT_MS|getWindowAim|beginReturnTo/.test(readSource("src/world/drag.js")));
 }
 
 function collectLayoutFacts() {
@@ -1075,8 +1206,17 @@ function collectLayoutFacts() {
   fact("sceneQA.conveyorHatch", qa && qa.conveyorHatch ? qa.conveyorHatch : null);
   const conveyorGroups = findMeshes((object) => /^conveyor/i.test(objectName(object)));
   fact("scene.conveyorObjects", conveyorGroups.map(meshInfo));
-  fact("scene.conveyorDockObjects", conveyorGroups.filter((object) => /dock/i.test(objectName(object))).map(objectName));
-  fact("scene.beltObjects", findMeshes((object) => /belt/i.test(objectName(object))).map(meshInfo));
+  fact("scene.beltObjects", findMeshes((object) => /belt|slat|guardrail|conveyorSupport|shortBelt/i.test(objectName(object))).map(objectName));
+  fact("scene.windowTargets", (safe(() => (typeof world.getHatchInteractables === "function"
+    ? world.getHatchInteractables() : []), []) || []).map((object) => ({
+      name: objectName(object),
+      type: object && object.userData ? object.userData.type : null,
+      kind: object && object.userData ? object.userData.kind : null,
+      id: object && object.userData ? object.userData.id : null,
+    })));
+  fact("rig.windowTarget", safe(() => (rig && rig.getWindowTarget ? rig.getWindowTarget() : null), null));
+  fact("rig.windowZone", safe(() => (rig && rig.getWindowZone ? rig.getWindowZone() : null), null));
+  fact("rig.crateOpenState", safe(() => (rig && rig.getCrateOpenState ? rig.getCrateOpenState() : null), null));
   fact("world.refs.outsideAlley", !!(world.refs && world.refs.outsideAlley));
   fact("world.refs.hatchMask", !!(world.refs && world.refs.hatchMask));
   fact("rig.conveyorZone", safe(() => (rig && rig.getConveyorZone ? rig.getConveyorZone() : null), null));
@@ -1522,7 +1662,7 @@ function collectAudit() {
 }
 
 /* ================================================================== *
- * assertions (post-fix, docs/16 §10)
+ * assertions (post-fix, docs/17 §9)
  * ================================================================== */
 function collectAssertions() {
   group("load", () => {
@@ -1536,6 +1676,17 @@ function collectAssertions() {
       "materials.js real material/texture API loaded");
     ok(Array.isArray(materialsPainters) && materialsPainters.length > 0,
       "procedural material painters are available (Canvas 2D stub works)", { painters: materialsPainters.length });
+    /* docs/17 §3/§4/§5/§7/§8 API surface the v0.7.5 assertions rely on. */
+    ok(!!drag && typeof drag.begin === "function" && typeof drag.getState === "function"
+      && typeof drag.getDropZone === "function" && typeof drag.beginReturnTo === "function"
+      && typeof drag.getWindowAim === "function",
+      "real drag.js hand-carry API loaded (begin/getState/getDropZone/beginReturnTo/getWindowAim)");
+    ok(typeof world.getHatchInteractables === "function" && typeof world.getWindowTarget === "function",
+      "scene exposes the east-window direct pick target API");
+    ok(!!rig && typeof rig.getWindowTarget === "function" && typeof rig.getWindowZone === "function"
+      && typeof rig.getCrateOpenState === "function" && typeof rig.getPourState === "function",
+      "rig exposes v0.7.5 window/crate/pour QA facts");
+    ok(!!magic && typeof magic.getState === "function", "magic exposes its v0.7.5 state facts");
   });
 
   group("materials_wood", () => {
@@ -1552,9 +1703,10 @@ function collectAssertions() {
   viewReset({});
   const openIndex = exposedCrateIndex();
   openCratePersisted(openIndex);
-  step(1);
   const meshes = getPileMeshes();
   const shell = meshes.openShellMesh || null;
+  const earlyShell = instanceMatrixInfo(shell, 0);
+  step(1);
     ok(!!shell, "open-shell InstancedMesh exists");
     const info = meshInfo(shell);
     ok(!!(shell && shell.material && shell.material.map), "open shell material has a texture map (woodCrate, not null)",
@@ -1576,9 +1728,6 @@ function collectAssertions() {
     ok(stats.count === 0 || stats.pureWhite === 0,
       "no pure-white shell vertex colours (outer wood faces are warm off-white)",
       { pureWhite: stats.pureWhite, count: stats.count, samples: stats.samples });
-    ok(stats.count === 0 || stats.innerDark > 0,
-      "open shell has dark inner liner faces (max channel <= 0.25)",
-      { innerDark: stats.innerDark, count: stats.count });
     ok(stats.count === 0 || stats.cutWarm > 0,
       "the open shell cut rim is warm-toned (r > g > b, r > 0.9)",
       { cutWarm: stats.cutWarm, count: stats.count });
@@ -1588,9 +1737,153 @@ function collectAssertions() {
     ok(!!(geometry && geometry.attributes && geometry.attributes.uv),
       "open-shell geometry keeps UVs for the wood texture",
       { hasUV: !!(geometry && geometry.attributes && geometry.attributes.uv) });
+    const shellVertexCount = geometry && geometry.attributes && geometry.attributes.position
+      ? geometry.attributes.position.count : 0;
+    eq(shellVertexCount, 510, "open shell is the 85-quad slatted pried crate (510 vertices)");
+    ok(shellVertexCount > 0 && shellVertexCount % 6 === 0,
+      "open-shell geometry is built from complete quads", { shellVertexCount });
     const rigState = getRigState();
     ok(rigState.openShellInstances === 1, "one open shell instance after opening a crate",
       { openShellInstances: rigState.openShellInstances });
+    const crateState = (Array.isArray(rigState.crateOpenState) ? rigState.crateOpenState[0] : null)
+      || safe(() => { const qa = sceneQA(); return qa && Array.isArray(qa.crateOpenState) ? qa.crateOpenState[0] : null; }, null);
+    ok(!!crateState, "getRigState().crateOpenState exposes the open crate facts", { crateState: !!crateState });
+    if (crateState) {
+      ok(crateState.topOpen === true && crateState.frontOpen === true,
+        "the open crate exposes an open top and front (no blocking lid)", { crateState });
+      ok(crateState.roof === false && crateState.innerLiner === false,
+        "the open shell has no roof and no opaque inner liner",
+        { roof: crateState.roof, innerLiner: crateState.innerLiner });
+      ok(crateState.frontWallAboveSill === false,
+        "no front wall above the low sill blocks the boxes", { crateState });
+      ok(isNum(crateState.sillHeight) && crateState.sillHeight <= 0.12,
+        "the front sill is low (boxes stay readable above it)", { sillHeight: crateState.sillHeight });
+      ok(Array.isArray(crateState.shellOccluders) && crateState.shellOccluderCount === 3
+        && crateState.shellOccluders.indexOf("back") >= 0
+        && crateState.shellOccluders.indexOf("sideLeft") >= 0
+        && crateState.shellOccluders.indexOf("sideRight") >= 0,
+        "shell occluders are only back/sideLeft/sideRight", { shellOccluders: crateState.shellOccluders });
+      const occluderTypes = crateState.occluderTypes || {};
+      ok(Number(occluderTypes.roof || 0) === 0 && Number(occluderTypes.liner || 0) === 0
+        && Number(occluderTypes.front || 0) === 0,
+        "no roof/liner/front crate occluder planes exist", { occluderTypes });
+      approxRange(crateState.settleMs, 250, 400, "open-crate settle duration is 250-400 ms");
+      ok(earlyShell && earlyShell.sx < 0.97,
+        "the open shell pops/settles in (scale start below 1)", { earlyShell });
+      stepFor(0.35);
+      const settledShell = instanceMatrixInfo(shell, 0);
+      ok(settledShell && Math.abs(settledShell.sx - 1) <= 0.02,
+        "the open shell settles to full scale after ~320 ms", { settledShell });
+    }
+  });
+
+  group("crate_readable_boxes", () => {
+    /* docs/17 §5: every opened crate must show EIGHT readable box props with
+     * no shell/liner plane blocking a front sight line. */
+    viewReset({});
+    const openIndex = exposedCrateIndex();
+    openCratePersisted(openIndex);
+    stepFor(0.4);
+    const rigState = getRigState();
+    const crateState = (Array.isArray(rigState.crateOpenState) ? rigState.crateOpenState[0] : null);
+    ok(!!crateState, "crateOpenState is reported for the opened crate");
+    if (!crateState) return;
+    const slots = Array.isArray(crateState.boxSlots) ? crateState.boxSlots : [];
+    eq(slots.length, 8, "the open crate exposes eight box slots");
+    eq(crateState.boxSlotCount, 8, "crateOpenState.boxSlotCount is 8");
+    eq(crateState.visibleBoxes, 8, "all eight open-crate boxes are visible");
+    eq(crateState.readableBoxes, 8, "all eight open-crate boxes are readable");
+    ok(crateState.rearVisible === true, "the rear row is visible from the player side (rearVisible)");
+    ok(crateState.rearRowRaised === true && crateState.staggered === true,
+      "the rear row is raised/staggered for readability");
+    ok(crateState.boxesOverlap === false, "no two open-crate boxes exactly overlap");
+    ok(crateState.topOpen === true && crateState.roof === false && crateState.innerLiner === false,
+      "the eight boxes have an open top and no liner/roof sight-line blocker");
+    ok(isNum(crateState.settleMs) && crateState.settleMs >= 250 && crateState.settleMs <= 400,
+      "the open settle/lift lasts 250-400 ms", { settleMs: crateState.settleMs });
+    let presentCount = 0;
+    let flagged = 0;
+    let overlapPairs = 0;
+    const rows = { front: 0, rear: 0 };
+    for (let i = 0; i < slots.length; i += 1) {
+      const slot = slots[i] || {};
+      if (slot.boxIndex !== i) flagged += 1;
+      if (slot.present === true) presentCount += 1;
+      if (slot.frontFaceVisible !== true || slot.lidFaceVisible !== true || slot.occluded !== false) flagged += 1;
+      if (!isNum(slot.scale) || slot.scale < 0.3 || slot.scale > 0.5) flagged += 1;
+      if (slot.row === "front" || slot.row === "rear") rows[slot.row] += 1;
+      else flagged += 1;
+      for (let j = i + 1; j < slots.length; j += 1) {
+        const other = slots[j] || {};
+        const distance = Math.hypot(Number(slot.x) - Number(other.x), Number(slot.y) - Number(other.y),
+          Number(slot.z) - Number(other.z));
+        if (distance < 0.02) overlapPairs += 1;
+      }
+    }
+    eq(presentCount, 8, "all eight box props are present in the crate");
+    eq(flagged, 0, "every box slot reports front/lid faces visible, unoccluded and plausibly scaled");
+    eq(rows.front, 4, "four front-row boxes");
+    eq(rows.rear, 4, "four rear-row boxes");
+    eq(overlapPairs, 0, "no two open-crate box centres are coplanar/overlapping (min distance > 0.02 m)");
+    const openBoxes = namedMesh("openCrateBoxes");
+    ok(!!openBoxes && !!openBoxes.isInstancedMesh, "openCrateBoxes InstancedMesh exists");
+    if (openBoxes) {
+      eq(openBoxes.count, 8, "openCrateBoxes draws exactly eight box props for one open crate");
+      eq(openBoxes.instanceMatrix ? openBoxes.instanceMatrix.count : 0, 400,
+        "openCrateBoxes capacity stays 400 (50 crates x 8)");
+      const boxGeometry = geometrySize(openBoxes.geometry);
+      ok(!!boxGeometry && boxGeometry.x >= 0.18 && boxGeometry.x <= 0.3
+        && boxGeometry.y >= 0.3 && boxGeometry.y <= 0.45
+        && boxGeometry.z >= 0.5 && boxGeometry.z <= 0.66,
+        "the open-crate prop geometry is a readable chocolate-box model", { boxGeometry });
+      const displayInstance = instanceMatrixInfo(openBoxes, 0);
+      ok(!!displayInstance && displayInstance.sx >= 0.30 && displayInstance.sx <= 0.50,
+        "open-crate props are displayed at the plausible 0.40 inset scale", { displayInstance });
+      /* Independent real-three raycast: from a normal player-side viewpoint each
+       * of the eight props must be the FIRST hit (not the shell/liner/roof). */
+      if (sceneReady && world.scene) {
+        world.scene.updateMatrixWorld(true);
+        const shell = namedMesh("openCrateShells");
+        const eye = new THREE.Vector3(crateState.x + 1.9, crateState.y + 1.05, crateState.z + 0.55);
+        const raycaster = new THREE.Raycaster();
+        const target = new THREE.Vector3();
+        const direction = new THREE.Vector3();
+        let firstHitBoxes = 0;
+        const misses = [];
+        for (const slot of slots) {
+          target.set(slot.x, slot.y, slot.z);
+          direction.copy(target).sub(eye).normalize();
+          raycaster.set(eye, direction);
+          const objects = shell ? [openBoxes, shell] : [openBoxes];
+          const hits = raycaster.intersectObjects(objects, false);
+          const first = hits.length ? hits[0] : null;
+          if (first && first.object === openBoxes && Number(first.instanceId) >= 0
+            && Number(first.instanceId) < 8) {
+            firstHitBoxes += 1;
+          } else {
+            misses.push({ boxIndex: slot.boxIndex, first: first ? objectName(first.object) : null,
+              distance: first ? round3(first.distance) : null });
+          }
+        }
+        eq(firstHitBoxes, 8, "a front ray reaches every open-crate box centre (8/8 first-hit boxes)",
+          { misses });
+      }
+      /* The flight-to-hand uses the FULL-SIZE box model, not the inset prop. */
+      const takeIndex = openIndex;
+      safe(() => rig.takeBoxVisual(takeIndex, 0));
+      step(1, 0.1);
+      const flying = findMeshes((object) => /^takenCrateBox/.test(objectName(object))
+        && object.visible === true);
+      ok(flying.length >= 1, "taking a crate box starts a full-size box flight to the hand",
+        { names: flying.map(objectName) });
+      if (flying.length) {
+        const flyingSize = geometrySize(flying[0].geometry);
+        ok(!!flyingSize && Math.abs(flyingSize.x - 0.222) <= 0.03
+          && Math.abs(flyingSize.y - 0.35) <= 0.03 && Math.abs(flyingSize.z - 0.572) <= 0.03,
+          "the crate-box flight uses the full-size chocolate-box model (0.222x0.35x0.572)",
+          { flyingSize });
+      }
+    }
   });
 
   group("crate_label_flush", () => {
@@ -1797,6 +2090,34 @@ function collectAssertions() {
       && !(contentsMaterialInfo.mapImage && contentsMaterialInfo.mapImage.width === 256));
     ok(wrappedContents, "box contents use the wrappedChocolate material (name/map, not chocolate)",
       { material: contentsMaterialInfo });
+    const qaBox = (getRigState().tableBoxes || [])[0] || null;
+    ok(!!qaBox, "getRigState().tableBoxes exposes the open-top table box facts ");
+    if (qaBox) {
+      eq(qaBox.openTop, true, "table box body is a real open-top tray");
+      eq(qaBox.hasRoof, false, "table box body has no roof / lid-plane face");
+      ok(qaBox.contentsBelowLid === true, "closed contents stay below the lid underside");
+      ok(isNum(qaBox.contentsTopY) && isNum(qaBox.lidUndersideY)
+        && qaBox.contentsTopY <= qaBox.lidUndersideY - 0.003,
+        "the contents top layer sits at least 3 mm below the lid underside",
+        { contentsTopY: qaBox.contentsTopY, lidUndersideY: qaBox.lidUndersideY });
+      approx(qaBox.lidUndersideY, 0.35, 0.01, "lid underside height is BOX.h (0.35)");
+      const floor = qaBox.floor || {};
+      approx(floor.thickness, 0.02, 0.005, "open-top tray floor is 0.02 m thick");
+      approx(floor.walls, 0.016, 0.005, "open-top tray walls are 0.016 m thick");
+      eq(qaBox.floating, false, "table box sits on the table (floating:false)");
+      eq(qaBox.contentsCap, 60, "table box contents cap is 60");
+      ok(Array.isArray(qaBox.contentGrid) && qaBox.contentGrid.join(",") === "3,2,10",
+        "contents use the frozen 3x2x10 grid", { contentGrid: qaBox.contentGrid });
+      ok(isNum(qaBox.lidOpenDeg) && Math.abs(qaBox.lidOpenDeg) <= 1,
+        "closed lid is shut (lidOpenDeg ~ 0)", { lidOpenDeg: qaBox.lidOpenDeg });
+      ok(qaBox.linerVisible === true, "inner liner tray is kept inside the open-top body");
+    }
+    const bodyVertexCount = body && body.geometry && body.geometry.attributes
+      && body.geometry.attributes.position ? body.geometry.attributes.position.count : 0;
+    ok(bodyVertexCount > 0 && bodyVertexCount % 6 === 0,
+      "body geometry is built from complete quads (open-top tray, no lid-plane face)",
+      { bodyVertexCount, quads: bodyVertexCount / 6 });
+    approxRange(bodyVertexCount / 6, 20, 40, "body geometry is the open-top tray quad count");
   });
 
   group("chocolate_box_pour", () => {
@@ -1819,8 +2140,25 @@ function collectAssertions() {
     let positionDrift = 0;
     const startPosition = body ? cloneVector(body.position) : null;
     const frames = [];
+    let bestPour = null;
+    let firstLaunch = null;
+    let activeMinY = Infinity;
     for (let i = 0; i < Math.ceil(2.2 / dt); i += 1) {
       step(1, dt);
+      const pourNow = safe(() => (rig && typeof rig.getPourState === "function" ? rig.getPourState(0) : null), null);
+      if (pourNow && pourNow.pouring) {
+        if (!bestPour || (pourNow.launchStartsCount || 0) > (bestPour.launchStartsCount || 0)) bestPour = pourNow;
+        if (!firstLaunch && (pourNow.launched || 0) > 0) {
+          firstLaunch = {
+            at: round3((i + 1) * dt),
+            lidOpen: round3(pourNow.lidOpen || 0),
+            tilt: round3(pourNow.tilt || 0),
+            launched: pourNow.launched,
+          };
+        }
+      }
+      const activePieces = instanceWorldPositions(contents, 60);
+      for (const piece of activePieces) if (isNum(piece.y)) activeMinY = Math.min(activeMinY, piece.y);
       if (i === 1) {
         contentsAtStart = contents ? { visible: contents.visible, count: contents.count } : null;
         const positions = instancePositions(contents, 60);
@@ -1859,6 +2197,70 @@ function collectAssertions() {
       "the pour only rotates the body pivot (no world-space slide)", { positionDrift: round3(positionDrift) });
     const stillPouring = safe(() => rig.isSlotPouring(0), false);
     ok(stillPouring === false, "the 1.4 s pour animation completes", { frames: frames.length });
+    /* docs/17 §6: lid opens first, every piece launches from its actual interior
+     * position transformed by the body pivot, never from the box centre, and
+     * nothing passes below the table. */
+    ok(!!bestPour, "getPourState(0) exposes the launchStarts pour internals");
+    const starts = bestPour && Array.isArray(bestPour.launchStarts) ? bestPour.launchStarts : [];
+    eq(starts.length, 60, "all 60 pour pieces record their actual launch start");
+    eq(bestPour && bestPour.launchStartsCount, 60, "launchStartsCount reaches 60");
+    eq(bestPour && bestPour.launched, 60, "all 60 pieces were launched before the pour ended");
+    ok(!!firstLaunch, "the pour records the first launched piece");
+    if (firstLaunch) {
+      ok(firstLaunch.lidOpen > 0.15, "the lid is already opening when the first piece launches",
+        { firstLaunch });
+      ok(firstLaunch.tilt <= 0.6, "the first piece launches before the body reaches full tip",
+        { firstLaunch });
+    }
+    const qaPourBox = (getRigState().tableBoxes || [])[0] || null;
+    const lidUnderside = qaPourBox && isNum(qaPourBox.lidUndersideY) ? qaPourBox.lidUndersideY : 0.35;
+    const bodyWalls = qaPourBox && qaPourBox.floor && isNum(qaPourBox.floor.walls) ? qaPourBox.floor.walls : 0.016;
+    const floorThickness = qaPourBox && qaPourBox.floor && isNum(qaPourBox.floor.thickness) ? qaPourBox.floor.thickness : 0.02;
+    const boxD = 0.222;
+    const boxW = 0.572;
+    const wrapW = 0.182;
+    const wrapD = 0.097;
+    const wrapH = 0.034;
+    const slot0 = tableSlots()[0];
+    let startsInside = 0;
+    let centreStarts = 0;
+    let transformedStarts = 0;
+    const badStarts = [];
+    for (const entry of starts) {
+      const local = entry && entry.local ? entry.local : null;
+      const worldPoint = entry && entry.world ? entry.world : null;
+      if (!local || !worldPoint) continue;
+      const xHalf = boxW / 2 - bodyWalls - wrapW / 2;
+      const zHalf = boxD / 2 - bodyWalls - wrapD / 2;
+      /* The content grid uses a 0.004 m inset slack of its own (pile.js
+       * BOX_CONTENT_X/Z): allow that same 4 mm rather than a tighter epsilon. */
+      const insideX = Math.abs(Number(local.x)) <= xHalf + 0.004 + 1e-6;
+      const insideZ = Math.abs(Number(local.z) - boxD / 2) <= zHalf + 0.004 + 1e-6;
+      const aboveFloor = Number(local.y) - wrapH / 2 >= floorThickness - 0.002;
+      const belowLid = Number(local.y) + wrapH / 2 <= lidUnderside - 0.003;
+      if (insideX && insideZ && aboveFloor && belowLid) startsInside += 1;
+      else if (badStarts.length < 6) badStarts.push({ bit: entry.bit, local, insideX, insideZ, aboveFloor, belowLid });
+      if (Math.hypot(Number(local.x), Number(local.z) - boxD / 2) > 0.03) centreStarts += 1;
+      const tilt = isNum(entry.tilt) ? Number(entry.tilt) : 0;
+      const hinge = { x: slot0.x, y: tableTopY(), z: slot0.z - boxD / 2 };
+      const rotatedY = Number(local.y) * Math.cos(tilt) - Number(local.z) * Math.sin(tilt);
+      const rotatedZ = Number(local.y) * Math.sin(tilt) + Number(local.z) * Math.cos(tilt);
+      const matches = Math.abs(Number(worldPoint.x) - (hinge.x + Number(local.x))) <= 0.003
+        && Math.abs(Number(worldPoint.y) - (hinge.y + rotatedY)) <= 0.003
+        && Math.abs(Number(worldPoint.z) - (hinge.z + rotatedZ)) <= 0.003
+        && Number(worldPoint.y) >= tableTopY() - 0.002;
+      if (matches) transformedStarts += 1;
+      else if (badStarts.length < 6) badStarts.push({ bit: entry.bit, world: worldPoint, tilt, hinge });
+    }
+    ok(startsInside === 60, "every pour piece starts inside the open-top body walls and below the lid",
+      { startsInside, badStarts, firstStarts: starts.slice(0, 3) });
+    eq(centreStarts, 60, "no pour piece starts at the box centre");
+    ok(transformedStarts === 60,
+      "every launch start is the body-pivot transform of the interior rest position (never below table)",
+      { transformedStarts, badStarts });
+    ok(activeMinY >= tableTopY() - 0.002,
+      "no in-flight pour piece passes below the table top",
+      { activeMinY: isNum(activeMinY) ? round3(activeMinY) : null, tableTop: tableTopY() });
     const fadeAtEnd = safe(() => {
       const rigState = getRigState();
       return Array.isArray(rigState.emptyBoxFade) ? rigState.emptyBoxFade[0] : null;
@@ -1936,6 +2338,89 @@ function collectAssertions() {
     ok(!!tableBoxState, "getRigState().tableBoxes[slot] reports the box slot state", { tableBoxState });
   });
 
+  group("auto_unwrap_box", () => {
+    /* docs/17 §6: the automation stage-2 box sits ON the table (no +0.13 float),
+     * lid open >40 deg, contents = data.table[slot].chocolates and reduce one
+     * visible piece per automation tick; the 0.5 s fade only starts when empty. */
+    const buildAutoState = (chocolates) => {
+      state = newState({
+        challenge: 2,
+        nodes: ["t1-tray", "t2-auto-pry", "t2-auto-unwrap"],
+        tray: { x: 3.35, z: 0.45, chocolates: 0 },
+        table: [{ chocolates, auto: true, open: false }, null, null, null, null],
+      });
+      if (!state) return false;
+      state.auto = {
+        stage1Acc: 0, unwrapAcc: 0, exportAcc: 0,
+        job: { stage: 2, slot: 0 }, lastReason: "", completedBoxes: 0,
+      };
+      if (rig) { safe(() => rig.reset(state)); step(1); }
+      return true;
+    };
+    ok(buildAutoState(60), "auto-unwrap table-box scenario seeds");
+    let qaBox = (getRigState().tableBoxes || [])[0] || null;
+    ok(!!qaBox, "the auto-unwrap box is reported in getRigState().tableBoxes");
+    if (qaBox) {
+      eq(qaBox.mode, "auto", "the automation stage-2 box reports auto mode");
+      eq(qaBox.openTop, true, "the auto-unwrap box is the open-top tray");
+      eq(qaBox.hasRoof, false, "the auto-unwrap box has no roof");
+      eq(qaBox.floating, false, "the auto-unwrap box does not float above the table");
+      const autoRoot = qaBox.root || null;
+      ok(!!autoRoot && Math.abs(Number(autoRoot.y) - tableTopY()) <= 0.01,
+        "auto-unwrap box root stays on the table top (no +0.13 float)",
+        { root: autoRoot, tableTop: tableTopY() });
+      ok(isNum(qaBox.lidOpenDeg) && qaBox.lidOpenDeg > 40,
+        "the auto-unwrap lid is open more than 40 degrees", { lidOpenDeg: qaBox.lidOpenDeg });
+      eq(qaBox.chocolates, 60, "the auto-unwrap box reads 60 chocolates from data");
+      eq(qaBox.contents, 60, "the auto-unwrap contents mesh matches data (60)");
+      ok(qaBox.contentsVisible === true, "auto-unwrap contents are visible", { qaBox });
+      ok(!(qaBox.emptyFade && qaBox.emptyFade.active === true),
+        "no empty-box fade starts while contents remain");
+    }
+    const tickResults = [];
+    let previous = 60;
+    for (let tick = 0; tick < 3; tick += 1) {
+      const result = safe(() => (core.autoUnwrapPiece ? core.autoUnwrapPiece(state, 0) : null), null);
+      step(2, 0.38);
+      qaBox = (getRigState().tableBoxes || [])[0] || null;
+      const contents = qaBox ? qaBox.contents : null;
+      const data = qaBox ? qaBox.chocolates : null;
+      tickResults.push({
+        tick,
+        ok: !!(result && result.ok !== false),
+        data, contents,
+        visible: qaBox ? qaBox.contentsVisible : null,
+        fadeActive: !!(qaBox && qaBox.emptyFade && qaBox.emptyFade.active),
+        reduced: isNum(contents) && isNum(previous) && contents === previous - 1,
+      });
+      previous = contents;
+    }
+    eq(tickResults.filter((entry) => entry.ok).length, 3, "three auto-unwrap core ticks succeed",
+      { tickResults });
+    eq(tickResults.filter((entry) => entry.reduced).length, 3,
+      "the visible auto-unwrap contents drop exactly one piece per tick", { tickResults });
+    ok(tickResults.every((entry) => entry.contents === entry.data),
+      "the visible contents count always matches data.table[slot].chocolates", { tickResults });
+    ok(tickResults.every((entry) => entry.visible === true),
+      "the auto-unwrap box contents stay visible while unwrapping", { tickResults });
+    ok(tickResults.every((entry) => entry.fadeActive === false),
+      "the empty-box fade never starts while the box still has chocolates", { tickResults });
+
+    /* Empty box -> the 0.5 s fade starts only then. */
+    ok(buildAutoState(1), "single-chocolate auto-unwrap box seeds");
+    safe(() => core.autoUnwrapPiece(state, 0));
+    step(2, 0.2);
+    qaBox = (getRigState().tableBoxes || [])[0] || null;
+    ok(!!qaBox && qaBox.chocolates === 0 && qaBox.contents === 0,
+      "the last auto-unwrapped chocolate leaves the box empty", { qaBox });
+    ok(!!qaBox && qaBox.emptyFade && qaBox.emptyFade.active === true,
+      "the empty-box fade starts after the last piece", { fade: qaBox && qaBox.emptyFade });
+    stepFor(0.6);
+    qaBox = (getRigState().tableBoxes || [])[0] || null;
+    ok(!!qaBox && qaBox.emptyFade && qaBox.emptyFade.removed === true,
+      "the empty auto-unwrap box is removed after the 0.5 s fade", { fade: qaBox && qaBox.emptyFade });
+  });
+
   group("layout_7_4", () => {
     const qa = sceneQA();
     ok(!!qa, "scene.getSceneQA() available", { sceneInitError });
@@ -1969,66 +2454,326 @@ function collectAssertions() {
     ok(!!(world.colliders && world.colliders.length), "table colliders exist");
   });
 
-  group("short_belt_layout", () => {
+  group("window_target", () => {
+    /* docs/17 §3: the belt is gone; the east iron window is the direct pick
+     * target (frozen internal type "conveyor", kind "window", id "east-window"). */
     const qa = sceneQA() || {};
-    const qaConveyor = qa.conveyor || {};
-    const belt = qaConveyor.belt || {};
-    approx(belt.minX, 6.3, 1e-6, "short belt minX 6.3");
-    approx(belt.maxX, 7.5, 1e-6, "short belt maxX 7.5");
-    approx(belt.width, 0.56, 1e-6, "short belt width 0.56");
-    approx(belt.topY, 0.98, 1e-6, "short belt topY 0.98");
-    approx(belt.z, 0.6, 1e-6, "short belt centre z 0.60");
-    const beltPoint = safe(() => (rig && rig.getConveyorBeltPosition ? rig.getConveyorBeltPosition() : null), null);
-    ok(!!beltPoint, "rig.getConveyorBeltPosition() available", { beltPoint });
-    approx(beltPoint && beltPoint.x, 6.9, 1e-6, "belt position x 6.9");
-    approx(beltPoint && beltPoint.z, 0.6, 1e-6, "belt position z 0.6");
-    approx(beltPoint && beltPoint.y, 0.98, 1e-6, "belt position topY 0.98");
-    const pour = safe(() => (rig && rig.getConveyorPourPosition ? rig.getConveyorPourPosition() : null), null);
-    approx(pour && pour.x, 6.9, 1e-6, "conveyor pour x 6.9");
-    approx(pour && pour.z, 0.6, 1e-6, "conveyor pour z 0.6");
-    approx(pour && pour.y, 0.98, 1e-6, "conveyor pour y 0.98");
-    const zone = safe(() => (rig && rig.getConveyorZone ? rig.getConveyorZone() : null), null);
-    approx(zone && zone.minX, 6.3, 1e-6, "conveyor zone minX 6.3");
-    approx(zone && zone.maxX, 7.5, 1e-6, "conveyor zone maxX 7.5");
-    approx(zone && zone.minZ, 0.32, 1e-6, "conveyor zone minZ 0.32");
-    approx(zone && zone.maxZ, 0.88, 1e-6, "conveyor zone maxZ 0.88");
-    if (zone) {
-      approx(zone.width, 0.56, 1e-6, "conveyor zone width 0.56");
-      approx(zone.z, 0.6, 1e-6, "conveyor zone z 0.6");
-      approx(zone.topY, 0.98, 1e-6, "conveyor zone topY 0.98");
+    const qaHatch = qa.conveyorHatch || {};
+    const hatchMeta = safe(() => world.hatch || null, null);
+    const target = windowTargetFact();
+    const rigTarget = safe(() => (rig && typeof rig.getWindowTarget === "function" ? rig.getWindowTarget() : null), null);
+    const zone = windowZoneFact();
+    ok(!!target, "GW.world window target facts are exposed (world.windowTarget/getWindowTarget)", { target });
+    eq(target && target.type, "conveyor", "window target keeps the tolerant internal type 'conveyor'");
+    eq(target && target.kind, "window", "window target kind is 'window'");
+    eq(target && target.id, "east-window", "window target id is 'east-window'");
+    approx(target && target.x, 7.49, 1e-6, "east window x 7.49");
+    approx(target && target.y, 1.45, 1e-6, "east window y 1.45");
+    approx(target && target.z, 0.6, 1e-6, "east window z 0.60");
+    approx(target && target.width, 1.2, 1e-6, "east window opening width 1.2");
+    approx(target && target.height, 0.95, 1e-6, "east window opening height 0.95");
+    ok(!!rigTarget, "rig.getWindowTarget() is exposed", { rigTarget });
+    ok(!!(rigTarget && rigTarget.beltRemoved === true), "rig window target reports beltRemoved:true");
+    ok(!!(rigTarget && rigTarget.belt === null), "rig window target has belt:null (no belt target)");
+    ok(!!(rigTarget && rigTarget.proxy === null), "rig adds no opening proxy of its own (scene owns it)");
+    ok(!!(rigTarget && rigTarget.sceneOwned === true), "window opening proxy is scene-owned");
+    eq(rigTarget && rigTarget.sceneProxyName, "eastWindowPickProxy",
+      "scene-owned opening proxy is named eastWindowPickProxy");
+    const rigMouth = (rigTarget && rigTarget.mouth) || safe(() => world.getWindowMouthPosition(), null);
+    approx(rigMouth && rigMouth.x, 7.21, 1e-6, "window mouth pour x 7.21");
+    approx(rigMouth && rigMouth.y, 1.35, 1e-6, "window mouth pour y 1.35");
+    approx(rigMouth && rigMouth.z, 0.6, 1e-6, "window mouth pour z 0.60");
+    const mouth = (target && target.pour) || rigMouth;
+    const rigOpening = rigTarget && rigTarget.opening ? rigTarget.opening : null;
+    approx(rigOpening && rigOpening.minX, 7.39, 1e-6, "rig window pick-opening minX 7.39");
+    approx(rigOpening && rigOpening.maxX, 7.57, 1e-6, "rig window pick-opening maxX 7.57");
+    approx(rigOpening && rigOpening.minZ, 0.0, 1e-6, "rig window pick-opening minZ 0.0");
+    approx(rigOpening && rigOpening.maxZ, 1.2, 1e-6, "rig window pick-opening maxZ 1.2");
+    approx(rigOpening && rigOpening.minY, 0.975, 1e-6, "rig window pick-opening minY 0.975");
+    approx(rigOpening && rigOpening.maxY, 1.925, 1e-6, "rig window pick-opening maxY 1.925");
+    const wallOpening = (target && target.opening) || (hatchMeta && hatchMeta.opening) || null;
+    approx(wallOpening && wallOpening.minX, 7.42, 1e-6, "scene wall opening minX 7.42");
+    approx(wallOpening && wallOpening.maxX, 7.5, 1e-6, "scene wall opening maxX 7.5");
+    approx(wallOpening && wallOpening.minZ, 0.0, 1e-6, "scene wall opening minZ 0.0");
+    approx(wallOpening && wallOpening.maxZ, 1.2, 1e-6, "scene wall opening maxZ 1.2");
+
+    /* -- no belt renders / collides / picks ---------------------------------- */
+    const beltNamePattern = /belt|slat|guardrail|conveyorSupport|dockplate|conveyorRoller|shortBelt/i;
+    const beltNamed = findMeshes((object) => beltNamePattern.test(objectName(object)));
+    ok(beltNamed.length === 0, "no belt/slat/guardrail/support/dock/roller meshes exist",
+      { names: beltNamed.map(objectName) });
+    const conveyorGroup = findMeshes((object) => /^conveyor$/i.test(objectName(object)))[0] || null;
+    ok(!!conveyorGroup, "rig still exposes one 'conveyor' group holding the window leaf");
+    const conveyorChildren = conveyorGroup ? childrenOf(conveyorGroup).map(objectName) : [];
+    ok(conveyorChildren.length <= 2, "the conveyor group holds only the window leaf/sill (no belt beads)",
+      { children: conveyorChildren });
+    ok(conveyorChildren.indexOf("eastWindowDoor") >= 0,
+      "the animated east window door leaf is the rig window target", { children: conveyorChildren });
+    ok(!beltNamed.some((object) => /belt/i.test(objectName(object))),
+      "no object name in the scene graph mentions a belt");
+    const beltColliders = safe(() => (Array.isArray(world.colliders) ? world.colliders : [])
+      .filter((entry) => entry && entry.kind === "belt"), []);
+    ok(beltColliders.length === 0, "no belt walk collider exists", { beltColliders });
+    const qaBelt = qa.colliders && isNum(qa.colliders.belt) ? qa.colliders.belt : 0;
+    eq(qaBelt, 0, "scene QA reports zero belt colliders");
+    const legacyBelt = safe(() => (rig && rig.getConveyorBeltPosition ? rig.getConveyorBeltPosition() : null), null);
+    ok(!!legacyBelt, "legacy getConveyorBeltPosition is still callable (data-only window position)");
+    if (legacyBelt) {
+      approxRange(legacyBelt.x, 7.15, 7.45, "legacy belt-position x is a window-side coordinate");
+      approxRange(legacyBelt.y, 1.4, 1.5, "legacy belt-position y is the window centre height");
+      approx(legacyBelt.z, 0.6, 0.01, "legacy belt-position z is the window centre");
     }
-    const conveyorGroup = findMeshes((object) => /^conveyor$/i.test(objectName(object)));
-    ok(conveyorGroup.length >= 1, "a short-belt 'conveyor' group exists in the scene graph",
-      { names: findMeshes((object) => /^conveyor/i.test(objectName(object))).map(objectName) });
-    const dockObjects = findMeshes((object) => /conveyorDock|dockplate|dockPlate|conveyorRoller/i.test(objectName(object)));
-    ok(dockObjects.length === 0, "no old dock plate / rollers / long belt meshes", { names: dockObjects.map(objectName) });
-    const beltMeshes = findMeshes((object) => /belt/i.test(objectName(object)));
-    ok(beltMeshes.length >= 1, "short belt body/slats meshes exist", { names: beltMeshes.map(objectName) });
-    const guards = findMeshes((object) => /guard|rail|leg/i.test(objectName(object)));
-    ok(guards.length >= 1, "short belt has guardrails/legs", { names: guards.slice(0, 8).map(objectName) });
-    const interactables = getInteractables();
-    ok(interactables.some((object) => object && object.userData && object.userData.type === "conveyor"),
-      "short belt exposes a conveyor raycast proxy");
-    const conveyor = (TUNING.layout && TUNING.layout.conveyor) || {};
-    ok(!("x" in conveyor) && !("z" in conveyor) && !("dock" in conveyor),
-      "layout.conveyor no longer has the old dock x/z/dock keys", { conveyor });
-    ok(!!(conveyor.belt && isNum(conveyor.belt.minX) && conveyor.belt.minX === 6.3),
-      "tuning layout.conveyor.belt is the short belt", { belt: conveyor.belt });
-    ok(!!(conveyor.pour && isNum(conveyor.pour.x)), "tuning layout.conveyor.pour is defined", { pour: conveyor.pour });
+    const stations = safe(() => world.stations || null, null);
+    const legacyStation = stations && stations.conveyor ? stations.conveyor : null;
+    ok(!!legacyStation && legacyStation.dataOnly === true,
+      "legacy conveyor station is marked dataOnly (nothing renders/collides)", { legacyStation });
+    const legacyZones = safe(() => world.zones || null, null);
+    ok(!(legacyZones && legacyZones.conveyor && legacyZones.conveyor.rendered === true),
+      "legacy conveyor zone is not reported as rendered");
+
+    /* -- direct east-window pick targets ------------------------------------- */
+    const rigInteractables = getInteractables() || [];
+    const rigWindowTargets = rigInteractables.filter((object) => object && object.userData
+      && object.userData.type === "conveyor" && object.userData.kind === "window"
+      && object.userData.id === "east-window");
+    eq(rigWindowTargets.length, 1, "rig contributes exactly ONE east-window target (door leaf)",
+      { names: rigWindowTargets.map(objectName) });
+    eq(objectName(rigWindowTargets[0]), "eastWindowDoor", "rig window target is eastWindowDoor");
+    ok(!rigInteractables.some((object) => object && object !== (rigWindowTargets[0] || null)
+      && object.userData && object.userData.type === "conveyor"), "rig has no duplicate conveyor proxy");
+    const sceneTargets = safe(() => (typeof world.getHatchInteractables === "function"
+      ? world.getHatchInteractables() : []), []) || [];
+    ok(sceneTargets.length >= 1, "scene getHatchInteractables() lists the east-window raycast targets",
+      { count: sceneTargets.length });
+    const sceneMarked = sceneTargets.filter((object) => object && object.userData
+      && object.userData.type === "conveyor" && object.userData.kind === "window"
+      && object.userData.id === "east-window");
+    eq(sceneMarked.length, sceneTargets.length,
+      "every scene hatch target carries type 'conveyor'/kind 'window'/id 'east-window'");
+    const proxy = sceneTargets.filter((object) => /eastWindowPickProxy/i.test(objectName(object)))[0] || null;
+    ok(!!proxy, "scene owns the padded eastWindowPickProxy opening target",
+      { names: sceneTargets.map(objectName) });
+    if (proxy) {
+      const proxySize = geometrySize(proxy.geometry);
+      ok(!!proxySize, "opening proxy has a measurable geometry", { proxySize });
+      if (proxySize) {
+        approx(proxySize.x, 0.3, 1e-6, "opening proxy has 0.30 m padded depth toward the room");
+        approx(proxySize.y, 0.95, 1e-6, "opening proxy height covers the 0.95 m hatch opening");
+        approx(proxySize.z, 1.2, 1e-6, "opening proxy width covers the 1.2 m hatch opening");
+      }
+      const proxyPosition = cloneVector(proxy.position);
+      approxRange(proxyPosition && proxyPosition.x, 7.3, 7.4, "opening proxy x is the window mouth side");
+      approxRange(proxyPosition && proxyPosition.y, 1.42, 1.48, "opening proxy y is the opening centre");
+      approxRange(proxyPosition && proxyPosition.z, 0.55, 0.65, "opening proxy z is the opening centre");
+      ok(!!(proxy.userData && proxy.userData.coversOpening === true),
+        "opening proxy reports coversOpening:true");
+      const padded = proxy.userData && proxy.userData.padded ? proxy.userData.padded : null;
+      ok(!!padded && isNum(padded.padding) && Math.abs(padded.padding) <= 1e-9,
+        "opening proxy carries zero padding", { padded });
+      ok(!!padded && isNum(padded.depth) && Math.abs(padded.depth - 0.3) <= 1e-6,
+        "opening proxy padded depth is 0.30 m", { padded });
+      ok(proxy.visible === false, "opening proxy is an invisible pick target");
+      const proxyMeta = target && target.proxy ? target.proxy : null;
+      ok(!!proxyMeta && proxyMeta.coversOpening === true && isNum(proxyMeta.depth)
+        && Math.abs(proxyMeta.depth - 0.3) <= 1e-6,
+        "scene window metadata describes the padded opening proxy", { proxyMeta });
+    }
+    const windowNames = rigWindowTargets.concat(sceneTargets).map(objectName).filter(Boolean);
+    ok(new Set(windowNames).size === windowNames.length,
+      "no duplicate window target names between rig and scene", { windowNames });
+    const frameTargets = sceneTargets.filter((object) => /frame|housing/i.test(objectName(object)));
+    ok(frameTargets.length >= 1,
+      "the real iron frame/housing are part of the raycast target list",
+      { names: frameTargets.map(objectName) });
+    ok(!sceneTargets.some((object) => /hatchMask/i.test(objectName(object))),
+      "the black hatch mask stays non-pickable");
+
+    /* -- legacy window aliases resolve to the window (never a belt) ---------- */
+    const pourPoint = safe(() => (rig && rig.getConveyorPourPosition ? rig.getConveyorPourPosition() : null), null);
+    ok(!!pourPoint && !!mouth && vectorDistance(
+      { x: pourPoint.x, y: pourPoint.y || 0, z: pourPoint.z },
+      { x: mouth.x, y: mouth.y, z: mouth.z }) <= 1e-6,
+      "legacy getConveyorPourPosition equals the window mouth", { pourPoint, mouth });
+    ok(!!zone, "window zone facts are exposed", { zone });
+    if (zone) {
+      approx(zone.minX, 7.39, 1e-6, "window zone minX 7.39");
+      approx(zone.maxX, 7.57, 1e-6, "window zone maxX 7.57");
+      approx(zone.minZ, 0.0, 1e-6, "window zone minZ 0.0");
+      approx(zone.maxZ, 1.2, 1e-6, "window zone maxZ 1.2");
+      ok(zone.belt === null || zone.belt === undefined, "window zone has no belt object");
+      ok(!!(zone.beltRemoved === true), "window zone reports beltRemoved:true");
+      const mouthZone = zone.mouth || null;
+      ok(!!mouthZone && vectorDistance(mouthZone, mouth) <= 1e-6,
+        "window zone mouth equals the window-target mouth", { mouthZone, mouth });
+      const stage = zone.stage || null;
+      approx(stage && stage.x, 6.47, 1e-6, "tray pour stage x 6.47");
+      approx(stage && stage.y, 1.01, 1e-6, "tray pour stage y 1.01");
+      approx(stage && stage.z, 0.6, 1e-6, "tray pour stage z 0.60");
+    }
+    const conveyorZone = safe(() => (rig && rig.getConveyorZone ? rig.getConveyorZone() : null), null);
+    const windowZone = safe(() => (rig && rig.getWindowZone ? rig.getWindowZone() : null), null);
+    ok(!!conveyorZone && !!windowZone
+      && Math.abs(conveyorZone.minX - windowZone.minX) <= 1e-6
+      && Math.abs(conveyorZone.maxX - windowZone.maxX) <= 1e-6,
+      "legacy getConveyorZone is the window zone (tolerant alias only)",
+      { conveyorZone: conveyorZone && { minX: conveyorZone.minX, maxX: conveyorZone.maxX }, windowZone: windowZone && { minX: windowZone.minX, maxX: windowZone.maxX } });
     const conveyorState = safe(() => (rig && rig.getConveyorState ? rig.getConveyorState() : null), null);
-    ok(!!conveyorState, "rig.getConveyorState() reports short-belt/hatch state", { conveyorState });
+    ok(!!conveyorState, "rig.getConveyorState() reports the window/hatch state", { conveyorState });
     if (conveyorState) {
+      ok(conveyorState.belt === null, "conveyor state has belt:null");
+      ok(!!(conveyorState.beltRemoved === true), "conveyor state reports beltRemoved:true");
+      eq(conveyorState.targetType, "conveyor", "conveyor state keeps the tolerant targetType");
+      eq(conveyorState.kind, "window", "conveyor state kind is 'window'");
       ok(!("dock" in conveyorState) && !("dockTray" in conveyorState),
         "conveyor state has no permanent dock keys", { keys: Object.keys(conveyorState) });
     }
-    const hatch = safe(() => world.hatch || null, null);
-    approx(hatch && hatch.x, 7.49, 1e-6, "east hatch x 7.49");
-    approx(hatch && hatch.y, 1.45, 1e-6, "east hatch y 1.45");
-    approx(hatch && hatch.z, 0.6, 1e-6, "east hatch z 0.60");
-    approx(hatch && hatch.width, 1.2, 1e-6, "east hatch width 1.2");
-    approx(hatch && hatch.height, 0.95, 1e-6, "east hatch height 0.95");
-    ok(!!(hatch && hatch.mask && hatch.mask.material === "hatchMask"),
-      "hatch metadata carries the black-gradient mask", { mask: hatch ? hatch.mask : null });
+    const rigState = getRigState();
+    ok(!!(rigState.windowTarget && rigState.windowZone), "getRigState() exposes windowTarget/windowZone",
+      { windowTarget: !!rigState.windowTarget, windowZone: !!rigState.windowZone });
+    ok(!!(rigState.beltRemoved === true), "getRigState() reports beltRemoved:true");
+
+    /* -- frozen hatch/window model stays ------------------------------------ */
+    approx(hatchMeta && hatchMeta.x, 7.49, 1e-6, "east hatch x 7.49");
+    approx(hatchMeta && hatchMeta.y, 1.45, 1e-6, "east hatch y 1.45");
+    approx(hatchMeta && hatchMeta.z, 0.6, 1e-6, "east hatch z 0.60");
+    approx(hatchMeta && hatchMeta.width, 1.2, 1e-6, "east hatch width 1.2");
+    approx(hatchMeta && hatchMeta.height, 0.95, 1e-6, "east hatch height 0.95");
+    ok(!!(hatchMeta && hatchMeta.mask && hatchMeta.mask.material === "hatchMask"),
+      "hatch metadata carries the black-gradient mask", { mask: hatchMeta ? hatchMeta.mask : null });
+    const maskMeshes = findMeshes((object) => /hatchMask/i.test(objectName(object)));
+    ok(maskMeshes.length >= 1, "the opaque hatch mask mesh exists", { names: maskMeshes.map(objectName) });
+    const qaWindow = qa.windowTarget || qaHatch.window || (qaHatch.windowTarget || null);
+    ok(!!qaWindow, "scene getSceneQA() reports the window target", { qaWindow: qaWindow ? { kind: qaWindow.kind, id: qaWindow.id } : null });
+  });
+
+  group("tray_hand_carry", () => {
+    /* docs/17 §4: right-drag carries the tray in the hand (lower-right camera
+     * pose), window/table/none drop zones, and a continuous smooth return. The
+     * data tray position never leaves the table. */
+    ok(!!drag && typeof drag.begin === "function", "real drag.js hand-carry module is loaded");
+    if (!drag) return;
+    newState({ nodes: ["t1-tray"], tray: { x: 3.35, z: 0.45, chocolates: 12 } });
+    setCameraPose(2.6, 1.6, 0.2, Math.PI, 0);
+    const trayObject = safe(() => rig.getTrayObject(), null);
+    ok(!!trayObject, "rig exposes the tray object for the drag");
+    const dataTray = { x: Number(state.data.tray.x), z: Number(state.data.tray.z) };
+    ok(drag.begin(trayObject, "tray", { mode: "hand" }) === true, "drag.begin starts the tray hand carry");
+    ok(drag.isCarried() === true, "the tray enters the carried phase immediately");
+    stepFor(0.32);
+    const dragState = safe(() => drag.getState(), null) || {};
+    eq(dragState.phase, "carry", "drag state reports phase 'carry'");
+    eq(dragState.carried, true, "drag state reports carried:true");
+    eq(dragState.mode, "hand", "drag mode is hand (no teleport/table-plane clamp)");
+    eq(drag.isTap(), false, "a held carry is no longer a quick tap");
+    const carried = safe(() => drag.getCarriedPosition(), null);
+    const carryTarget = cameraSpaceCarryTarget();
+    ok(!!carried && !!carryTarget, "the carried tray position is exposed");
+    if (carried && carryTarget) {
+      ok(vectorDistance(carried, carryTarget) <= 0.16,
+        "the carried tray follows the lower-right camera-space hand pose (within 16 cm)",
+        { carried, carryTarget });
+      ok(Number(carried.y) > tableTopY() + 0.05,
+        "the carried tray is visibly lifted off the table", { carried, tableTop: tableTopY() });
+    }
+    eq(Number(state.data.tray.x), dataTray.x, "data tray x never follows the hand carry");
+    eq(Number(state.data.tray.z), dataTray.z, "data tray z never follows the hand carry");
+    const beforeBob = safe(() => drag.getCarriedPosition(), null);
+    step(2, 1 / 60);
+    const afterBob = safe(() => drag.getCarriedPosition(), null);
+    ok(!!beforeBob && !!afterBob && vectorDistance(beforeBob, afterBob) > 0.0003
+      && vectorDistance(beforeBob, afterBob) < 0.05,
+      "the carry motion is continuous (following + bob, no freeze/snap)",
+      { beforeBob, afterBob });
+    const windowCenter = { x: 7.49, y: 1.45, z: 0.6 };
+    aimCameraAt(windowCenter, { x: 6.1, y: 1.6, z: 0.6 });
+    step(2, 1 / 60);
+    const windowAim = safe(() => drag.getWindowAim(), null) || {};
+    ok(windowAim.on === true, "crosshair aim reaches the east window opening", { windowAim });
+    eq(Number(windowAim.distance) > 0, true, "window aim reports a positive distance", { windowAim });
+    eq(drag.getDropZone().zone, "window", "drop zone is 'window' when aiming at the iron window");
+    aimCameraAt({ x: 2.0, y: tableTopY(), z: 0.6 }, { x: 2.6, y: 1.6, z: 1.2 });
+    step(2, 1 / 60);
+    eq(drag.getDropZone().zone, "table", "drop zone is 'table' when aiming at the tabletop");
+    aimCameraAt({ x: 6.0, y: 2.4, z: -3.0 }, { x: 2.6, y: 1.6, z: 0.2 });
+    step(2, 1 / 60);
+    eq(drag.getDropZone().zone, "none", "drop zone is 'none' when aiming away from target surfaces");
+
+    /* Window release: drag ends, then the rig pours from the carried hand pose. */
+    aimCameraAt(windowCenter, { x: 6.1, y: 1.6, z: 0.6 });
+    step(2, 1 / 60);
+    const pourFrom = safe(() => drag.getCarriedPosition(), null);
+    const released = safe(() => drag.end(), null);
+    ok(!!released && released.zone === "window", "releasing over the window reports zone 'window'",
+      { released: released ? { zone: released.zone, moved: released.moved, tap: released.tap } : null });
+    ok(!!released && released.tap === false && released.moved === true,
+      "a real carry release is not a quick tap", { released: released ? { tap: released.tap, moved: released.moved } : null });
+    const pourStart = safe(() => rig.pourTrayToWindow({ count: 12, from: pourFrom, onDone: null }), false);
+    ok(pourStart === true, "pourTrayToWindow starts from the carried transform");
+    let pourState = safe(() => rig.getTrayPourState(), null) || {};
+    ok(pourState.active === true, "the tray pour is active", { pourState });
+    ok(!!pourState.from && !!pourFrom && vectorDistance(pourState.from, pourFrom) <= 0.05,
+      "the tray pour starts from the current carried hand position", { from: pourState.from, pourFrom });
+    ok(!!(pourState.window && pourState.window.id === "east-window"),
+      "the tray pour targets the east window (id east-window)", { window: pourState.window });
+    ok(!!(pourState.window && pourState.window.mouth)
+      && Math.abs(Number(pourState.window.mouth.x) - 7.21) <= 1e-6
+      && Math.abs(Number(pourState.window.mouth.y) - 1.35) <= 1e-6
+      && Math.abs(Number(pourState.window.mouth.z) - 0.6) <= 1e-6,
+      "the tray pour arcs to the window mouth (7.21,1.35,0.60)", { window: pourState.window });
+    ok(pourState.belt === null || pourState.belt === undefined, "the tray pour carries no belt object");
+    ok(!!(pourState.beltRemoved === true), "the tray pour reports beltRemoved:true");
+    eq(Number(pourState.dataPosition && pourState.dataPosition.x), dataTray.x,
+      "tray pour dataPosition x stays on the table");
+    eq(Number(pourState.dataPosition && pourState.dataPosition.z), dataTray.z,
+      "tray pour dataPosition z stays on the table");
+    const flyMesh = firstInstancedByName(/windowFlyingChocolates/i);
+    let flying = [];
+    for (let sample = 0; sample < 30; sample += 1) {
+      step(3, 1 / 60);
+      const current = flyMesh ? instancePositions(flyMesh, 12) : [];
+      if (current.length > flying.length) flying = current;
+      const activeNow = safe(() => rig.getTrayPourState(), null) || {};
+      if (!activeNow.active && sample > 4) break;
+    }
+    ok(flying.length >= 1, "pieces fly from the carried tray rim into the east window",
+      { flyingCount: flying.length, flyMesh: flyMesh ? objectName(flyMesh) : null });
+    if (flying.length && pourState.from) {
+      let fromRim = 0;
+      for (const piece of flying) {
+        const dx = Math.abs(piece.x - pourState.from.x);
+        const dz = Math.abs(piece.z - pourState.from.z);
+        if (dx > 0.35 || dz > 0.15 || piece.y > pourState.from.y + 0.05) fromRim += 1;
+      }
+      ok(fromRim >= Math.min(2, flying.length),
+        "launched pieces leave from the tray rim/edge, not from inside the tray base",
+        { flying, pourFrom: pourState.from, fromRim });
+    }
+    stepFor(1.4);
+    pourState = safe(() => rig.getTrayPourState(), null) || {};
+    ok(pourState.active === false, "the tray pour + return animation completes", { pourState });
+    const settledTray = safe(() => rig.getTrayObject(), null);
+    const settledPos = settledTray && settledTray.position ? cloneVector(settledTray.position) : null;
+    ok(!!settledPos && Math.abs(settledPos.x - dataTray.x) <= 0.08
+      && Math.abs(settledPos.z - dataTray.z) <= 0.08,
+      "the tray smooth-settles back to its data table position after the pour",
+      { settledPos, dataTray });
+    eq(Number(state.data.tray.x), dataTray.x, "the data tray x is untouched by the window pour");
+    eq(Number(state.data.tray.z), dataTray.z, "the data tray z is untouched by the window pour");
+
+    /* BeginReturnTo: continuous lower animation to a committed table point. */
+    ok(drag.begin(trayObject, "tray", { mode: "hand" }) === true, "a second carry begins for the return test");
+    stepFor(0.3);
+    ok(drag.beginReturnTo({ x: 2.4, y: tableTopY(), z: 0.5 }) === true,
+      "beginReturnTo starts the smooth lower animation");
+    ok(drag.isReturning() === true, "drag reports the return phase");
+    stepFor(0.35);
+    const returnState = safe(() => drag.getState(), null) || {};
+    ok(drag.isDragging() === false || drag.isReturnDone() === true,
+      "the return animation completes and releases the tray", { returnState });
+    const returnedPose = returnState.pose || null;
+    ok(!!returnedPose && Math.abs(Number(returnedPose.x) - 2.4) <= 0.12
+      && Math.abs(Number(returnedPose.z) - 0.5) <= 0.12,
+      "the tray settles at the requested table point (2.4, 0.5)", { returnedPose });
   });
 
   group("no_alley_mask", () => {
@@ -2075,7 +2820,14 @@ function collectAssertions() {
     const golden = { mode: "detector", state: "revealed", source: "detector", x: 2.0, y: tableTopY() + 0.05, z: 0.2 };
     viewReset({ challenge: 3, nodes: ["t3-detector"], huntGolden: 1, golden });
     safe(() => rig.spawnGolden(state));
-    step(2);
+    const spawnedObject = safe(() => (rig.getGolden ? rig.getGolden() : null), null);
+    const spawnScale = spawnedObject && spawnedObject.scale ? Number(spawnedObject.scale.x) : null;
+    step(1);
+    const riseEarly = safe(() => rig.getGoldenState(), null) || {};
+    stepFor(0.17);
+    const riseMidObject = safe(() => (rig.getGolden ? rig.getGolden() : null), null);
+    const riseMidScale = riseMidObject && riseMidObject.scale ? Number(riseMidObject.scale.x) : null;
+    stepFor(0.4);
     const goldenObject = safe(() => (rig.getGolden ? rig.getGolden() : null), null);
     const goldenState = safe(() => rig.getGoldenState(), null) || {};
     ok(goldenState.visible === true, "golden wrapper becomes visible after spawnGolden", { goldenState });
@@ -2132,6 +2884,90 @@ function collectAssertions() {
       ok(typeof safe(() => fx.goldenClaim, null) === "function", "fx.goldenClaim() exported");
       ok(!/goldenBeam\s*\(/.test(fxSource), "fx.js no longer defines goldenBeam()");
     }
+    /* docs/17 §7: revealed ticket sits at the frozen goldenSpot, outside every
+     * box, with a 300-450 ms rise + scale-in and no clipping. */
+    const presentation = goldenState.presentation || null;
+    ok(!!presentation, "getGoldenState().presentation exposes the golden presentation facts", { presentation });
+    if (presentation) {
+      approx(presentation.x, 2.0, 0.05, "golden presentation x is the goldenSpot x (2.0)");
+      approx(presentation.z, 0.2, 0.05, "golden presentation z is the goldenSpot z (0.2)");
+      approxRange(presentation.riseMs, 300, 450, "golden rise duration is 300-450 ms");
+      ok(presentation.halo === true, "golden presentation keeps the warm halo");
+    }
+    ok(goldenState.insideContainer === false, "the revealed golden wrapper is NOT inside a container",
+      { insideContainer: goldenState.insideContainer });
+    ok(goldenState.onTable === true, "the revealed golden wrapper rests on the table", { onTable: goldenState.onTable });
+    ok(goldenState.raycastVisible === true, "the settled golden wrapper is crosshair-visible",
+      { raycastVisible: goldenState.raycastVisible });
+    const finalScale = goldenObject && goldenObject.scale ? Number(goldenObject.scale.x) : null;
+    ok(isNum(spawnScale) && isNum(riseMidScale) && isNum(finalScale)
+      && spawnScale >= 0.1 && spawnScale <= 0.5
+      && riseMidScale > spawnScale + 0.05
+      && Math.abs(finalScale - 1) <= 0.02,
+      "golden wrapper rises/scales in from ~0.25 to 1 over ~380 ms",
+      { spawnScale, riseMidScale, finalScale });
+    ok(!!riseEarly && riseEarly.presentation && riseEarly.presentation.riseActive === true,
+      "the golden rise animation is active right after spawn", { riseActive: riseEarly && riseEarly.presentation && riseEarly.presentation.riseActive });
+    const finalPosition = goldenState.position || null;
+    ok(!!finalPosition
+      && vectorDistance(finalPosition, { x: 2.0, y: finalPosition ? finalPosition.y : 0, z: 0.2 }) <= 0.06,
+      "the golden wrapper settles on the frozen goldenSpot (2.0, 0.2)", { finalPosition });
+    if (finalPosition) {
+      approxRange(finalPosition.y, tableTopY() + 0.02, tableTopY() + 0.2,
+        "the golden wrapper floats just above the table top");
+    }
+    const goldenBox = worldBox(goldenObject);
+    if (goldenBox) {
+      ok(goldenBox.min.y >= tableTopY() - 0.002,
+        "the golden wrapper never clips through the table", { goldenBox, tableTop: tableTopY() });
+      const detectorDistance = Math.hypot(
+        (goldenBox.min.x + goldenBox.max.x) / 2 - 2.65,
+        (goldenBox.min.z + goldenBox.max.z) / 2 - 0.15);
+      ok(detectorDistance >= 0.25, "the golden wrapper does not clip the foil detector",
+        { detectorDistance: round3(detectorDistance) });
+      const trayDistance = Math.hypot(
+        (goldenBox.min.x + goldenBox.max.x) / 2 - 3.35,
+        (goldenBox.min.z + goldenBox.max.z) / 2 - 0.45);
+      ok(trayDistance >= 0.3, "the golden wrapper does not clip the tray home",
+        { trayDistance: round3(trayDistance) });
+      let boxClips = 0;
+      const tableBoxList = getRigState().tableBoxes || [];
+      for (const qaBoxEntry of tableBoxList) {
+        if (!qaBoxEntry || !qaBoxEntry.root) continue;
+        const halfX = 0.572 / 2;
+        const halfZ = 0.222 / 2;
+        const boxMinX = Number(qaBoxEntry.root.x) - halfX;
+        const boxMaxX = Number(qaBoxEntry.root.x) + halfX;
+        const boxMinZ = Number(qaBoxEntry.root.z) - halfZ;
+        const boxMaxZ = Number(qaBoxEntry.root.z) + halfZ;
+        const boxMinY = Number(qaBoxEntry.root.y);
+        const boxMaxY = Number(qaBoxEntry.root.y) + 0.35;
+        if (goldenBox.max.x > boxMinX && goldenBox.min.x < boxMaxX
+          && goldenBox.max.y > boxMinY && goldenBox.min.y < boxMaxY
+          && goldenBox.max.z > boxMinZ && goldenBox.min.z < boxMaxZ) boxClips += 1;
+      }
+      eq(boxClips, 0, "the golden wrapper does not clip any table box AABB");
+    }
+    /* Reveal that came from a box marker: it must end up outside the box. */
+    state = newState({
+      challenge: 3, nodes: ["t3-detector"],
+      table: [{ chocolates: 60, open: false, golden: true }, null, null, null, null],
+      golden: { mode: "detector", state: "hidden", source: "detector", slot: 0 },
+    });
+    if (rig) { safe(() => rig.reset(state)); step(1); }
+    if (state && state.data && state.data.golden) state.data.golden.state = "revealed";
+    safe(() => rig.spawnGolden(state));
+    stepFor(0.55);
+    const fromBoxState = safe(() => rig.getGoldenState(), null) || {};
+    ok(fromBoxState.visible === true, "a golden revealed from a box marker spawns visible", { fromBoxState });
+    ok(fromBoxState.insideContainer === false,
+      "the box-sourced golden ticket is presented OUTSIDE the box (insideContainer:false)",
+      { insideContainer: fromBoxState.insideContainer });
+    const fromBoxPos = fromBoxState.position || null;
+    ok(!!fromBoxPos && Math.abs(Number(fromBoxPos.x) - 2.0) <= 0.06
+      && Math.abs(Number(fromBoxPos.z) - 0.2) <= 0.06,
+      "the box-sourced golden ticket is presented at the goldenSpot, not in the box slot",
+      { fromBoxPos });
   });
 
   group("detector_model", () => {
@@ -2182,6 +3018,137 @@ function collectAssertions() {
       "hint range is NEAR within 3 m", { nearHint });
     ok(!!farHint && String(farHint.range).toUpperCase() === "FAR",
       "hint range is FAR beyond 3 m", { farHint });
+  });
+
+  group("magic_motes_carriers", () => {
+    /* docs/17 §8: all magic is light motes; the old magic hands are gone and the
+     * motes carry readable chocolate/box models (box, wrapped, bare). */
+    ok(!!magic, "magic.js loaded for the automation visuals");
+    if (!magic) return;
+    ok(!/buildHands|drawMagicHand|composeHands|M\.hands|handSprites/.test(magicSource),
+      "magic.js no longer builds magic hands");
+    ok(!/magicHand/i.test(materialsSource) && materialsPainters.indexOf("magicHand") < 0,
+      "no magic-hand texture painter remains");
+    ok(!/mechanicalArm|machineArm|robotArm|robot/i.test(magicSource),
+      "magic has no mechanical arm/robot models");
+    eq(materialsPainters.indexOf("magicHand"), -1, "materials have no magicHand painter");
+    viewReset({ nodes: ["t2-auto-pry", "t2-auto-unwrap", "t2-auto-export"], challenge: 2 });
+    if (magic && magic.reset) safe(() => magic.reset(state));
+    step(2);
+    let magicState = safe(() => magic.getState(), null) || {};
+    eq(magicState.hands, 0, "magic state reports zero hands");
+    eq(magicState.handsRemoved, true, "magic state reports handsRemoved:true");
+    eq(Number(magicState.counts && magicState.counts.hands), 0, "magic counts.hands is 0");
+    ok(!magicState.counts || !("handSprites" in magicState.counts),
+      "magic counts have no handSprites field", { counts: magicState.counts });
+    ok(!!magicState.carriers && magicState.carriers.total >= 5,
+      "magic carriers exist (box carrier + cocoa carriers)", { carriers: magicState.carriers });
+    const carrierModels = magicState.carrierModels || null;
+    ok(!!carrierModels, "magic exposes the carrier model facts", { carrierModels });
+    if (carrierModels) {
+      eq(magicState.carriers && magicState.carriers.box && magicState.carriers.box.model,
+        "miniChocolateBox", "stage-1 carrier carries a mini chocolate box model");
+      const boxParts = carrierModels.box && Array.isArray(carrierModels.box.parts)
+        ? carrierModels.box.parts : [];
+      ok(boxParts.indexOf("carrierBoxBody") >= 0 && boxParts.indexOf("carrierBoxLid") >= 0
+        && boxParts.indexOf("carrierBoxRim") >= 0,
+        "the box carrier is readable (body + lid + rim)", { boxParts });
+      eq(carrierModels.cocoa && carrierModels.cocoa.wrapped, "carrierWrappedChocolate",
+        "stage-2 carrier carries a wrapped-chocolate model");
+      eq(carrierModels.cocoa && carrierModels.cocoa.bare, "carrierBareChocolate",
+        "stage-2/3 carrier carries a bare-chocolate model");
+      ok(!!(carrierModels.cocoa && carrierModels.cocoa.materials
+        && carrierModels.cocoa.materials.wrapped === "wrappedChocolate"
+        && carrierModels.cocoa.materials.bare === "chocolate"),
+        "carrier chocolate models use wrappedChocolate/chocolate maps", { materials: carrierModels.cocoa && carrierModels.cocoa.materials });
+    }
+    const drive = (events, seconds) => {
+      const frames = Math.max(1, Math.round((seconds || 0.05) * 60));
+      for (let i = 0; i < frames; i += 1) {
+        safe(() => magic.update(1 / 60, state, i === 0 ? events : []));
+      }
+    };
+    const exposedIndex = exposedCrateIndex();
+    drive([{ type: "autoBoxPlaced", crate: exposedIndex, slot: 0 }], 0.2);
+    magicState = safe(() => magic.getState(), null) || {};
+    ok(!!(magicState.carriers && magicState.carriers.box
+      && magicState.carriers.box.visible === true && magicState.carriers.box.active === true),
+      "stage-1 box carrier is visible and active during its flight",
+      { box: magicState.carriers && magicState.carriers.box });
+    const carrierBoxMeshes = findMeshes((object) => /^carrierBox/.test(objectName(object)));
+    ok(carrierBoxMeshes.length >= 3, "the scene graph contains the box carrier body/lid/rim meshes",
+      { names: carrierBoxMeshes.map(objectName) });
+    ok(carrierBoxMeshes.some((object) => object.visible === true),
+      "the box carrier model is visible in the scene");
+    if (carrierBoxMeshes.length) {
+      const carrierBoxSize = geometrySize(carrierBoxMeshes[0].geometry);
+      ok(!!carrierBoxSize && carrierBoxSize.x > 0.05 && carrierBoxSize.x < 0.4,
+        "the box carrier model is a miniature (readable, not full size)", { carrierBoxSize });
+    }
+    drive([{ type: "autoUnwrapPiece", slot: 0, output: { kind: "tray" } }], 0.1);
+    magicState = safe(() => magic.getState(), null) || {};
+    ok(Number(magicState.carriers && magicState.carriers.cocoa
+      && magicState.carriers.cocoa.stage2Active) >= 1,
+      "stage-2 unwrap carrier is active", { cocoa: magicState.carriers && magicState.carriers.cocoa });
+    ok(Number(magicState.carriers && magicState.carriers.cocoa
+      && magicState.carriers.cocoa.wrappedVisible) >= 1,
+      "the stage-2 carrier visibly carries the wrapped chocolate", { cocoa: magicState.carriers && magicState.carriers.cocoa });
+    drive([], 0.12);
+    magicState = safe(() => magic.getState(), null) || {};
+    ok(Number(magicState.carriers && magicState.carriers.cocoa
+      && magicState.carriers.cocoa.scrapsVisible) >= 1,
+      "foil scraps are carried during the unwrap peel", { cocoa: magicState.carriers && magicState.carriers.cocoa });
+    drive([], 0.38);
+    magicState = safe(() => magic.getState(), null) || {};
+    ok(Number(magicState.carriers && magicState.carriers.cocoa
+      && magicState.carriers.cocoa.bareVisible) >= 1,
+      "the stage-2 carrier peels to a bare chocolate", { cocoa: magicState.carriers && magicState.carriers.cocoa });
+    const carrierWrapped = findMeshes((object) => /^carrierWrappedChocolate/.test(objectName(object)));
+    const carrierBare = findMeshes((object) => /^carrierBareChocolate/.test(objectName(object)));
+    ok(carrierWrapped.length >= 1 && carrierBare.length >= 1,
+      "wrapped + bare carrier chocolate models exist in the scene",
+      { wrapped: carrierWrapped.map(objectName), bare: carrierBare.map(objectName) });
+    for (const object of carrierWrapped.concat(carrierBare)) {
+      const info = materialInfo(object.material);
+      ok(!!(info && info.hasMap && info.mapImage && info.mapImage.width >= 128),
+        "carrier chocolate model uses a painted chocolate map", { name: objectName(object), material: info });
+      break;
+    }
+    drive([{ type: "autoExportPiece", source: { kind: "tray" } }], 0.1);
+    magicState = safe(() => magic.getState(), null) || {};
+    ok(Number(magicState.carriers && magicState.carriers.cocoa
+      && magicState.carriers.cocoa.stage3Active) >= 1,
+      "stage-3 export carrier is active", { cocoa: magicState.carriers && magicState.carriers.cocoa });
+    ok(!magicState.carrierModels || !/mechanical|robot|arm/i.test(JSON.stringify(magicState.carrierModels)),
+      "carrier models stay magical (no mechanical arm/robot models)");
+    /* Light motes: visible, varied sizes, warm/cool/gold palette, refined look. */
+    magicState = safe(() => magic.getState(), null) || {};
+    ok(!!(magicState.motes && magicState.motes.visible === true),
+      "light motes are visible during the automation beats", { motes: magicState.motes });
+    ok(Number(magicState.motes && magicState.motes.count) > 0,
+      "motes are actually rendered (count > 0)", { motes: magicState.motes });
+    ok(!!(magicState.motes && magicState.motes.palette === "cool/warm/gold"),
+      "motes use the refined cool/warm/gold palette", { motes: magicState.motes });
+    ok(!!(magicState.motes && magicState.motes.pulse === true),
+      "motes pulse (animated light shader/scale)", { motes: magicState.motes });
+    ok(!!(magicState.trails && isNum(magicState.trails.count)),
+      "magic trails are reported separately from the motes", { trails: magicState.trails });
+    ok(Number(magicState.drawCalls) <= 40,
+      "magic draw calls stay within the light-mote budget", { drawCalls: magicState.drawCalls });
+    const moteMesh = firstInstancedByName(/magicMotes|magicTrail|magicDust/i);
+    if (moteMesh) {
+      const sizes = [];
+      for (let i = 0; i < Math.min(12, moteMesh.count); i += 1) {
+        const instance = instanceMatrixInfo(moteMesh, i);
+        if (instance && !instance.hidden) sizes.push(instance.sx);
+      }
+      const uniqueSizes = new Set(sizes.map((value) => Math.round(value * 1000) / 1000));
+      ok(uniqueSizes.size >= 2, "light motes have varied sizes (refined, not uniform blobs)",
+        { sizes: Array.from(uniqueSizes).slice(0, 8) });
+    }
+    const handSprites = findMeshes((object) => object.isSprite && /hand/i.test(objectName(object)));
+    eq(handSprites.length, 0, "no magic-hand sprites remain in the scene graph",
+      { names: handSprites.map(objectName) });
   });
 
   group("slowmo_hook", () => {
@@ -2296,9 +3263,9 @@ if (MODE === "audit") {
     const failedChecks = checks.filter((entry) => !entry.ok);
     const summary = [
       "",
-      "The Golden Wrapper v0.7.4 - scene probe (post-fix assertions, browser-free)",
+      "The Golden Wrapper v0.7.5 - scene probe (post-fix assertions, browser-free)",
       "generated: " + STARTED_AT,
-      "contract: docs/16-v0.7.4-contract.md section 10",
+      "contract: docs/17-v0.7.5-polish-contract.md section 9",
       "",
     ];
     for (const entry of groupResults) {

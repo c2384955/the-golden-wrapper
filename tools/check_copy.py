@@ -11,9 +11,10 @@ Checks:
   * no browser code that positions, warps or clamps the OS cursor
   * file size is within the single-file budget
   * copy.json does not invent show time/price/line-up fields
-  * v0.7.4 tuning contract: 11 nodes, 50 crates x 8 boxes x 60 chocolates,
-    save v6, 2 FOIL economy, 7.4 m table, short conveyor + window, no old
-    mechanical automation / old T3 / alley.
+  * v0.7.5 tuning contract: 11 nodes, 50 crates x 8 boxes x 60 chocolates,
+    save v6, 2 FOIL economy, 7.4 m table, east iron window target (no belt
+    mesh/collider), open-top box + eight readable open-crate boxes, golden
+    presented outside containers, magic hands removed with carrier models.
 
 Only Python's standard library is used.
 """
@@ -145,12 +146,13 @@ def main() -> int:
                 fail(f"{label} in fact {name}: {value!r}")
 
     size = len(html.encode("utf-8"))
-    if size > 1_400_000:
-        fail(f"built HTML is too large for the single-file target: {size:,} bytes")
+    # docs/17 §2 + user sign-off 2026-11-01: v0.7.5 budget is 1,450,000 bytes.
+    if size > 1_450_000:
+        fail(f"built HTML is too large for the single-file target: {size:,} bytes (> 1,450,000)")
 
-    # ---- v0.7.4 frozen tuning contract (docs/16) -------------------------
+    # ---- v0.7.5 frozen tuning contract (docs/17) -------------------------
     if tuning.get("version") != 6:
-        fail(f"tuning.version must be 6 (v0.7.4), found {tuning.get('version')!r}")
+        fail(f"tuning.version must be 6 (save v6, v0.7.5 rules unchanged), found {tuning.get('version')!r}")
     if (tuning.get("save") or {}).get("version") != 6:
         fail(f"tuning.save.version must be 6, found {(tuning.get('save') or {}).get('version')!r}")
     if "autoRates" in tuning or "autoMultipliers" in tuning:
@@ -222,13 +224,16 @@ def main() -> int:
 
     conveyor = layout.get("conveyor", {})
     if "dock" in conveyor:
-        fail("tuning.json layout.conveyor.dock is obsolete in v0.7.4")
+        fail("tuning.json layout.conveyor.dock is obsolete since v0.7.4")
+    # docs/17 §3: the belt MESH is gone; the frozen belt math is retained as
+    # LEGACY DATA ONLY for tolerant readers (the live pour point is the window
+    # mouth, enforced by the rig/scene QA markers below).
     belt = conveyor.get("belt", {})
     if (belt.get("minX"), belt.get("maxX"), belt.get("width"), belt.get("topY")) != (6.3, 7.5, 0.56, 0.98):
-        fail(f"tuning.json short belt must be x6.3-7.5/0.56/top .98, found {belt!r}")
+        fail(f"tuning.json legacy belt math must stay x6.3-7.5/0.56/top .98, found {belt!r}")
     pour = conveyor.get("pour", {})
     if (pour.get("x"), pour.get("z")) != (6.9, 0.6):
-        fail(f"tuning.json conveyor.pour must be (6.9,0.6), found {pour!r}")
+        fail(f"tuning.json legacy conveyor.pour must stay (6.9,0.6), found {pour!r}")
     hatch = conveyor.get("hatch", {})
     if (hatch.get("wall"), hatch.get("x"), hatch.get("y"), hatch.get("z"), hatch.get("width"), hatch.get("height")) != (
         "east", 7.49, 1.45, 0.60, 1.2, 0.95
@@ -266,26 +271,30 @@ def main() -> int:
     timings = tuning.get("timings", {})
     for forbidden in ("actionLockMs", "pressMs", "tongsMergeMs", "peelerMergeMs", "glovesMult", "trayDockMs"):
         if forbidden in timings:
-            fail(f"tuning.json timings.{forbidden} must be removed in v0.7.4")
+            fail(f"tuning.json timings.{forbidden} must be removed since v0.7.4")
     for key in ("pryPanelMs", "pryShakeMs", "pourMs", "unwrapMs", "holdUnwrapMs",
                 "takeBoxMs", "placeBoxMs", "eatMs", "conveyorOpenMs", "emptyBoxFadeMs",
                 "trayPourMs", "autoStage1Ms", "autoUnwrapMs", "autoExportMs", "autoFlyMs",
-                "goldenSlowMs"):
+                "goldenSlowMs", "goldenRevealMs", "openCrateSettleMs"):
         if not isinstance(timings.get(key), (int, float)) or timings.get(key) <= 0:
             fail(f"tuning.json timings.{key} missing/not positive")
     if not (0.4 <= float(timings.get("emptyBoxFadeMs", 0)) / 1000.0 <= 0.6):
         fail("tuning.json timings.emptyBoxFadeMs must be 400-600 ms")
+    if not (300 <= int(timings.get("goldenRevealMs", 0)) <= 450):
+        fail("tuning.json timings.goldenRevealMs must be 300-450 ms (docs/17 §7)")
+    if not (250 <= int(timings.get("openCrateSettleMs", 0)) <= 400):
+        fail("tuning.json timings.openCrateSettleMs must be 250-400 ms (docs/17 §5)")
 
     prompt = copy.get("prompt", {})
     for key in ("pryPanel", "pryMore", "pryOpen", "takeBox", "placeBox", "holdPour", "pourBox",
                 "takeTableBox", "pickChocolate", "placeChocolate", "holdUnwrap", "unwrapFirst",
-                "dragTray", "pourTray", "depositChocolate", "trayEmpty", "trayFull", "eatFree",
-                "claim", "goldenClear", "goldenAim"):
+                "dragTray", "carryTray", "placeTray", "pourTray", "depositChocolate",
+                "trayEmpty", "trayFull", "eatFree", "claim", "goldenClear", "goldenAim"):
         if key not in prompt:
-            fail(f"copy.json prompt.{key} missing (v0.7.4 flow)")
+            fail(f"copy.json prompt.{key} missing (v0.7.5 hand-carry flow)")
     for forbidden_prompt in ("dockTray", "trayDocked", "conveyorRunning", "padFull", "pressWrapped", "dragTrayToPress"):
         if forbidden_prompt in prompt:
-            fail(f"copy.json prompt.{forbidden_prompt} is obsolete in v0.7.4")
+            fail(f"copy.json prompt.{forbidden_prompt} is obsolete since v0.7.4")
     hud = copy.get("hud", {})
     for key in ("tray", "autoRunning", "autoPaused", "autoIdle"):
         if key not in hud:
@@ -314,21 +323,35 @@ def main() -> int:
         if gone in nodes_copy:
             fail(f"copy.json still has old node {gone}")
     controls = copy.get("title", {}).get("controls", "")
-    if "hold to unwrap or pour" not in controls or "Right-drag tray" not in controls or "take box" not in controls:
-        fail("copy.json title.controls must describe hold-to-unwrap-or-pour, take box and right-drag tray")
+    if ("hold to unwrap or pour" not in controls or "take box" not in controls
+            or "to carry" not in controls or "iron window" not in controls):
+        fail("copy.json title.controls must describe hold-to-unwrap-or-pour, take box, "
+             "right-drag tray to carry it and release on the iron window/table")
 
     # ---- built-content markers -------------------------------------------
+    # docs/17 §3/§4/§5/§6/§7/§8: v0.7.5 polish surface (no belt render, window
+    # pick target, hand-carry tray, 8 readable boxes, open-top box, golden
+    # outside containers, no magic hands + mote carriers).
     required_markers = [
         "manualUnwrapped", "chocolatesUnwrapped", "chocolatesExported",
         "cratesCleared", "t3-detector", "t2-auto-pry", "golden", "automation",
         "emptyBoxFadeMs", "autoUnwrapMs", "autoExportMs",
+        "beltRemoved", "east-window", "getHatchInteractables", "getWindowTarget",
+        "getWindowZone", "eastWindowPickProxy",
+        "carryTray", "placeTray", "pourTray", "CARRY_LIFT_MS", "beginReturnTo",
+        "crateOpenState", "rearVisible", "topOpen", "shellOccluders", "openCrateBoxes",
+        "openTop", "contentsBelowLid", "insideContainer", "presentation", "goldenRevealMs",
+        "openCrateSettleMs", "handsRemoved", "miniChocolateBox",
+        "carrierWrappedChocolate", "carrierBareChocolate",
     ]
     missing = [marker for marker in required_markers if marker not in html]
     if missing:
-        fail("built HTML missing v0.7.4 markers: " + ", ".join(missing))
-    for gone in ("outsideAlley", "alleySnow", "alleyGlow", "autoRates", "magnetCheckPiecesPerSec"):
+        fail("built HTML missing v0.7.5 markers: " + ", ".join(missing))
+    for gone in ("outsideAlley", "alleySnow", "alleyGlow", "autoRates", "magnetCheckPiecesPerSec",
+                 "shortBeltBody", "conveyorSlats", "conveyorGuardRails", "conveyorSupports",
+                 "shortBeltProxy", "buildHands", "drawMagicHand", "composeHands", "handSprites"):
         if gone in html:
-            fail(f"built HTML still contains obsolete v0.7.3 marker: {gone}")
+            fail(f"built HTML still contains obsolete v0.7.4 marker: {gone}")
 
     # ---- demo contract ----------------------------------------------------
     demo = (tuning.get("demo") or {}).get("state") or {}
@@ -341,7 +364,7 @@ def main() -> int:
 
     print(f"[copy] OK: {target.relative_to(ROOT) if target.is_relative_to(ROOT) else target}")
     print(f"[copy] {size:,} bytes; 1 inline <script>; facts=5; credits tokens={len(CREDIT_TOKENS)}; cursor-control guards={len(FORBIDDEN_CURSOR_CONTROL)}")
-    print(f"[copy] nodes={len(nodes)}; pile=50x8x60; save v6; 2 FOIL; C1 15 manual; C2 156; table 7.4; short belt 6.3-7.5; copy keys={len(copy)}")
+    print(f"[copy] nodes={len(nodes)}; pile=50x8x60; save v6; 2 FOIL; C1 15 manual; C2 156; table 7.4; east iron window (belt data-only); copy keys={len(copy)}")
     return 0
 
 

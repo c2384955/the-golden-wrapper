@@ -1,32 +1,33 @@
-/* OWNER: interaction-dev — v0.7.4 interaction layer (docs/16 contract).
+/* OWNER: interaction-dev — v0.7.5 interaction layer (docs/17 polish contract).
  *
- * v0.7.4 flow (docs/16 §3/§9.4):
- *   LEFT   press: board/golden stay immediate.  Aiming at a closed TABLE BOX
- *          starts the generalised 700 ms POUR hold (pour wins even while the
- *          hand holds wrapped chocolate); otherwise a wrapped hand starts the
- *          700 ms UNWRAP hold; without wrapped chocolate a crate-pile pry, a
- *          tray/stack eat.  Releasing before 700 ms / focus loss / pause / hand
- *          change cancels; a short press performs no other action (no global
- *          lock — the raycast/prompt keep running).
+ * v0.7.5 keeps the v0.7.4 holds/claim/automation rules and changes ONLY the tray
+ * flow (docs/17 §4):
+ *   LEFT   unchanged: board/revealed-golden immediate; 700 ms POUR hold on a
+ *          closed table box (pour wins over wrapped hand); otherwise 700 ms
+ *          UNWRAP hold when the hand holds wrapped chocolate; without wrapped
+ *          chocolate a crate-pile pry or a tray/stack eat.  No global lock.
  *   RIGHT  crate-box -> take 1 box; table-box -> core.takeTableBox + rig
- *          takeTableBoxVisual (hand-full toast); table-stack -> pick the whole
- *          stack or put the held stack back/merge; tray -> drag the tray over
- *          the table ∪ short belt; short belt -> deposit held BARE chocolates;
- *          table -> place a box (free slot) or the held chocolate stack.
- *          Right-click pour/tray-station logic is REMOVED (pour is the left hold now).
- *   TRAY   drag over the table = core.setTrayPosition (table-only); release
- *          over the short belt with a non-empty tray = core.exportTray +
- *          rig.pourTrayToWindow({count,from,onDone}) and the data tray position
- *          stays on the table; an empty tray restores without pouring.
+ *          takeTableBoxVisual; table-stack -> pick/place; tray -> HAND CARRY
+ *          (drag.js, no belt/table-plane clamp); window target (the east iron
+ *          window, internal type "conveyor") -> deposit held BARE chocolates;
+ *          table -> place a box or the held chocolate stack.
+ *   TRAY   RMB down carries the tray in a lower-right camera-space hand pose.
+ *          Release over the east window with a non-empty tray = core.exportTray
+ *          once + rig.pourTrayToWindow({count, from: carriedPosition}) and the
+ *          data tray position never moves.  Release over the tabletop =
+ *          core.setTrayPosition (table only) and the visual lowers smoothly.
+ *          Release elsewhere = smooth restore.  A quick tap keeps the old tray
+ *          place/pick semantics.  No belt exists any more.
  *
  * The hold state is {active, mode:"unwrap"|"pour", slot, elapsedMs, ratio, sig,
  * targetType, completed}.  Input only reuses onPrimaryUp/onPrimaryCancel/
- * isPrimaryHeld (see src/input/input.js) and nothing about mouse look/lock
- * changes.
+ * isPrimaryHeld plus a secondary-interruption channel for focus/lock loss (see
+ * src/input/input.js); mouse look/lock behaviour is untouched.
  *
  * Rules live in GW.core v6 (hand/stacks/tray/pry/pour/take-table-box/export-tray),
  * automation status in GW.core.automation, golden state in data.golden,
- * detector hint in GW.world.magic, picking policy in GW.core.select when
+ * detector hint in GW.world.magic, window pick targets in
+ * GW.world.getHatchInteractables(), picking policy in GW.core.select when
  * present (with an identical local fallback), visuals in GW.world.rig.  This
  * module only decides what happens and keeps the invariants: same-frame
  * dispatch, 1-frame debounce, per-target settle only, no global lock,
@@ -46,9 +47,10 @@
   const CENTER = new THREE.Vector2(0, 0);
   const TABLE_SLOTS = 5;
   const TRAY_CAPACITY = (L.tray && typeof L.tray.capacity === "number" && L.tray.capacity) || 24;
-  // Frozen v0.7.4 short-belt fallbacks (docs/16 §2); core.conveyorBelt() /
-  // rig.getConveyorZone() are authoritative once the v6 modules land.
-  const BELT_DEFAULTS = { minX: 6.3, maxX: 7.5, width: 0.56, topY: 0.98, z: 0.6 };
+  // Frozen v0.7.5 east-window fallbacks (docs/16 §2 + docs/17 §3): the belt is
+  // gone; the pick target is the iron window.  GW.world.hatchOpening /
+  // GW.world.hatch are authoritative once the scene owner lands its file.
+  const WINDOW_DEFAULTS = { x: 7.49, y: 1.45, z: 0.6, width: 1.2, height: 0.95 };
   const MAX_HIT_ORDER = 5;
   const MAX_RAY_HITS = 96;
   const BOXES_PER_CRATE = (T.pile && typeof T.pile.boxesPerCrate === "number" && T.pile.boxesPerCrate) || 8;
@@ -82,6 +84,8 @@
     stateMismatch: "FINISH THIS STACK FIRST",
     stackFull: "STACK FULL",
     dragTray: "DRAG THE TRAY",
+    carryTray: "CARRYING THE TRAY",
+    placeTray: "DROP THE TRAY BACK ON THE TABLE",
     pourTray: "DROP THE TRAY ON THE WINDOW",
     depositChocolate: "SEND TO THE WINDOW",
     windowRunning: "WINDOW RUNNING",
@@ -140,6 +144,10 @@
   let prompt = "";
   let dragging = false;
   let dragKind = "";
+  // v0.7.5 hand carry release plan: {kind:"table"|"restore", x, z} while the
+  // drag layer plays its continuous lower animation; null when not releasing.
+  let pendingRelease = null;
+  let lastReleaseZone = "";
   let pouring = []; // [{slot, leftMs}] per-target pour settle
   let prySettles = []; // [{crateIndex, leftMs}] per-crate pry settle
   // Generalised 700 ms hold (docs/16 §9.4): mode "unwrap" (wrapped hand) or
@@ -664,7 +672,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Layout helpers (table plane, short belt, tray validity)
+  // Layout helpers (table plane, east iron window, tray validity)
   // ---------------------------------------------------------------------------
 
   function tableRect() {
@@ -686,62 +694,119 @@
     return (L.table && typeof L.table.topY === "number" && L.table.topY) || 0.95;
   }
 
-  function inZone(x, z, zone, margin) {
-    if (!zone || typeof x !== "number" || typeof z !== "number") return false;
-    const m = margin || 0;
-    return x >= zone.minX - m && x <= zone.maxX + m && z >= zone.minZ - m && z <= zone.maxZ + m;
-  }
-
-  // Short conveyor belt (docs/16 §2/§9.2): x[6.3,7.5], z width .56, top .98.
-  function shortBeltInfo() {
-    const core = GW.core || {};
-    const belt = (L.conveyor && L.conveyor.belt) || {};
-    const coreBelt = typeof core.conveyorBelt === "function" ? call(core, "conveyorBelt") : null;
-    const source = coreBelt && typeof coreBelt.minX === "number" ? coreBelt : null;
-    const rig = rigApi();
-    let rigZone = null;
-    if (typeof rig.getConveyorZone === "function") {
-      rigZone = call(rig, "getConveyorZone");
-      if (!rigZone || typeof rigZone.minX !== "number") rigZone = null;
-    }
+  // East iron-window opening (docs/17 §3): the belt is GONE; the internal target
+  // type stays "conveyor" for tolerance but the pick target is the window.
+  // GW.world.hatchOpening / GW.world.hatch (frozen metadata) are authoritative.
+  function windowInfo() {
     const world = GW.world || {};
-    const fallback = (world.zones && world.zones.conveyor) || null;
-    const minX = numOr(source && source.minX, numOr(belt.minX, numOr(rigZone && rigZone.minX, numOr(fallback && fallback.minX, BELT_DEFAULTS.minX))));
-    const maxX = numOr(source && source.maxX, numOr(belt.maxX, numOr(rigZone && rigZone.maxX, numOr(fallback && fallback.maxX, BELT_DEFAULTS.maxX))));
-    const width = numOr(belt.width, numOr(source && source.width, BELT_DEFAULTS.width));
-    const z = numOr(
-      source && typeof source.z === "number" ? source.z : null,
-      numOr(belt.z, numOr(L.conveyor && L.conveyor.pour && L.conveyor.pour.z, numOr(rigZone && rigZone.minZ != null ? (rigZone.minZ + rigZone.maxZ) / 2 : null, BELT_DEFAULTS.z)))
+    const hatch = world.hatch && typeof world.hatch === "object" ? world.hatch : {};
+    const opening =
+      (world.hatchOpening && typeof world.hatchOpening === "object" ? world.hatchOpening : null) ||
+      (hatch.opening && typeof hatch.opening === "object" ? hatch.opening : null);
+    const tuningHatch = (L.conveyor && L.conveyor.hatch) || {};
+    const centerX = numOr(hatch.x, numOr(tuningHatch.x, WINDOW_DEFAULTS.x));
+    const centerY = numOr(hatch.y, numOr(tuningHatch.y, WINDOW_DEFAULTS.y));
+    const centerZ = numOr(hatch.z, numOr(tuningHatch.z, WINDOW_DEFAULTS.z));
+    const width = numOr(hatch.width, numOr(tuningHatch.width, WINDOW_DEFAULTS.width));
+    const height = numOr(hatch.height, numOr(tuningHatch.height, WINDOW_DEFAULTS.height));
+    const planeX = numOr(
+      opening && opening.wallX,
+      numOr(opening && opening.minX, numOr(opening && opening.maxX, numOr(hatch.wallX, numOr(hatch.x, centerX))))
     );
-    const minZ = numOr(source && source.minZ, numOr(rigZone && rigZone.minZ, numOr(fallback && fallback.minZ, z - width / 2)));
-    const maxZ = numOr(source && source.maxZ, numOr(rigZone && rigZone.maxZ, numOr(fallback && fallback.maxZ, z + width / 2)));
-    const topY = numOr(belt.topY, numOr(source && source.topY, BELT_DEFAULTS.topY));
-    return { minX, maxX, minZ, maxZ, width, z, topY };
+    const minX = numOr(opening && opening.minX, planeX);
+    const maxX = numOr(opening && opening.maxX, planeX);
+    const minZ = numOr(opening && opening.minZ, centerZ - width / 2);
+    const maxZ = numOr(opening && opening.maxZ, centerZ + width / 2);
+    const minY = numOr(opening && opening.minY, centerY - height / 2);
+    const maxY = numOr(opening && opening.maxY, centerY + height / 2);
+    const pour = {
+      x: numOr(world.hatchPour && world.hatchPour.x, centerX - 0.28),
+      y: numOr(world.hatchPour && world.hatchPour.y, centerY - 0.1),
+      z: numOr(world.hatchPour && world.hatchPour.z, centerZ),
+    };
+    return {
+      id: "east-window",
+      kind: "window",
+      beltRemoved: true,
+      planeX,
+      minX,
+      maxX,
+      minZ,
+      maxZ,
+      minY,
+      maxY,
+      width,
+      height,
+      center: { x: centerX, y: centerY, z: centerZ },
+      pour,
+      zone: { minX, maxX, minZ, maxZ, minY, maxY, planeX },
+    };
   }
 
-  function conveyorZone() {
-    const belt = shortBeltInfo();
-    return { minX: belt.minX, maxX: belt.maxX, minZ: belt.minZ, maxZ: belt.maxZ };
-  }
-
-  // Short-belt "pour" spot (docs/16 §9.2 getConveyorPourPosition).
-  function beltPourPosition() {
+  // Window pour point (docs/17 §3): the window mouth, never a belt.  The rig is
+  // authoritative once it lands; hatch metadata is the shared fallback.  The
+  // legacy core.conveyorPour() value is only a tolerant last resort (the v0.7.4
+  // belt pour point is not a valid window target any more).
+  function windowPourPoint() {
+    const window = windowInfo();
     const rig = rigApi();
     if (typeof rig.getConveyorPourPosition === "function") {
       const pos = call(rig, "getConveyorPourPosition");
-      if (pos && typeof pos.x === "number" && typeof pos.z === "number") return { x: pos.x, y: pos.y, z: pos.z };
+      if (pos && typeof pos.x === "number" && typeof pos.z === "number") {
+        return { x: pos.x, y: numOr(pos.y, window.pour.y), z: pos.z };
+      }
+    }
+    if (window.pour && typeof window.pour.x === "number" && typeof window.pour.z === "number") {
+      return { x: window.pour.x, y: numOr(window.pour.y, window.center.y - 0.1), z: window.pour.z };
     }
     const core = GW.core || {};
     if (typeof core.conveyorPour === "function") {
       const pos = call(core, "conveyorPour");
-      if (pos && typeof pos.x === "number" && typeof pos.z === "number") return { x: pos.x, y: pos.y, z: pos.z };
+      if (pos && typeof pos.x === "number" && typeof pos.z === "number") {
+        return { x: pos.x, y: numOr(pos.y, window.pour.y), z: pos.z };
+      }
     }
-    const pour = (L.conveyor && L.conveyor.pour) || {};
-    return { x: numOr(pour.x, BELT_DEFAULTS.minX + (BELT_DEFAULTS.maxX - BELT_DEFAULTS.minX) / 2), z: numOr(pour.z, BELT_DEFAULTS.z) };
+    return window.pour;
   }
 
-  function trayOnBelt(x, z) {
-    return inZone(x, z, conveyorZone(), 0.02);
+  // Crosshair window aim (docs/17 §4): drag.js owns the camera-ray math while it
+  // is loaded; this local fallback keeps the prompt/QA facts alive if the drag
+  // layer is absent.
+  function windowAimInfo() {
+    const drag = dragApi();
+    if (typeof drag.getWindowAim === "function") {
+      const aim = call(drag, "getWindowAim");
+      if (aim && typeof aim === "object") return aim;
+    }
+    const window = windowInfo();
+    return {
+      on: false,
+      zone: "window",
+      point: null,
+      aimPoint: null,
+      distance: -1,
+      opening: window,
+      beltRemoved: true,
+    };
+  }
+
+  function currentDragState() {
+    const drag = dragApi();
+    if (typeof drag.getState === "function") {
+      const info = call(drag, "getState");
+      if (info && typeof info === "object") return info;
+    }
+    return null;
+  }
+
+  function draggedPosition() {
+    const drag = dragApi();
+    if (typeof drag.getCarriedPosition === "function") {
+      const pos = call(drag, "getCarriedPosition");
+      if (pos && typeof pos.x === "number") return { x: pos.x, y: numOr(pos.y, tableTopY()), z: pos.z };
+    }
+    if (!camera) return null;
+    return { x: camera.position.x, y: camera.position.y, z: camera.position.z };
   }
 
   function aimTablePoint(fresh) {
@@ -859,7 +924,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Crosshair raycast + occlusion picking (docs/14 §6)
+  // Crosshair raycast + occlusion picking (docs/14 §6 / docs/17 §3)
   // ---------------------------------------------------------------------------
 
   function interactables() {
@@ -880,6 +945,16 @@
     if (typeof magic.getInteractables === "function") {
       const magicList = call(magic, "getInteractables");
       if (Array.isArray(magicList)) for (const item of magicList) if (item) list.push(item);
+    }
+    // docs/17 §3 seam (window-dev): the east iron window itself is the pick
+    // target now that the belt proxy is deleted; scene exposes the frame /
+    // housing / padded opening proxy through GW.world.getHatchInteractables()
+    // (userData.type="conveyor", kind="window", id="east-window").  These are
+    // NOT duplicated by the rig.
+    const world = GW.world || {};
+    if (typeof world.getHatchInteractables === "function") {
+      const hatchList = call(world, "getHatchInteractables");
+      if (Array.isArray(hatchList)) for (const item of hatchList) if (item) list.push(item);
     }
     return list;
   }
@@ -1016,6 +1091,12 @@
       // magic owns the fixed brass detector; interaction only exposes it as a
       // crosshair target whose prompt is magic.getDetectorHint (docs/16 §7).
       value.detector = true;
+    } else if (type === "conveyor") {
+      // docs/17 §3: the internal tolerant target type stays "conveyor", but it
+      // is now the east iron window (userData.kind="window", id="east-window").
+      value.kind = typeof userData.kind === "string" ? userData.kind : "";
+      value.id = userData.id || value.id || "";
+      value.window = value.kind === "window" || value.id === "east-window";
     } else if (type === "golden") {
       value.goldenRevealed = goldenRevealed();
     } else if (type === "occluder") {
@@ -1091,7 +1172,7 @@
       automation: automationStatus(),
       detectorOwned: detectorOwned(),
       detector: detectorHint(),
-      belt: shortBeltInfo(),
+      window: windowAimInfo(),
       sugarActive: sugarActive(),
       challenge: d.challenge,
       nodes: Array.isArray(d.nodes) ? d.nodes : [],
@@ -1829,25 +1910,24 @@
     return true;
   }
 
-  // Tray movement (docs/16 §9.4): core.setTrayPosition only accepts a TABLE
-  // position in v6 (no permanent tray station); the rig then follows the committed
-  // position.  Returns the core result so the caller can decide between commit
-  // (drag.end) and restore (drag.cancel).
+  // Tray table release (docs/17 §4): core.setTrayPosition only accepts a TABLE
+  // position in v6.  The data commit is immediate; the visual is settled back by
+  // drag.beginReturnTo + interaction.update (continuous lower animation), never
+  // a telekinetic table-plane drag.
   function commitTrayPosition(x, z) {
     if (!state) return { ok: false, reason: "noState" };
     const result = coreCall("setTrayPosition", state, x, z);
     if (!okResult(result)) return result || { ok: false, reason: "unavailable" };
-    rigCall(["setTrayPositionVisual"], [result.x, result.z]);
     noteAction();
     forcedRay = true;
     return result;
   }
 
-  // Short-belt tray pour (docs/16 §3/§9.4): core.exportTray settles every bare
-  // chocolate on the tray once (+1 FOIL each, chocolatesExported += n, tray data
-  // position untouched); the rig plays pourTrayToWindow and returns the tray to
-  // its pre-drag table position.  The data position always stays on the table.
-  function pourTrayAtBelt(from) {
+  // Window tray pour (docs/17 §4): the data tray position never moves; the rig
+  // starts from the carried hand transform (`from`), arcs to the window mouth,
+  // tips and returns to the data table position.  core.exportTray settles every
+  // bare chocolate ONCE (+1 FOIL each, chocolatesExported += n).
+  function pourTrayAtWindow(from) {
     if (!state) return false;
     const count = trayCount();
     const result = coreCall("exportTray", state);
@@ -1858,21 +1938,27 @@
     const credited = Math.max(0, Math.floor(numOr(result && result.count, count)));
     noteAction();
     forcedRay = true;
+    const dataTray = trayInfo();
     const source = {
-      x: numOr(from && from.x, numOr(L.tray && L.tray.x, 3.35)),
+      x: numOr(from && from.x, numOr(dataTray && dataTray.x, numOr(L.tray && L.tray.x, 3.35))),
       y: numOr(from && from.y, tableTopY()),
-      z: numOr(from && from.z, numOr(L.tray && L.tray.z, 0.45)),
+      z: numOr(from && from.z, numOr(dataTray && dataTray.z, numOr(L.tray && L.tray.z, 0.45))),
     };
     const handled = rigCall(["pourTrayToWindow"], [{ count: credited, from: source, onDone: null }]);
     if (handled !== true) {
-      // Rig not landed yet: fall back to the authoritative data sync so the tray
-      // visual cannot stay on the belt.
-      rigCall(["setTrayPositionVisual", "setTrayPosition"], [source.x, source.z]);
+      // Rig not landed yet: never leave the visual in the hand; settle it back
+      // to the authoritative data table position.
+      rigCall(["setTrayPositionVisual", "setTrayPosition"], [
+        numOr(dataTray && dataTray.x, numOr(L.tray && L.tray.x, 3.35)),
+        numOr(dataTray && dataTray.z, numOr(L.tray && L.tray.z, 0.45)),
+      ]);
     }
     call(rigApi(), "syncTray", state);
     return true;
   }
 
+  // RMB down on the tray (docs/17 §4): start the hand carry.  No belt, no
+  // table-plane clamp; drag.js lifts the tray into the lower-right camera pose.
   function startTrayDrag() {
     if (!state) return false;
     if (!trayUnlocked()) return false;
@@ -1881,9 +1967,11 @@
     if (!tray) return false;
     const drag = dragApi();
     if (!drag || typeof drag.begin !== "function") return false;
-    if (!drag.begin(tray, "tray", { mode: "table" })) return false;
+    if (!drag.begin(tray, "tray", { mode: "hand" })) return false;
     dragging = true;
     dragKind = "tray";
+    pendingRelease = null;
+    hold.completed = false;
     phase = "dragging";
     prompt = "";
     clearHover();
@@ -2089,7 +2177,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Tray drag release resolution (docs/16 §3/§9.4)
+  // Tray hand-carry release resolution (docs/17 §4)
   // ---------------------------------------------------------------------------
 
   function trayPouring() {
@@ -2106,67 +2194,122 @@
     return false;
   }
 
-  function finishDrag(cancelled) {
-    if (!dragging) return;
+  function detachDragState() {
     dragging = false;
     dragKind = "";
-    if (phase === "dragging") phase = "idle";
+    pendingRelease = null;
+    if (phase === "dragging" || phase === "releasing") phase = "idle";
     forcedRay = true;
+  }
+
+  // Hand the visual back to drag.js for its continuous lower animation.  The
+  // object stays "dragging" until interaction.update sees isReturning() clear;
+  // then completePendingRelease() ends it.  Data is already committed for a
+  // table release; a restore leaves the data position untouched.
+  function beginDragRelease(kind, x, z) {
     const drag = dragApi();
-    if (cancelled || !drag || typeof drag.cancel !== "function") {
-      if (drag && typeof drag.cancel === "function") call(drag, "cancel");
+    const dest = kind === "table" ? { x: numOr(x, 0), y: tableTopY(), z: numOr(z, 0) } : null;
+    pendingRelease = { kind, x: dest ? dest.x : null, z: dest ? dest.z : null };
+    phase = "releasing";
+    forcedRay = true;
+    if (!drag || typeof drag.beginReturnTo !== "function") {
+      // Legacy/absent drag layer: release immediately and sync the rig visual.
+      call(drag, "end");
+      detachDragState();
+      if (dest) rigCall(["setTrayPositionVisual"], [dest.x, dest.z]);
       return;
     }
-    const moved = !!call(drag, "isMoved");
-    if (!moved) {
-      // RMB click on the tray (no actual movement): put the held bare chocolate
-      // stack on it / pick from it.  No tray-station/pour semantics in v0.7.4.
-      call(drag, "end");
+    call(drag, "beginReturnTo", dest);
+  }
+
+  function completePendingRelease() {
+    if (!pendingRelease) return;
+    const plan = pendingRelease;
+    const drag = dragApi();
+    call(drag, "end");
+    detachDragState();
+    if (plan.kind === "table") {
+      // The core data commit already happened; only the rig visual/mirror syncs.
+      rigCall(["setTrayPositionVisual"], [plan.x, plan.z]);
+    }
+    forcedRay = true;
+  }
+
+  // Focus/lock loss sets this through input.js so a carried tray is RESTORED
+  // (never released/poured) when the player alt-tabs or Escs mid-carry.
+  function inputInterrupted() {
+    const input = GW.input;
+    if (!input || typeof input.consumeSecondaryInterrupt !== "function") return false;
+    return call(input, "consumeSecondaryInterrupt") === true;
+  }
+
+  function finishDrag(cancelled) {
+    if (!dragging) return;
+    const drag = dragApi();
+    if (cancelled) {
+      // Pause / focus loss / end of run during the lower animation: settle the
+      // committed data position immediately (if any) and drop the drag.
+      const plan = pendingRelease;
+      pendingRelease = null;
+      if (drag && typeof drag.cancel === "function") call(drag, "cancel");
+      detachDragState();
+      if (plan && plan.kind === "table" && plan.x !== null && plan.z !== null) {
+        rigCall(["setTrayPositionVisual"], [plan.x, plan.z]);
+      }
+      return;
+    }
+    if (pendingRelease) return;
+    if (!drag || typeof drag.end !== "function") {
+      detachDragState();
+      return;
+    }
+    // Quick tap (released before drag.js CARRY_TAP_MS): keep the old tray
+    // place/pick semantics — it must not feel like a dead click.
+    const tap = typeof drag.isTap === "function" ? !!call(drag, "isTap") : !call(drag, "isMoved");
+    if (tap) {
       if (handChocolateCount() > 0) placeHeldChocolates({ kind: "tray" });
       else if (handBoxCount() === 0) pickFromTray();
+      lastReleaseZone = "tap";
+      beginDragRelease("restore");
       return;
     }
     const drop = call(drag, "getDropZone") || null;
-    const plane = call(drag, "getPlanePoint") || null;
-    if (!drop && !plane) {
-      call(drag, "cancel");
-      return;
-    }
-    const zone = drop && typeof drop.zone === "string" ? drop.zone : "table";
-    const x = numOr(drop && drop.x, numOr(plane && plane.x, 0));
-    const z = numOr(drop && drop.z, numOr(plane && plane.z, 0));
-    const start = call(drag, "getStart") || null;
-    // Release over the short belt: settle the tray's bare chocolates ONCE, play
-    // the pour/return animation, and leave the data tray position on the table
-    // (docs/16 §3: exportTray never moves data.tray).
-    if (zone === "belt") {
+    const zone = drop && typeof drop.zone === "string" ? drop.zone : "none";
+    lastReleaseZone = zone;
+    if (zone === "window") {
       const count = trayCount();
       if (count <= 0) {
-        // Empty tray: no pour, no settlement — just restore the visual.
-        call(drag, "cancel");
+        // Empty tray: restore, settle nothing (docs/17 §4).
         toast(P("trayEmpty"), 1200);
+        beginDragRelease("restore");
         return;
       }
-      const from = start
-        ? { x: start.x, y: numOr(start.y, tableTopY()), z: start.z }
-        : { x: numOr(L.tray && L.tray.x, 3.35), y: tableTopY(), z: numOr(L.tray && L.tray.z, 0.45) };
+      const from = draggedPosition();
       call(drag, "end");
-      const poured = pourTrayAtBelt(from);
+      detachDragState();
+      const poured = pourTrayAtWindow(from);
       if (!poured) {
-        // Core/rig pour API absent (integration window) or rejected: put the
-        // tray visual back on the table; the data position never left it.
-        rigCall(["setTrayPositionVisual", "setTrayPosition"], [from.x, from.z]);
+        const tray = trayInfo();
+        rigCall(["setTrayPositionVisual"], [
+          numOr(tray && tray.x, numOr(L.tray && L.tray.x, 3.35)),
+          numOr(tray && tray.z, numOr(L.tray && L.tray.z, 0.45)),
+        ]);
       }
       return;
     }
-    // Table release: core.setTrayPosition is the table-only validator; on reject
-    // the drag restores the previous valid position.
-    const result = commitTrayPosition(x, z);
-    if (!result || !okResult(result)) {
-      call(drag, "cancel");
+    if (zone === "table") {
+      const x = numOr(drop && drop.x, NaN);
+      const z = numOr(drop && drop.z, NaN);
+      const result = commitTrayPosition(x, z);
+      if (!okResult(result)) {
+        beginDragRelease("restore");
+        return;
+      }
+      beginDragRelease("table", numOr(result.x, x), numOr(result.z, z));
       return;
     }
-    call(drag, "end");
+    // Aimed at nothing: continuous restore to the table pose, data untouched.
+    beginDragRelease("restore");
   }
 
   // ---------------------------------------------------------------------------
@@ -2221,7 +2364,8 @@
     return "";
   }
 
-  // Short belt / window (docs/16 §3): only bare chocolates can be sent.
+  // East iron window (internal tolerant type "conveyor", docs/17 §3): only bare
+  // chocolates can be sent; the window itself is the pick target, no belt.
   function conveyorPrompt() {
     if (trayPouring()) return P("windowRunning");
     const heldState = handChocolateState();
@@ -2297,13 +2441,19 @@
     return "";
   }
 
+  // While the tray is carried (or lowering) the crosshair zone drives the copy
+  // (docs/17 §4): window = pour prompt, tabletop = place/restore prompt, other =
+  // carry prompt.  Empty tray over the window warns TRAY EMPTY.
   function computeDragPrompt() {
     if (!dragging) return "";
     if (dragKind !== "tray") return "";
+    if (pendingRelease) return "";
     const drag = dragApi();
     const drop = typeof drag.getDropZone === "function" ? call(drag, "getDropZone") : null;
-    if (drop && drop.zone === "belt") return trayCount() > 0 ? P("pourTray") : P("trayEmpty");
-    return "";
+    const zone = drop && typeof drop.zone === "string" ? drop.zone : "none";
+    if (zone === "window") return trayCount() > 0 ? P("pourTray") : P("trayEmpty");
+    if (zone === "table") return P("placeTray");
+    return P("carryTray");
   }
 
   // ---------------------------------------------------------------------------
@@ -2359,6 +2509,8 @@
     prySettles = [];
     dragging = false;
     dragKind = "";
+    pendingRelease = null;
+    lastReleaseZone = "";
     hit = null;
     hitOrder = [];
     blocked = false;
@@ -2457,9 +2609,18 @@
     if (!hold.active && phase === "holding") phase = "idle";
 
     if (dragging) {
-      call(dragApi(), "update", dt || 0);
+      const drag = dragApi();
+      call(drag, "update", dt || 0);
       raycastNow();
       applyHover();
+      if (pendingRelease) {
+        // Continuous lower animation in progress: end the drag only when the
+        // drag layer reports the return finished.
+        const returning = typeof drag.isReturning === "function" ? !!call(drag, "isReturning") : false;
+        prompt = "";
+        if (!returning) completePendingRelease();
+        return;
+      }
       prompt = computeDragPrompt();
       return;
     }
@@ -2547,6 +2708,8 @@
 
   GW.interaction.onSecondaryDown = function onSecondaryDown() {
     if (!ensureCamera() || !state || state.ended) return;
+    // A stale focus/lock-loss interruption must never leak into a fresh drag.
+    inputInterrupted();
     if (dragging || hold.active) return;
     if (!stampDispatch()) return;
     const fresh = dispatchTarget();
@@ -2582,12 +2745,14 @@
           toast(P("windowRunning"));
           return;
         }
+        // docs/17 §4: RMB down on the tray starts the hand carry.
         startTrayDrag();
         forcedRay = true;
         return;
       }
       if (type === "conveyor") {
-        // Short belt / window: only bare chocolates can be sent (docs/16 §3).
+        // East iron window (internal type "conveyor"): only bare chocolates can
+        // be sent (docs/17 §3).
         if (handChocolateCount() > 0) depositHeldChocolates();
         forcedRay = true;
         return;
@@ -2611,7 +2776,18 @@
 
   GW.interaction.onSecondaryUp = function onSecondaryUp() {
     if (!ensureCamera()) return;
-    if (dragging) finishDrag(false);
+    if (!dragging || pendingRelease) return;
+    // Focus / pointer-lock loss mid-carry must RESTORE the tray, never release
+    // it over whatever the frozen crosshair happened to point at.
+    if (inputInterrupted()) {
+      finishDrag(true);
+      return;
+    }
+    if (GW.input && typeof GW.input.canControl === "function" && !GW.input.canControl()) {
+      finishDrag(true);
+      return;
+    }
+    finishDrag(false);
   };
 
   GW.interaction.getPrompt = function getPrompt() {
@@ -2645,7 +2821,9 @@
     if (!hit) {
       return {
         type: "",
+        kind: "",
         id: "",
+        window: false,
         index: -1,
         crateIndex: -1,
         boxIndex: -1,
@@ -2667,7 +2845,9 @@
     }
     return {
       type: hit.type,
+      kind: typeof hit.kind === "string" ? hit.kind : "",
       id: hit.id,
+      window: !!(hit.window || hit.kind === "window"),
       index: hit.index,
       crateIndex: hit.crateIndex,
       boxIndex: hit.boxIndex,
@@ -2807,27 +2987,39 @@
     };
   }
 
+  // East-window target facts (docs/17 §3): the belt is gone; the target is the
+  // direct iron window opening.  `beltRemoved` stays true for QA.
   function conveyorSnapshot() {
     const info = refreshRigState(true);
     const conveyor = info && info.conveyor && typeof info.conveyor === "object" ? info.conveyor : {};
-    const belt = shortBeltInfo();
-    const pour = beltPourPosition();
-    const rig = rigApi();
-    const beltPos = typeof rig.getConveyorBeltPosition === "function" ? call(rig, "getConveyorBeltPosition") : null;
-    const pourPos = typeof rig.getConveyorPourPosition === "function" ? call(rig, "getConveyorPourPosition") : null;
+    const windowInfoSnap = windowInfo();
+    const pour = windowPourPoint();
     return {
+      target: "east-window",
+      kind: "window",
+      id: windowInfoSnap.id,
+      beltRemoved: true,
       running: !!conveyor.running,
       hatchOpen: !!conveyor.hatchOpen,
       phase: typeof conveyor.phase === "string" ? conveyor.phase : "",
-      zone: { minX: belt.minX, maxX: belt.maxX, minZ: belt.minZ, maxZ: belt.maxZ, width: belt.width, z: belt.z },
-      position:
-        beltPos && typeof beltPos.x === "number"
-          ? { x: beltPos.x, y: numOr(beltPos.y, belt.topY), z: beltPos.z }
-          : { x: (belt.minX + belt.maxX) / 2, y: belt.topY, z: belt.z },
-      pour:
-        pourPos && typeof pourPos.x === "number"
-          ? { x: pourPos.x, y: numOr(pourPos.y, belt.topY), z: pourPos.z }
-          : { x: pour.x, y: numOr(pour.y, belt.topY), z: pour.z },
+      zone: {
+        minZ: windowInfoSnap.minZ,
+        maxZ: windowInfoSnap.maxZ,
+        minY: windowInfoSnap.minY,
+        maxY: windowInfoSnap.maxY,
+        planeX: windowInfoSnap.planeX,
+      },
+      opening: {
+        minX: windowInfoSnap.minX,
+        maxX: windowInfoSnap.maxX,
+        minY: windowInfoSnap.minY,
+        maxY: windowInfoSnap.maxY,
+        minZ: windowInfoSnap.minZ,
+        maxZ: windowInfoSnap.maxZ,
+      },
+      position: { x: pour.x, y: pour.y, z: pour.z },
+      pour: { x: pour.x, y: pour.y, z: pour.z },
+      aim: windowAimInfo(),
       trayPouring: trayPouring(),
       trayPour: call(rigApi(), "getTrayPourState") || null,
       mask: !!(conveyor.maskVisible || (conveyor.mask && conveyor.mask.visible)),
@@ -2862,9 +3054,9 @@
 
   function traySnapshot() {
     const tray = trayInfo();
-    const belt = shortBeltInfo();
     const x = tray ? numOr(tray.x, 0) : numOr(L.tray && L.tray.x, 3.35);
     const z = tray ? numOr(tray.z, 0) : numOr(L.tray && L.tray.z, 0.45);
+    const drag = currentDragState();
     return {
       unlocked: trayUnlocked(),
       count: trayCount(),
@@ -2872,8 +3064,11 @@
       x,
       z,
       visible: !!tray,
-      // No permanent tray station in v0.7.4: data coordinates stay on the table.
-      onBelt: inZone(x, z, { minX: belt.minX, maxX: belt.maxX, minZ: belt.minZ, maxZ: belt.maxZ }, 0.02),
+      // No belt / permanent tray station in v0.7.5: data coordinates stay on
+      // the table; only the HELD visual can be up at the window (docs/17 §4).
+      carried: !!(drag && drag.carried),
+      dragZone: drag && typeof drag.zone === "string" ? drag.zone : "none",
+      windowAim: windowAimInfo(),
       pouring: trayPouring(),
       pourState: call(rigApi(), "getTrayPourState") || null,
     };
@@ -2934,12 +3129,47 @@
     return "";
   }
 
-  // Compact QA snapshot for the v0.7.4 manual flow (docs/16 §9.4).
+  function copyPoint(value) {
+    return {
+      x: numOr(value && value.x, 0),
+      y: numOr(value && value.y, 0),
+      z: numOr(value && value.z, 0),
+    };
+  }
+
+  // v0.7.5 tray hand-carry facts (docs/17 §4 / task-10 item 4): dragZone,
+  // dragMode, trayCarried, dragPose, lastReleaseZone, windowAim.
+  function dragSnapshot() {
+    const drag = currentDragState();
+    const position = draggedPosition();
+    return {
+      active: !!dragging,
+      kind: dragKind || "",
+      mode: drag && typeof drag.mode === "string" ? drag.mode : dragging ? "hand" : "",
+      zone: drag && typeof drag.zone === "string" ? drag.zone : "none",
+      carried: !!(drag && drag.carried),
+      returning: !!(drag && drag.returning),
+      releasing: !!pendingRelease,
+      tap: !!(drag && drag.tap),
+      moved: !!(drag && drag.moved),
+      pose: drag && drag.pose ? copyPoint(drag.pose) : position,
+      position,
+      aimMoved: drag && typeof drag.aimMoved === "number" ? drag.aimMoved : 0,
+      pendingRelease: pendingRelease
+        ? { kind: pendingRelease.kind, x: numOr(pendingRelease.x, 0), z: numOr(pendingRelease.z, 0) }
+        : null,
+      windowAim: windowAimInfo(),
+      lastReleaseZone,
+    };
+  }
+
+  // Compact QA snapshot for the v0.7.5 manual flow (docs/17 §4).
   GW.interaction.getManualState = function getManualState() {
     const info = derived();
     const handInfo = handSnapshot();
     const trayInfoSnap = traySnapshot();
     const stackInfo = stacksSnapshot();
+    const dragInfo = dragSnapshot();
     const d = data();
     const counts = dataCounts(d);
     const pourLeft = pouring.length ? Math.max(0, Math.round(pouring[0].leftMs)) : 0;
@@ -2947,6 +3177,7 @@
     const holdLeft = hold.active ? Math.max(0, Math.round(HOLD_MS - hold.elapsedMs)) : 0;
     let activePhase = "idle";
     if (state && state.ended) activePhase = "ended";
+    else if (pendingRelease) activePhase = "releasing";
     else if (dragging) activePhase = "dragging";
     else if (hold.active) activePhase = "holding";
     else if (trayPouring()) activePhase = "trayPouring";
@@ -2976,7 +3207,8 @@
         count: trayInfoSnap.count,
         capacity: trayInfoSnap.capacity,
         visible: trayInfoSnap.visible,
-        onBelt: trayInfoSnap.onBelt,
+        carried: trayInfoSnap.carried,
+        dragZone: trayInfoSnap.dragZone,
         pouring: trayInfoSnap.pouring,
       },
       conveyor: conveyorSnapshot(),
@@ -2988,13 +3220,14 @@
       detector: detectorSnapshot(),
       pry: prySnapshot(),
       dragging,
-      drag: dragging
-        ? {
-            kind: dragKind || "tray",
-            moved: !!call(dragApi(), "isMoved"),
-            zone: (call(dragApi(), "getZone") || "table"),
-          }
-        : null,
+      drag: dragInfo,
+      // v0.7.5 top-level QA facts (docs/17 §4 / task-10 item 4).
+      dragZone: dragInfo.zone,
+      dragMode: dragInfo.mode,
+      trayCarried: dragInfo.carried,
+      dragPose: dragInfo.pose,
+      lastReleaseZone,
+      windowAim: windowAimInfo(),
       busy: !!dragging || hold.active || pouring.length > 0 || prySettles.length > 0 || trayPouring(),
       openCrates: openCrateList(),
       openCrate: openCrateList().length ? openCrateList()[0] : -1,
@@ -3049,11 +3282,19 @@
   // Kept for older QA helpers: interaction state + the rig summary.
   GW.interaction.getRig = function getRig() {
     const rigState = refreshRigState(true);
+    const dragInfo = dragSnapshot();
     return {
       phase: state && state.ended ? "ENDED" : dragging ? "DRAGGING" : hold.active ? "HOLDING" : "MANUAL",
       busy: busyKind(),
       dragging,
       hold: holdSnapshot(),
+      drag: dragInfo,
+      dragZone: dragInfo.zone,
+      dragMode: dragInfo.mode,
+      trayCarried: dragInfo.carried,
+      dragPose: dragInfo.pose,
+      lastReleaseZone,
+      windowAim: windowAimInfo(),
       prompt,
       boardHover: lastBoardHover,
       linePaused: linePaused(),
@@ -3080,15 +3321,20 @@
   GW.interaction.getGolden = goldenSnapshot;
   GW.interaction.getAuto = autoSnapshot;
   GW.interaction.getDetector = detectorSnapshot;
+  GW.interaction.getWindowAim = windowAimInfo;
+  GW.interaction.getWindow = conveyorSnapshot;
 
   GW.interaction.getDebug = function getDebug() {
     const handInfo = handSnapshot();
     const trayInfoSnap = traySnapshot();
+    const dragInfo = dragSnapshot();
     const counts = dataCounts(data());
     return {
       frame,
       rayCount,
       hitType: hit ? hit.type : "",
+      hitKind: hit && typeof hit.kind === "string" ? hit.kind : "",
+      hitWindow: !!(hit && (hit.window || (hit.kind === "window"))),
       hitIndex: hit ? hit.index : -1,
       hitCrate: hit ? hit.crateIndex : -1,
       hitBox: hit ? hit.boxIndex : -1,
@@ -3100,7 +3346,7 @@
       speedMult: lastSpeedMult,
       busy: busyKind(),
       dragging,
-      phase,
+      phase: pendingRelease ? "releasing" : phase,
       prompt,
       hand: handInfo.count,
       handCapacity: handInfo.capacity,
@@ -3142,13 +3388,15 @@
       pouring: pouringSlots(),
       tableBoxes: tableBoxSnapshot(),
       trayPouring: trayPouring(),
-      drag: dragging
-        ? {
-            kind: dragKind || "tray",
-            moved: !!call(dragApi(), "isMoved"),
-            zone: (call(dragApi(), "getZone") || "table"),
-          }
-        : null,
+      drag: dragInfo,
+      // v0.7.5 top-level hand-carry QA facts (docs/17 §4).
+      dragZone: dragInfo.zone,
+      dragMode: dragInfo.mode,
+      trayCarried: dragInfo.carried,
+      dragPose: dragInfo.pose,
+      lastReleaseZone,
+      windowAim: windowAimInfo(),
+      window: conveyorSnapshot(),
       canPry: !!derived().canPry,
       crowbar: hasNode("t1-crowbar"),
       pryNeeded: pryNeeded(),
@@ -3158,5 +3406,14 @@
       rigBusy: !!call(rigApi(), "isBusy"),
       apiGaps: Object.keys(apiGaps),
     };
+  };
+
+  // v0.7.5 aliases: task/tests may read interaction.getState() and the carry flag.
+  GW.interaction.getState = GW.interaction.getManualState;
+  GW.interaction.isTrayCarried = function isTrayCarried() {
+    return !!dragging && !pendingRelease;
+  };
+  GW.interaction.getDragZone = function getDragZone() {
+    return dragSnapshot().zone;
   };
 })();
