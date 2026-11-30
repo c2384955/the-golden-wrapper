@@ -1,0 +1,55 @@
+{
+  "title": {
+    "controls": "Left stick walk · Swipe right to look · Tap WORK for quick actions; hold to pour or unwrap · Tap USE to pick up, put down or take a box · Hold USE and swipe to carry the tray to the iron window"
+  },
+  "prompt": {
+    "holdPour": "HOLD WORK TO POUR",
+    "holdUnwrap": "HOLD WORK TO UNWRAP",
+    "dragTray": "HOLD USE TO CARRY",
+    "carryTray": "CARRYING THE TRAY",
+    "placeTray": "DROP THE TRAY BACK ON THE TABLE",
+    "pourTray": "RELEASE USE ON THE WINDOW",
+    "placeChocolate": "PUT DOWN CHOCOLATES"
+  },
+  "board": {
+    "hint": "AIM AND TAP WORK TO INSTALL"
+  },
+  "errors": {
+    "webgl": "This browser cannot start the factory. Please use a current mobile browser with hardware acceleration enabled.",
+    "pointerLock": "Touch controls are unavailable in this browser.",
+    "clickToLook": "",
+    "fallbackHint": ""
+  },
+  "diag": {
+    "title": "TOUCH DIAGNOSTICS",
+    "hint": "Tap, hold and swipe, then pause. This log stays on screen.",
+    "target": "INPUT TARGET",
+    "raw": "TOUCH MODE",
+    "requests": "REQUESTS",
+    "losses": "PAUSES",
+    "spikes": "FILTERED",
+    "moves": "LOOK MOVES",
+    "deltas": "LAST DELTAS",
+    "focus": "FOCUS",
+    "visibility": "VISIBILITY",
+    "cursor": "TOUCH ONLY",
+    "latency": "TAP TO ACTION",
+    "dispatch": "DISPATCH FRAME",
+    "error": "LAST ERROR",
+    "waiting": "PLAY THE GAME TO START RECORDING"
+  },
+  "touch": {
+    "work": "WORK",
+    "use": "USE",
+    "hold": "HOLD",
+    "pause": "PAUSE",
+    "paused": "PAUSED",
+    "resume": "TAP TO RESUME",
+    "fullscreen": "FULLSCREEN",
+    "exitFullscreen": "EXIT FULLSCREEN",
+    "rotateTitle": "ROTATE YOUR PHONE",
+    "rotateBody": "This game is played in landscape.",
+    "workSub": "HOLD",
+    "useSub": "HOLD"
+  }
+}

@@ -4,6 +4,11 @@
   const COPY = GW.COPY;
   const T = GW.TUNING;
   const $ = (id) => document.getElementById(id);
+  /* v0.7.8: the mobile build sets GW.MOBILE before this module runs and loads
+   * src/input/touch.js instead of src/input/input.js.  Desktop stays on the
+   * pointer-lock input layer and keeps the exact v0.7.7 behaviour.  The build
+   * header owns the mobile flag so the desktop artifact never carries it. */
+  const MOBILE = !!(GW && GW.MOBILE === true);
 
   let renderer = null;
   let state = null;
@@ -63,6 +68,21 @@
       setText("diag-title", COPY.diag.title);
       setText("diag-hint", COPY.diag.hint);
     }
+    if (MOBILE && COPY.touch) {
+      const touch = COPY.touch;
+      setText("touch-work-label", touch.work);
+      setText("touch-use-label", touch.use);
+      setText("touch-work-sub", touch.workSub || touch.hold);
+      setText("touch-use-sub", touch.useSub || touch.hold);
+      setText("pause-title", touch.paused);
+      setText("pause-hint", touch.resume);
+      setText("rotate-title", touch.rotateTitle);
+      setText("rotate-body", touch.rotateBody);
+      setText("btn-fullscreen-title", touch.fullscreen);
+      setText("btn-fullscreen-pause", touch.fullscreen);
+      const pauseButton = $("btn-pause");
+      if (pauseButton) pauseButton.setAttribute("aria-label", touch.pause || "PAUSE");
+    }
   }
 
   function applyPixelRatio() {
@@ -94,6 +114,47 @@
     return GW.core.createState({ mode: "new" });
   }
 
+  /* v0.7.8: one pause/resume path for pointer-lock loss, visibility loss, the
+   * mobile pause button and portrait rotation.  On the desktop the observable
+   * behaviour is unchanged; on mobile interruptHolds() restores a carried tray
+   * and cancels a WORK hold before the overlay freezes the loop. */
+  function pauseGame() {
+    if (!playing || ended) return;
+    if (MOBILE && GW.input && typeof GW.input.interruptHolds === "function") {
+      try { GW.input.interruptHolds(); } catch (error) { /* input layer is optional */ }
+    }
+    if (GW.interaction && GW.interaction.onPrimaryCancel) GW.interaction.onPrimaryCancel();
+    if (GW.interaction && typeof GW.interaction.onPause === "function") {
+      try { GW.interaction.onPause(); } catch (error) { /* presentation only */ }
+    }
+    document.body.classList.remove("is-locked");
+    document.body.classList.add("is-paused");
+    paused = true;
+    const screen = $("pause-screen");
+    if (screen) screen.hidden = false;
+  }
+
+  function resumeGame() {
+    if (!playing || ended) return;
+    paused = false;
+    document.body.classList.remove("is-paused");
+    const screen = $("pause-screen");
+    if (screen) screen.hidden = true;
+    if (GW.input.isFallback && GW.input.isFallback()) return;
+    GW.input.enterGame($("game-canvas"));
+  }
+
+  function mobilePortrait() {
+    return MOBILE && window.innerHeight > window.innerWidth;
+  }
+
+  function syncMobileOrientation() {
+    if (!MOBILE) return;
+    const portrait = mobilePortrait();
+    document.body.classList.toggle("is-portrait", portrait);
+    if (portrait) pauseGame();
+  }
+
   function magic() {
     return (GW.world && GW.world.magic) || null;
   }
@@ -116,6 +177,9 @@
     lastAutoPauseReason = "";
     goldenView = { active: false, elapsed: 0, duration: goldenViewDuration(), done: false };
     document.body.classList.remove("is-locked");
+    document.body.classList.remove("is-paused");
+    document.body.classList.add("is-playing");
+    if (MOBILE) document.body.classList.add("is-mobile");
     if (GW.world && typeof GW.world.setAnimationScale === "function") GW.world.setAnimationScale(1);
     GW.world.reset(state);
     if (GW.world.rig && typeof GW.world.rig.reset === "function") GW.world.rig.reset(state);
@@ -145,6 +209,7 @@
     /* v0.7.7 (docs/20 §3): a CONTINUE that saved a revealed golden resumes the
      * in-front view and auto-settles instead of leaving the player stuck. */
     if (goldenRevealedNow()) armGoldenView();
+    syncMobileOrientation();
   }
 
   function saveNow() {
@@ -236,6 +301,8 @@
     if (GW.world && typeof GW.world.setAnimationScale === "function") GW.world.setAnimationScale(1);
     GW.input.leaveGame();
     document.body.classList.remove("is-locked");
+    document.body.classList.remove("is-playing");
+    document.body.classList.remove("is-paused");
     GW.hud.setVisible(false);
     if ($("pause-screen")) $("pause-screen").hidden = true;
     $("hud").hidden = true;
@@ -526,18 +593,11 @@
         if (playing && !paused && !ended) GW.interaction.onSecondaryUp();
       },
       onHint: (message) => GW.hud.toast(message, 4200),
-      onPointerLockLost: () => {
-        if (!playing || ended) return;
-        if (GW.interaction && GW.interaction.onPrimaryCancel) GW.interaction.onPrimaryCancel();
-        if (GW.interaction && typeof GW.interaction.onPause === "function") {
-          try { GW.interaction.onPause(); } catch (error) { /* presentation only */ }
-        }
-        document.body.classList.remove("is-locked");
-        paused = true;
-        $("pause-screen").hidden = false;
-      },
+      onPauseRequested: () => pauseGame(),
+      onPointerLockLost: () => pauseGame(),
       onPointerLockGained: () => {
         document.body.classList.add("is-locked");
+        document.body.classList.remove("is-paused");
         paused = false;
         $("pause-screen").hidden = true;
       },
@@ -548,28 +608,24 @@
     $("btn-continue").addEventListener("click", () => start("continue"));
     $("btn-demo").addEventListener("click", () => start("demo"));
     $("btn-again").addEventListener("click", () => start("new"));
-    $("pause-screen").addEventListener("click", () => {
-      if (!playing || ended) return;
-      paused = false;
-      $("pause-screen").hidden = true;
-      if (GW.input.isFallback()) return;
-      GW.input.enterGame(canvas);
-    });
+    $("pause-screen").addEventListener("click", () => resumeGame());
 
     window.addEventListener("resize", () => {
       applyPixelRatio();
       GW.world.resize(window.innerWidth, window.innerHeight);
+      syncMobileOrientation();
     });
+    window.addEventListener("orientationchange", syncMobileOrientation);
+    if (MOBILE) {
+      document.body.classList.add("is-mobile");
+      window.addEventListener("blur", () => {
+        if (playing && !ended && !paused) pauseGame();
+      });
+    }
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden && playing && !ended && !GW.input.isFallback()) {
-        if (GW.interaction && GW.interaction.onPrimaryCancel) GW.interaction.onPrimaryCancel();
-        if (GW.interaction && typeof GW.interaction.onPause === "function") {
-          try { GW.interaction.onPause(); } catch (error) { /* presentation only */ }
-        }
-        paused = true;
-        $("pause-screen").hidden = false;
-      }
+      if (document.hidden && !(GW.input.isFallback && GW.input.isFallback())) pauseGame();
     });
+    syncMobileOrientation();
 
     GW.app = {
       get state() { return state; },
@@ -580,6 +636,8 @@
       start,
       saveNow,
       showEnd,
+      pause: () => pauseGame(),
+      resume: () => resumeGame(),
     };
 
     if (location.search.indexOf("qa=1") >= 0) {

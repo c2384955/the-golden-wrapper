@@ -1,30 +1,31 @@
 #!/usr/bin/env python3
-"""Audit the built single-file game for copy, licences and packaging rules.
+"""Audit the built single-file Golden Wrapper game (desktop or mobile).
 
 Usage: python tools/check_copy.py [game/the-golden-wrapper.html]
+       python tools/check_copy.py --mobile [game/the-golden-wrapper-mobile.html]
 
 Checks:
-  * required concert facts are present verbatim in copy.json and the built HTML
+  * required concert facts are present verbatim in copy.json / merged copy
   * required credits tokens are present
   * one inline <script>, no external scripts/stylesheets, no runtime fetch
   * no console.log / debugger / source-map comment
   * no browser code that positions, warps or clamps the OS cursor
   * file size is within the single-file budget
   * copy.json does not invent show time/price/line-up fields
-  * v0.7.7 contract: 11 nodes, 50 crates x 8 boxes x 60 chocolates,
-    save v6, 2 FOIL economy, 7.4 m table, east iron window target, true 2x2x2
-    crate (1.20x0.82x0.50 / box lidH 0.028), tray 72, complete open-crate frame
-    with pried panels, golden presented outside containers, magic hands removed
-    with carrier models, handheld detector wired, automation pours a box into a
-    heap and unwraps from the heap (autoUnwrapStackPiece/autoPourBox), and the
-    revealed golden is viewed in front of the camera then auto-settled
-    (goldenViewMs/claimGoldenNow).
+  * v0.7.8 contract: 11 nodes, 50 crates x 8 boxes x 60 chocolates, save v6,
+    2 FOIL economy, 7.4 m table, east iron window target, true 2x2x2 crate,
+    tray 72, handheld detector, automation pours a box into a heap and unwraps
+    from it, golden front view/settlement, plus the v0.7.8 wallPlanks wall and
+    steel H-frame table markers.
+  * --mobile: merged copy-mobile/tuning-mobile, touch controls, no
+    keyboard/mouse/pointer-lock APIs or desktop-only copy, no input/input.js.
 
 Only Python's standard library is used.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import sys
@@ -32,8 +33,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_HTML = ROOT / "game" / "the-golden-wrapper.html"
+MOBILE_HTML = ROOT / "game" / "the-golden-wrapper-mobile.html"
 COPY = ROOT / "src" / "copy.json"
+COPY_MOBILE = ROOT / "src" / "copy-mobile.json"
 TUNING = ROOT / "src" / "tuning.json"
+TUNING_MOBILE = ROOT / "src" / "tuning-mobile.json"
 
 FACTS = [
     "11 December",
@@ -101,14 +105,77 @@ def strip_js_comments(text: str) -> str:
     return re.sub(r"//[^\n]*", "", without_blocks)
 
 
+def deep_merge(base: object, override: object) -> object:
+    if not isinstance(base, dict) or not isinstance(override, dict):
+        return override
+    merged = {key: value for key, value in base.items()}
+    for key, value in override.items():
+        if key in merged and isinstance(merged[key], dict) and isinstance(value, dict):
+            merged[key] = deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+MOBILE_FORBIDDEN_INPUT = [
+    (r"requestPointerLock", "requestPointerLock"),
+    (r"pointerLockElement", "pointerLockElement"),
+    (r"exitPointerLock", "exitPointerLock"),
+    (r"addEventListener\(\s*[\"']keydown[\"']", "keydown listener"),
+    (r"addEventListener\(\s*[\"']keyup[\"']", "keyup listener"),
+    (r"addEventListener\(\s*[\"']mousedown[\"']", "mousedown listener"),
+    (r"addEventListener\(\s*[\"']mousemove[\"']", "mousemove listener"),
+    (r"addEventListener\(\s*[\"']mouseup[\"']", "mouseup listener"),
+    (r"addEventListener\(\s*[\"']contextmenu[\"']", "contextmenu listener"),
+]
+
+MOBILE_DESKTOP_COPY = [
+    (r"\bWASD\b", "WASD control copy"),
+    (r"\bMouse look\b", "Mouse look copy"),
+    (r"\bLeft click\b", "Left click copy"),
+    (r"\bRight click\b", "Right click copy"),
+    (r"HOLD LEFT", "HOLD LEFT copy"),
+    (r"CLICK TO LOOK", "CLICK TO LOOK copy"),
+    (r"DRAG THE TRAY", "DRAG THE TRAY copy"),
+    (r"AIM AND LEFT CLICK", "AIM AND LEFT CLICK copy"),
+]
+
+MOBILE_MARKERS = [
+    "GW_MOBILE",
+    "src/input/touch.js",
+    'id="touch-controls"',
+    'id="joystick"',
+    'id="joystick-knob"',
+    'id="btn-work"',
+    'id="btn-use"',
+    'id="btn-pause"',
+    'id="rotate-screen"',
+    'id="btn-fullscreen-title"',
+    'id="btn-fullscreen-pause"',
+    "touch-action: none",
+    "safe-area-inset",
+    "user-scalable=no",
+    "viewport-fit=cover",
+]
+
+
 def main() -> int:
-    target = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_HTML
+    parser = argparse.ArgumentParser(description="Audit the built single-file Golden Wrapper game.")
+    parser.add_argument("target", nargs="?", default=None, help="built HTML path")
+    parser.add_argument("--mobile", action="store_true", help="audit the touch-only mobile build")
+    args = parser.parse_args()
+    mobile = bool(args.mobile)
+    target = Path(args.target) if args.target else (MOBILE_HTML if mobile else DEFAULT_HTML)
     if not target.exists():
-        fail(f"built game not found: {target}; run python tools/build_game.py")
+        fail(f"built game not found: {target}; run python tools/build_game.py" + (" --mobile" if mobile else ""))
     html = target.read_text(encoding="utf-8")
     copy_text = COPY.read_text(encoding="utf-8")
     copy = json.loads(copy_text)
     tuning = json.loads(TUNING.read_text(encoding="utf-8"))
+    if mobile:
+        copy = deep_merge(copy, json.loads(COPY_MOBILE.read_text(encoding="utf-8")))
+        tuning = deep_merge(tuning, json.loads(TUNING_MOBILE.read_text(encoding="utf-8")))
+        copy_text = json.dumps(copy, ensure_ascii=False)
 
     facts = copy.get("facts", {})
     if not isinstance(facts, dict):
@@ -332,7 +399,14 @@ def main() -> int:
         if gone in nodes_copy:
             fail(f"copy.json still has old node {gone}")
     controls = copy.get("title", {}).get("controls", "")
-    if ("hold to unwrap or pour" not in controls or "take box" not in controls
+    if mobile:
+        lower_controls = str(controls).lower()
+        if ("stick" not in lower_controls or "work" not in lower_controls
+                or "use" not in lower_controls or "swipe" not in lower_controls
+                or "iron window" not in lower_controls or "hold" not in lower_controls):
+            fail("copy-mobile.json title.controls must describe the left stick, right swipe, "
+                 "WORK/USE taps and holds and the iron window")
+    elif ("hold to unwrap or pour" not in controls or "take box" not in controls
             or "to carry" not in controls or "iron window" not in controls
             or "detector" not in controls):
         fail("copy.json title.controls must describe hold-to-unwrap-or-pour, take box, "
@@ -369,6 +443,49 @@ def main() -> int:
         if gone in html:
             fail(f"built HTML still contains obsolete marker: {gone}")
 
+    # ---- v0.7.8 wall/table + mobile branch markers -----------------------
+    for marker in ("wallPlanks", "roomTimber", "tableSteel", "tableBase", "crossBeams",
+                   "lowStretchers", "longLowerRails", "braces", "withinFootprint"):
+        if marker not in html:
+            fail(f"built HTML missing v0.7.8 modeling marker: {marker}")
+    if re.search(r"texture\(\s*[\"']brick[\"']|repeated\(\s*[\"']brick[\"']|\bbrick\s*\(\s*ctx", game):
+        fail("generated game still contains the removed brick texture/painter")
+    if mobile:
+        for marker in MOBILE_MARKERS:
+            if marker not in html:
+                fail(f"mobile build missing marker: {marker}")
+        if "src/input/input.js" in html:
+            fail("mobile build must not include the desktop input layer")
+        for pattern, label in MOBILE_FORBIDDEN_INPUT:
+            if re.search(pattern, game):
+                fail(f"mobile build contains forbidden input API/listener: {label}")
+        for pattern, label in MOBILE_DESKTOP_COPY:
+            # Audit the merged COPY values and the HTML shell, not the internal
+            # English fallback strings in interaction.js: those are never shown
+            # when COPY is present and are not mobile UI.
+            if re.search(pattern, copy_text, re.IGNORECASE) or re.search(pattern, shell, re.IGNORECASE):
+                fail(f"mobile build still contains desktop-only copy: {label}")
+        touch_copy = copy.get("touch") or {}
+        for key in ("work", "use", "hold", "pause", "paused", "resume", "fullscreen",
+                    "exitFullscreen", "rotateTitle", "rotateBody"):
+            if not isinstance(touch_copy.get(key), str) or not touch_copy.get(key):
+                fail(f"copy-mobile.json touch.{key} missing")
+        touch = tuning.get("touch") or {}
+        if touch.get("joystickDeadzone") != 0.15:
+            fail(f"tuning-mobile.json touch.joystickDeadzone must be 0.15, found {touch.get('joystickDeadzone')!r}")
+        for key in ("lookSensitivity", "lookZoneStart", "lookMaxStepPx"):
+            if not isinstance(touch.get(key), (int, float)) or touch.get(key) <= 0:
+                fail(f"tuning-mobile.json touch.{key} missing/not positive")
+        for token in ("HOLD WORK TO POUR", "HOLD WORK TO UNWRAP", "HOLD USE TO CARRY",
+                      "ROTATE YOUR PHONE"):
+            if token not in html:
+                fail(f"mobile build missing touch copy: {token}")
+    else:
+        for marker in ("GW_MOBILE", 'id="touch-controls"', "src/input/touch.js",
+                       "src/shell-mobile.html"):
+            if marker in html:
+                fail(f"desktop build must not contain mobile marker: {marker}")
+
     # ---- demo contract ----------------------------------------------------
     demo = (tuning.get("demo") or {}).get("state") or {}
     if demo.get("version") != 6:
@@ -378,9 +495,13 @@ def main() -> int:
     if demo.get("challenge") != 3:
         fail(f"demo.state.challenge must be 3, found {demo.get('challenge')!r}")
 
-    print(f"[copy] OK: {target.relative_to(ROOT) if target.is_relative_to(ROOT) else target}")
-    print(f"[copy] {size:,} bytes; 1 inline <script>; facts=5; credits tokens={len(CREDIT_TOKENS)}; cursor-control guards={len(FORBIDDEN_CURSOR_CONTROL)}")
-    print(f"[copy] nodes={len(nodes)}; pile=50x8x60; save v6; 2 FOIL; C1 15 manual; C2 156; table 7.4; east iron window (belt data-only); crate 1.20x0.82x0.50 2x2x2; tray 72; handheld detector; heap unwrap; golden front view; copy keys={len(copy)}")
+    label = "mobile" if mobile else "desktop"
+    print(f"[copy:{label}] OK: {target.relative_to(ROOT) if target.is_relative_to(ROOT) else target}")
+    print(f"[copy:{label}] {size:,} bytes; 1 inline <script>; facts=5; credits tokens={len(CREDIT_TOKENS)}; cursor-control guards={len(FORBIDDEN_CURSOR_CONTROL)}")
+    print(f"[copy:{label}] nodes={len(nodes)}; pile=50x8x60; save v6; 2 FOIL; C1 15 manual; C2 156; table 7.4; east iron window (belt data-only); crate 1.20x0.82x0.50 2x2x2; tray 72; handheld detector; heap unwrap; golden front view; wallPlanks; steel H-frame table; copy keys={len(copy)}")
+    if mobile:
+        print("[copy:mobile] touch-only input layer; no src/input/input.js; no keyboard/mouse/pointer-lock APIs; "
+              "WORK/USE/joystick/rotate/fullscreen markers present")
     return 0
 
 

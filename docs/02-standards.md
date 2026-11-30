@@ -1,6 +1,6 @@
 # 规范文档 — 写作 / 代码 / 交互 / 素材 / Prompt / Git / 测试
 
-版本 v0.7.7 · 2026-11-01 · 状态：自动线倒箱→堆上拆糖 / 金券面前查看→金光→结算完成；代码/静态门禁全绿；已保存检查点 `v0.7.7-checkpoint`（非 release/acceptance）；Chrome/Edge 运行验收 HELD
+版本 v0.7.8 · 2026-11-30 · 状态：木条板墙 / 钢构 H 架长桌 / 同源手机触屏分支完成；代码/静态门禁全绿；已保存检查点 `v0.7.8-checkpoint`（非 release/acceptance）；Chrome/Edge 运行验收与手机真机验收 HELD
 
 本文件是所有产出的"写法规矩"。它只服务一个目的：**让交付物满足课程要求、不踩评分表的坑，并且不会因为技术选择而返工。**
 
@@ -33,27 +33,37 @@
 ## 3. 文件与命名规范
 
 ```text
-game/the-golden-wrapper.html   # 唯一运行时文件（构建产物，含内联 three.js）
-src/shell.html                 # 开发期 HTML/CSS 骨架
-src/copy.json                  # 所有游戏内文案（游戏与检查工具共用）
-src/tuning.json                # 所有数值（游戏与模拟器共用，唯一事实来源）
-src/boot.js                    # 启动、菜单/存档、主循环、性能治理
-src/core/*.js                  # 规则层：state/golden/automation/economy/challenges/hunt/save/select（hunt 在 v0.7.4 删除）
-src/world/*.js                 # 表现层：scene/objects/pile/interaction/drag/board/hud/fx/materials（v0.7.4 以 magic 取代 objects）
-src/input/input.js             # 指针锁定、raw、键盘、降级转向
-tools/vendor_three.py          # 下载/校验/清理 three.min.js 并写入 .tmp
-tools/build_game.py            # 合并 src + three → game/the-golden-wrapper.html
-tools/balance_sim.py           # 数值模拟（仅标准库）
-tools/core_test.py             # core 纯规则测试（Python 入口 + 本机 Node）
-tools/check_copy.py            # 检查事实/文案/版权/外部资源/单脚本/体积
-tools/e2e_test.py              # M1–M3 历史浏览器验收（保留，不改）
-tools/e2e_v07.py               # v0.7 浏览器验收（新）
-docs/0N-*.md                   # 文档（08 鼠标诊断，09 v0.7 接口合同）
+game/the-golden-wrapper.html          # 桌面运行时文件（构建产物，含内联 three.js）
+game/the-golden-wrapper-mobile.html   # 手机触屏分支（同源构建，不含桌面输入层）
+src/shell.html                        # 桌面开发期 HTML/CSS 骨架
+src/shell-mobile.html                 # 手机开发期 HTML/CSS 骨架（安全区/控件/旋转提示/全屏）
+src/copy.json                         # 桌面所有游戏内文案
+src/copy-mobile.json                  # 手机覆盖文案（触屏提示；深合并，桌面不受影响）
+src/tuning.json                       # 所有玩法数值（唯一事实来源）
+src/tuning-mobile.json                # 仅触屏表现参数（deadzone/look；不改玩法）
+src/boot.js                           # 启动、菜单/存档、主循环、性能治理；MOBILE 分支
+src/core/*.js                         # 规则层：state/golden/automation/economy/challenges/save/select
+src/world/*.js                        # 表现层：scene/magic/pile/interaction/drag/board/hud/fx/materials
+src/input/input.js                    # 桌面指针锁定/raw/键盘/降级转向（手机构建不包含）
+src/input/touch.js                    # 手机触控输入层（pointer/touch only；手机构建专用）
+tools/vendor_three.py                 # 下载/校验/清理 three.min.js 并写入 .tmp
+tools/build_game.py                   # 合并 src + three → 两个 build（--mobile 选手机）
+tools/balance_sim.py                  # 数值模拟（仅标准库）
+tools/core_test.py                    # core 纯规则测试（Python 入口 + 本机 Node）
+tools/check_copy.py                   # 检查事实/文案/版权/外部资源/单脚本/体积；--mobile
+tools/e2e_test.py                     # M1–M3 历史浏览器验收（保留，不改）
+tools/e2e_v07.py                      # v0.7 浏览器验收 + 双产物 static-only
+tools/mobile_input_test.js            # 手机触控 Node+DOM stub harness（无浏览器）
+tools/mobile_test.py                  # 运行触控 harness + touch.js 静态检查
+tools/scene_probe.py                  # 无浏览器场景/建模 QA（v0.7.8 28 groups）
+tools/soft_render.py                  # 软件审查渲染（结构证据，不是浏览器验收）
+docs/0N-*.md                          # 文档（22 为当前合同）
 ```
 
 - 文件名全小写 + 连字符，只用 ASCII；不建空文件夹。
-- 最终文件名 `the-golden-wrapper.html` **冻结**。
-- `src/` 是开发源码，不是运行时依赖；最终产品仍是一个 HTML、一个内联 `<script>`。
+- 桌面文件名 `the-golden-wrapper.html` **冻结**；手机文件名 `the-golden-wrapper-mobile.html` **冻结**。
+- `src/` 是开发源码，不是运行时依赖；每个最终产品各是一个 HTML、一个内联 `<script>`。
+- 手机版**不打包** `src/input/input.js`；桌面版**不打包** `src/input/touch.js`；两者共用 core/world/boot。
 - 临时文件、缓存 tarball、截图、测试报告放 `.tmp/`（已 gitignore），不提交。
 
 ---
@@ -76,8 +86,8 @@ docs/0N-*.md                   # 文档（08 鼠标诊断，09 v0.7 接口合同
 ```text
 src/core/   规则层：state / golden / automation / economy / challenges / save / select。禁止 import three.js，禁止直接操作 DOM。
 src/world/  表现层：scene / magic / pile / interaction / drag / board / hud / fx。只读 core 的状态，不写规则。
-src/input/  指针锁定、键盘、降级转向模式。
-src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理。
+src/input/  桌面：指针锁定、键盘、降级转向；手机：touch.js 触屏（不含桌面输入层）。
+src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理、MOBILE 分支。
 ```
 
 理由：规则层可独立测试、渲染层可并行开发、出问题能快速定位。**3D 是硬性要求，不存在降级到 2D 的方案**；分层是为了把 3D 做稳，不是退路。**core 里出现 `THREE.` 或 `document.` 视为违规。**
@@ -86,6 +96,7 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 
 - 碰撞：只用矩形边界夹取 + AABB 推出，**不写重力、不做跳跃**；箱堆每个非空板条箱一个 AABB，空箱移除碰撞。
 - 指针锁定：必须在用户点击后调用 `requestPointerLock()`；单一锁定元素 `#game-canvas`；优先 `unadjustedMovement:true`，失败回退普通；锁定后 400ms 内忽略 movement，再用 settle 安静守卫 + 启动视角预算 + 尖峰/小噪声过滤；**不 warp/夹取/模拟光标**；锁定时用 CSS 隐藏光标；瞬态失败显示 CLICK TO LOOK 并重试，只有真实失败才进入键盘转向（`Q/E` 转、`R/F` 抬低头）。
+- **手机版输入（v0.7.8）**：手机构建不打包 `src/input/input.js`，只用 `src/input/touch.js` 的 Pointer Events（`pointerType==="touch"`）；禁止键盘/鼠标/pointer-lock 监听与 API；坐标用 `event.x/event.y`，不用 `clientX/clientY/pageX/offsetX`。左下摇杆移动（死区 0.15/回中），右侧滑动看视角，WORK/USE 分别映射 `onPrimary*`/`onSecondary*`；暂停/失焦/旋转用 `interruptHolds()` 恢复托盘/取消长按。桌面键鼠体验不变。
 - 全局阻止右键菜单（`contextmenu.preventDefault()`）。
 - 拖动：只拖托盘；位置夹在桌面矩形内（短传送带已删除，不再有带区），受交互距离限制；拖到桌面松手提交位置；瞄铁窗松手触发一次性倾倒并把视觉回拖动前桌位；空托盘不结算；可覆盖空箱位，不能压关闭箱/活动堆/出桌；**巧克力/箱子不用拖拽，只用右键拿起/放下**。
 - 长按左键：手上有带纸巧克力时，瞄桌箱→倒箱优先；其他目标→700ms 读条（准星圆环）拆整叠；松开/失焦/暂停/物品变化取消；短按不执行其他动作。桌面关闭箱倒箱统一改为左键长按 700ms + 1.4s；右键改为拿回桌面关闭箱。
@@ -96,6 +107,7 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 - 可见实例：50 箱 1 InstancedMesh + 1 角木/压条 + 1 label；≤50 开壳 + 前板/盖/前板标签 InstancedMesh（cap 12/8/12）；≤400 箱内箱（稳定 ID，容量 400）；桌面堆 wrapped/bare 两个 ≤780；托盘 72；手 wrapped/bare 两个 ≤6；箱内 60（仅倒箱/自动拆时）；隐藏 24,000 只存数据；空箱/空堆淡出。可见巧克力总上限 **870**。
 - 探测器：桌上固定 prop；**空手右键拿起**（相机右下、复用同一 group、不复制模型）；手持时再右键任意位置收起；手持时右键其它目标先收起；暂停/失焦/CONTINUE 自动回桌；不写存档、不占手容量。HUD 常显 `DETECTOR · 箭头 · NEAR/FAR`，不给精确 xyz。
 - 几何与材质复用：同类物体共享 `BufferGeometry` / `Material`；圆形/方形粒子用对象池。
+- **建模表现层（v0.7.8）**：墙面 `wallPlanks` 竖向木板纹理（2 m/tile，0.20 m 板宽）+ 1 个 `roomTimber` InstancedMesh（17 柱/4 梁/6 踢脚，woodDark）；桌面底座复用 1 个 `tableSteel` InstancedMesh（38 实例，steel）。不新增 collider/light/interactable；桌面尺寸/topY/碰撞/槽位/托盘不变；木构允许梁搭钢柱、踢脚过钢柱背，但木柱必须避开钢柱。
 - 自动化：真实扣除箱堆/箱/堆/托盘库存；同一时间 1 箱；三阶段（搬箱/拆糖/送窗口）；阶段 2+3 并行；玩家可抢；金券箱暂停；按块事务；视觉只用魔法/浮空/光轨/粒子，**不新增机械臂/机器人/传送带机械模型**；**不得出现“虚拟库存/按秒产 FOIL”的假自动化**。
 - 纹理只用 Canvas 2D 程序生成（标签、科技板、事实板、窗外层、窗口黑渐变），不引入图片文件；窗景用 3D 低多边形 + 雾 + 视差，不用后处理。
 - 计时：`requestAnimationFrame` + `dt`（上限 100ms）；不用 `setInterval`。
@@ -184,9 +196,24 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 
 ## 8. 测试规范
 
-**保护分数：设计与技术 15；v0.7.4 lower-bound balance：normal p50 3:46、fast 3:03，4–6 分钟 band 未被下界模型证明（真人未测，不伪造 PASS）。**
+**保护分数：设计与技术 15；v0.7.8 lower-bound balance：normal p50 4:25、fast 3:32，band 在模型内 PASS；真人未测，不伪造 PASS。**
 
 每次改动至少跑 A 组；提交前 A + B + C 全跑。
+
+v0.7.8 命令行门禁（无浏览器）：
+
+```text
+python tools/build_game.py
+python tools/build_game.py --mobile
+python tools/check_copy.py
+python tools/check_copy.py --mobile
+python tools/core_test.py / select_test.py / automation_test.py / interaction_test.py
+python tools/scene_probe.py
+python tools/e2e_v07.py --static-only            # 默认 desktop + mobile
+python tools/mobile_test.py                      # touch harness + touch.js scan
+python tools/balance_sim.py --runs 1000
+python tools/soft_render.py --all                # 结构证据，不是视觉验收
+```
 
 ### A. 基础功能
 
@@ -227,6 +254,16 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 - [ ] 自动线三阶段视觉连续、玩家可抢、金券暂停/慢动作不缩放输入/存档/计时
 - [ ] 低帧率下降级策略生效（像素比降低）
 - [ ] 鼠标：单次请求、raw/灵敏度、首尖峰过滤、暂停恢复；**用户环境未验证**
+- [ ] **v0.7.8 建模**：四面墙无砖纹、竖向木板连续；木柱/顶圈梁/踢脚不穿窗/科技板/portal/门/告示板；桌下 6 腿/围裙/上下横撑/斜撑/底脚可读；桌面/碰撞/槽位/托盘不变
+
+### D. 手机版触屏（v0.7.8，真机 HELD）
+
+- [ ] 横屏进入；竖屏显示 ROTATE YOUR PHONE 并暂停，转回横屏点按恢复
+- [ ] 左下摇杆移动、松手回中；右侧滑动看视角；控件不遮挡准星/提示
+- [ ] WORK 点按=掀板/买科技/吃糖/提前结算；按住=倒箱/拆整叠，松手取消；WORK 环进度可见
+- [ ] USE 点按=拿/放箱/裸糖/探测器/桌面动作；按住 + 另一拇指滑动=托盘搬运，松手在铁窗/桌面放下；暂停/失焦恢复托盘
+- [ ] 暂停按钮/暂停覆盖层恢复；标题/暂停页全屏；失败静默；安全区无遮挡
+- [ ] console 无 error/warning；断网可玩；记录 fps；**不把 Node harness 写成真机通过**
 
 测试记录写在 §11 测试记录表。
 
@@ -273,48 +310,59 @@ src/boot.js 启动、菜单、存档、主循环、WebGL 检测、性能治理�
 
 | 日期 | 环境 | 结果 | 备注 |
 |---|---|---|---|
-| 2026-11-01 | 浏览器无关（build/check_copy/core_test/select_test/automation_test/interaction_test/scene_probe/e2e_v07 --static-only） | check_copy **OK**；core **685/0（28 groups）**；select **163/0（9 groups）**；automation **369/0（13 groups）**；interaction **335/335（25/25 groups）**；scene_probe **837/837（26/26 groups）**；static **51/0/0**；balance 1000×3 **band PASS（下界）**：normal 4:25.2/4:26.6、slow 5:50.0/5:52.2、fast 3:32.0/3:32.9、100% 完成；全清 3.06–3.10 h | build **1,533,285 B / 26,833 lines / sha256 `373fd0851b1592f66e968bece048e291fc39347288c2cee14d0dfe32d75c8b21`**；v0.7.7；`node --check`/`py_compile` 干净；**不是 Chrome/Edge 运行验收** |
+| 2026-11-30 | 浏览器无关（双 build/check_copy/core/select/automation/interaction/scene_probe/e2e static both/mobile harness） | check_copy 桌面+手机 **OK**；core **685/0（28）**；select **163/0（9）**；automation **369/0（13）**；interaction **335/335（25/25）**；scene_probe **1035/1035（28/28）**；e2e static 桌面 **54/0/0** + 手机 **21/0/0**；mobile harness **390/390**；balance 1000×3 **band PASS（下界）**：normal 4:25/4:26、slow 5:52、fast 3:32、100%、全清 3.06–3.10 h | 桌面 **1,547,360 B / 27,323 lines / sha256 `00680c86…`**；手机 **1,564,873 B / 27,829 lines / sha256 `315c4bc6…`**；v0.7.8；`node --check`/`py_compile` 干净；**不是 Chrome/Edge 或真机验收** |
+| 2026-11-01 | 浏览器无关（v0.7.7） | check_copy **OK**；core **685/0（28 groups）**；select **163/0（9 groups）**；automation **369/0（13 groups）**；interaction **335/335（25/25 groups）**；scene_probe **837/837（26/26 groups）**；static **51/0/0**；balance 1000×3 **band PASS（下界）**：normal 4:25.2/4:26.6、slow 5:50.0/5:52.2、fast 3:32.0/3:32.9、100% 完成；全清 3.06–3.10 h | build **1,533,285 B / 26,833 lines / sha256 `373fd0851b1592f66e968bece048e291fc39347288c2cee14d0dfe32d75c8b21`**；历史记录 |
 | 2026-11-01 | 浏览器无关（v0.7.6） | check_copy **OK**；core **655/0（27 groups）**；select **163/0（9 groups）**；automation **339/0（13 groups）**；interaction **300/300（25/25 groups）**；scene_probe **728/728（26/26 groups）**；static **49/0/0**；balance 1000×3 **band PASS（下界）**：normal 4:24.5/4:25.9、slow 5:50.3/5:52.5、fast 3:30.7/3:31.6、100% 完成；全清 2.90–2.94 h | build **1,502,397 B / 25,910 lines / sha256 `2f32f94c15da33ddc6aef7d4e01909b005a3328dde4bc9b2b3101fca756a9dfc`**；历史记录 |
 | 2026-11-01 | 浏览器无关（v0.7.5） | check_copy **OK**；core **634/0**；select **134/0**；automation **339/0**；interaction **186/186（23/23 groups）**；scene_probe **469/469（21/21 groups）**；static **45/0/0**；balance **band FAIL**：normal 3:46.1、fast 3:03.0 | build **1,446,840 B / `13f538cc…`**；历史记录 |
 | 2026-11-01 | 浏览器无关（v0.7.4） | check_copy **OK**；core **634/0**；select **134/0**；automation **339/0**；interaction **132/132（17/17 groups）**；scene_probe **232/232（17/17 groups）**；static **37/0/0** | build **1,396,815 B / sha256 `d48e52b9…`**；历史记录 |
 | 2026-10-31 | 浏览器无关（旧 v0.7.3） | core 523/0；select 113/0；interaction 69/69；static 32/0/0；balance PASS（normal 5:15.6） | build **1,234,597 B / `bf41db00…`**；历史 |
-| HELD | Chrome/Edge 运行 | 未跑 | 用户手动或明确授权后进行；1280×720/1920×1080、console、断网、FPS、C1–C3、v0.7.7 自动线倒箱/堆上拆糖、金券面前查看/临时结算、v0.7.6 真实 2×2×2/托盘 72/手持探测器/金券亮度由用户验证 |
+| HELD | Chrome/Edge 运行（桌面） | 未跑 | 用户手动或明确授权后进行；1280×720/1920×1080、console、断网、FPS、C1–C3、v0.7.8 墙/桌建模、v0.7.7 自动线倒箱/堆上拆糖、金券面前查看/临时结算由用户验证 |
+| HELD | 手机真机（触屏） | 未跑 | 用户手动打开手机 build；横屏/竖屏旋转、摇杆/滑动/WORK/USE 长按、托盘搬运、探测器、暂停/全屏、安全区、fps、console、断网；Node harness 不是真机验收 |
 | 历史 | M1–M3 Chrome/Edge、v0.7.1/v0.7.2 静态/Node | 归档 | 见 [docs/13-history.md](13-history.md) §4 |
 
-### 11.1 当前检查点补充（v0.7.7）
+### 11.1 当前检查点补充（v0.7.8）
 
-- **代码/静态完成**：v0.7.7 门禁结果见上表；浏览器运行验收仍 HELD，人工项未做。
-- **自动线“隐身玩家”**：阶段 2 先倒箱成真实固定堆（手动倒箱动画），再从堆上逐块拆（`autoUnwrapStackPiece`）；不再开箱展示箱内 60 块未拆封巧克力；带金箱/堆永不倒/拆，玩家可抢；旧 job 兼容、堆按 slot 每 tick 重新解析。
-- **金券面前查看/结算**：手动拆出后放到相机空间 (0,−0.02,−0.55) 查看约 1.5 s，到点自动 `claimGolden` → 金光闪 → 结算；不再放桌面安全点/准星夺取；CONTINUE 可恢复；save v6 不变。
-- **预算**：5,000,000 B（不压缩/不 gzip）；最终 1,533,285 B。
-- **平衡**：下界模型 band PASS（normal 4:25.2、fast 3:32.0，fast 余量 2.0 s）；**不是真人 5 局证据**；未改冻结成本。
-- **浏览器运行验收 HELD**：不启动/新建浏览器 profile；不把自动/静态通过写成最终验收；无 release tag。`v0.7.7-checkpoint` 只是检查点。
+- **代码/静态完成**：v0.7.8 门禁结果见上表；浏览器/手机真机验收仍 HELD，人工项未做。
+- **建模**：墙面 `wallPlanks` 竖向木板 + `roomTimber` 27 实例（17 柱/4 梁/6 踢脚，1 draw call/324 tris）；桌面 `tableSteel` 38 实例（3 组 H 架/6 腿 + 围裙/横撑/斜撑/底脚，1 draw call/324 tris）；桌面尺寸/topY/碰撞/槽位/托盘不变。
+- **手机版**：`the-golden-wrapper-mobile.html` 同源构建、内容相同；不含 `input/input.js`，触屏 `touch.js`；WORK/USE 点按/长按、摇杆/滑动、暂停/全屏/横屏；save v6/key 不变。
+- **预算**：两个 build 各自 5,000,000 B（不压缩/不 gzip）；桌面 1,547,360 B、手机 1,564,873 B。
+- **平衡**：下界模型 band PASS（normal 4:25、fast 3:32）；**不是真人 5 局证据**；未改冻结成本。
+- **浏览器/真机 HELD**：不启动/新建浏览器 profile、不连接真机自动化；`v0.7.8-checkpoint` 只是检查点，不是 release/acceptance。
 - **人工项未完成**：真人 5 局、教室 fps、M4、M1/M2 手工修改；不得代填/伪造。
-- **鼠标**：工程加固 + `?diag=1`；用户真实环境**未验证**；不得写“已修复”。
-- **自动化**：真实库存/按块事务；失败/抢占必须安全取消；倒箱/拆堆/输出空间边界见 docs/20 §7。
+- **soft_render**：只作结构证据；用户已确认其颜色/纹理观感与真实游戏不一致，不得当作视觉验收。
 
-### 11.2 v0.7.7 浏览器冒烟清单（HELD；只用于用户手动/授权）
+### 11.2 v0.7.8 桌面冒烟清单（HELD；只用于用户手动/授权）
 
 > 不新建浏览器 profile、不登录任何账号；用平时那个 Chrome/Edge 窗口直接打开 `game/the-golden-wrapper.html`。只算冒烟，不是真人 5 局/教室 fps。
 
 1. 1280×720 与 1920×1080 各一次；无滚动条；F12 控制台清空后进入；file:// 断网可玩。
-2. 标题页：F1–F5 一字不差；controls 含 hold to unwrap or pour / take box / Right-drag tray / Right click the detector；PLAY/DEMO 可用。
-3. 布局：7.4 m 桌；东墙铁窗；板条箱 1.20×0.82×0.50、堆高约 3.31 m；主窗/门/板位置正确。
-4. PLAY：WASD 不穿墙/桌/箱堆；18 暴露；无撬棍 4 下/有撬棍 1 下；**开箱是完整框架、前板/盖实体落在堆脚、8 个全尺寸箱（正 4 + 顶视 4）无缺面/穿透**。
-5. 取箱：正面 4 个可拿；取走前排后后排可见可拿；箱内箱完整体（含盖）无缺面；无“透视/少面”。
-6. 倒箱/拆糖：左键长按倒箱；右键拿回桌箱；**手上裸巧克力自动进托盘**；托盘满/未解锁留手提示。
-7. 自动线（C2 买齐后）：阶段 2 **先把桌面箱倒成真实巧克力堆**（手动倒箱动画），再**从堆上拿糖拆开**（拆糖动画）；**不再打开箱子展示箱内 60 块未拆封巧克力**；拆出的裸糖按块进堆/托盘；带金箱时自动线暂停等待玩家。
-8. 托盘：容量 **/72**；右键拿手上；瞄铁窗倾倒 72 块并回位；瞄桌面放回；空托盘不结算。
-9. 探测器：买 C3 后**空手右键拿起**，右下完整表盘+指针实时指向金券；HUD 常显 `DETECTOR · 箭头 · NEAR/FAR`；再右键放回；手持时右键其它目标先收起；暂停/CONTINUE 回桌面。
-10. 金券：明亮金色（不是黑褐）、有细亮边/柔光，不穿箱/不穿堆；**玩家手动拆出后金券出现在相机面前查看**（约 1.5 s，跟随视角），随后**金光一闪进入结算画面**；查看期间左键可提前结算；结局 F1–F5/credits/PLAY AGAIN；CONTINUE/DEMO 各一次；记录 console error/warning、截图/录屏、FPS。
-11. **不要填真人 5 局/教室 fps**；结果发给 Lead 后再决定是否可写“Chrome/Edge 冒烟通过”与 tag。
+2. 标题页：F1–F5 一字不差；controls 与 v0.7.7 键鼠文案一致；PLAY/DEMO 可用。
+3. 布局：7.4 m 桌；东墙铁窗；板条箱 1.20×0.82×0.50、堆高约 3.31 m；主窗/门/板位置正确；**四面墙为连续竖向木板、无砖纹；木柱/顶梁/踢脚不穿窗/科技板/portal/门/告示板**。
+4. 桌下：6 腿、3 组 H 架、长围裙、上下横撑、12 斜撑、6 底脚可读；桌面/槽位/托盘/碰撞与 v0.7.7 一致；**桌面仍是唯一桌类拾取体，底座不挡准星交互**。
+5. PLAY：WASD 不穿墙/桌/箱堆；18 暴露；无撬棍 4 下/有撬棍 1 下；开箱完整框架/8 全尺寸箱无缺面；托盘 72；裸糖自动进托盘。
+6. 倒箱/拆糖/自动线/金券面前查看/结算按 v0.7.7 清单逐项验证（不再重复列）。
+7. 桌面**不得出现触屏控件**；console error/warning、fps、断网、CONTINUE/DEMO 各一次；记录截图/录屏。
+8. **不要填真人 5 局/教室 fps**；结果发给 Lead 后再决定是否更新“浏览器冒烟通过”与检查点措辞。
 
-**当前状态**：未执行（HELD）。任何自动化浏览器运行需用户明确授权；不得用新的 `--user-data-dir` 反复启动。
+### 11.3 v0.7.8 手机真机冒烟清单（HELD；只用于用户手动）
+
+> 用手机浏览器直接打开 `game/the-golden-wrapper-mobile.html`；不连接真机自动化、不新建 profile。Node harness 只证明输入语义，不证明真机布局/手势/性能。
+
+1. 横屏进入；竖屏显示 `ROTATE YOUR PHONE` 并暂停；转回横屏点按暂停覆盖层恢复。
+2. 摇杆移动/回中；右侧滑动看视角；控件不遮挡准星/提示/关键 HUD；安全区无遮挡。
+3. WORK 点按/按住：掀板、买科技、吃糖、倒箱、拆整叠、提前结算；长按环进度可见；松手取消。
+4. USE 点按/按住：拿/放箱、裸糖、探测器拿起/收起、桌面动作；按住 + 另一拇指滑动搬运托盘，松手在铁窗/桌面放下；暂停/失焦恢复托盘。
+5. 暂停按钮/暂停覆盖层恢复；标题/暂停页全屏（失败静默）；console error/warning；断网可玩；记录 fps。
+6. **不得写“手机真机验收通过”**，直到用户明确确认。
+
+**当前状态**：未执行（HELD）。任何自动化浏览器/真机运行需用户明确授权；不得用新的 `--user-data-dir` 反复启动。
+
 
 ## 12. 版本记录
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.7.8 | 2026-11-30 | 墙面统一木条板墙 + 明露木柱/顶圈梁/踢脚线（去砖纹）；桌面钢构 3 组 H 架/6 腿 + 围裙/横撑/斜撑/底脚；新增同源手机触屏 build（摇杆/滑动/WORK/USE/长按/暂停/全屏/横屏，禁键鼠）；桌面 1,547,360 B / `00680c86…`、手机 1,564,873 B / `315c4bc6…`；core 685/0、select 163/0、automation 369/0、interaction 335/335、scene_probe 1035/1035（28）、e2e static 54+21、mobile harness 390/390、balance 下界 PASS；检查点 `v0.7.8-checkpoint`；浏览器/真机 HELD |
 | v0.7.7 | 2026-11-01 | 自动线阶段 2 改为“隐身玩家”：真实倒箱成堆（手动倒箱动画）→ 从堆上逐块拆（autoUnwrapStackPiece/拆糖动画），不再开箱展示箱内 60 块未拆封巧克力；金券保持遇金暂停/手动拆，拆出后放到相机面前查看（goldenViewMs=1500）→ 金光一闪 → 结算；不再桌面安全点/准星夺取；build 1,533,285 B / `373fd085…`；core 685/0、select 163/0、automation 369/0、interaction 335/335、scene_probe 837/837、static 51/0/0；balance 下界 PASS；检查点 `v0.7.7-checkpoint`；浏览器 HELD |
 | v0.7.6 | 2026-11-01 | 真实 2×2×2（crate 1.20×0.82×0.50 / 8 全尺寸箱 / 完整开箱框架 + 前板顶盖实体）；winding 反向根因修复（418 三角形）；托盘 72（6×4×3）；裸糖自动进托盘；手持探测器（右键拿起/再右键收起/HUD 指针）；金券 emissive NaN 修复 + 提亮 + 细亮边；build 1,502,397 B / `2f32f94c…`；core 655/0、select 163/0、automation 339/0、interaction 300/300、scene_probe 728/728、static 49/0/0；balance 下界 PASS；检查点 `v0.7.6-checkpoint`；浏览器 HELD |
 | v0.7.5 | 2026-11-01 | 视觉/交互相位：删短传送带，东墙铁窗本体直选；右键托盘拿在手上/铁窗或桌面释放；8 箱可见；开顶巧克力箱；金券箱外安全位；魔法光点+巧克力/箱模型载体，无魔法手；穿模清理；build 1,446,840 B / `13f538cc…`；浏览器无关门禁全绿；保存检查点 `v0.7.5-checkpoint`；浏览器 HELD |

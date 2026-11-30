@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Golden Wrapper - independent v0.7.7 browser acceptance harness (static v0.7.7 gate; browser suites HELD).
+"""The Golden Wrapper - independent v0.7.8 browser acceptance harness (two-build static v0.7.8 gate; browser suites HELD).
 
 Runs the single-file build in headless Chrome / Edge through the same minimal
 standard-library Chrome DevTools Protocol client used by the historical M1-M3
@@ -85,6 +85,15 @@ auto-tray-deposit, handheld-detector and golden-bright markers / v0.7.7 frozen
 artifact hash + auto-unwrap-heap and front-of-camera golden markers) and never
 launches a browser.
 
+v0.7.8 (docs/22) is a TWO-BUILD release: the desktop build stays the frozen
+single-file artifact, and ``game/the-golden-wrapper-mobile.html`` is the
+same-source touch-only branch.  ``--static-target desktop|mobile|both`` picks
+which browser-free static gate to run (default ``both`` with ``--static-only``,
+``desktop`` otherwise); the desktop report keeps the historical
+``v07-static.json`` shape and the mobile report goes to
+``v07-static-mobile.json``.  Exit code 1 if either selected target fails.
+Browser suites remain HELD and always use the desktop build.
+
 SAFETY: every non-static suite launches Chrome/Edge with a fresh temporary
 browser profile (inherited from the historical harness).  Only run the browser
 suites when explicitly authorized for the current machine/user account - fresh
@@ -152,16 +161,24 @@ from e2e_test import (  # noqa: E402
 
 ROOT = base.ROOT
 DEFAULT_BUILD = ROOT / "game" / "the-golden-wrapper.html"
+DEFAULT_BUILD_MOBILE = ROOT / "game" / "the-golden-wrapper-mobile.html"
 DEFAULT_OUT = ROOT / ".tmp" / "qa"
 # docs/18 + user sign-off 2026-11-01: project budget raised to 5,000,000 B (no compression).
 SIZE_BUDGET = 5_000_000
-# docs/20 v0.7.7 FINAL frozen checkpoint artifact (Lead build, 2026-11-01;
-# includes the heap-unwrap + golden front-view changes and the defensive
-# stage-2 slot resolution fix). A rebuilt artifact must update these numbers.
+# docs/22 v0.7.8: the desktop and mobile builds are BOTH frozen artifacts.  The
+# exact bytes / lines / sha256 come from the Lead's final builds
+# (`.tmp/build-meta.json` / `.tmp/build-meta-mobile.json`, 2026-11-30 rebuild).
 EXPECTED_BUILD = {
-    "bytes": 1_533_285,
-    "lines": 26_833,
-    "sha256": "373fd0851b1592f66e968bece048e291fc39347288c2cee14d0dfe32d75c8b21",
+    "bytes": 1_547_360,
+    "lines": 27_323,
+    "sha256": "00680c865db411caaebf305631140f1759bf02f2b8ba996fe75e9375277c95c4",
+    "scripts": 1,
+    "external": 0,
+}
+EXPECTED_BUILD_MOBILE = {
+    "bytes": 1_564_873,
+    "lines": 27_829,
+    "sha256": "315c4bc643bd50e761fe310ec72da42acc6b82c20c2d1fcd776d2e309d15544e",
     "scripts": 1,
     "external": 0,
 }
@@ -1907,6 +1924,125 @@ def _node_dependency_cost(node_id: str, costs: dict, requires: dict,
     return total
 
 
+def _extract_embedded_copy(text: str):
+    """Return GW.COPY (embedded as Object.freeze(JSON)) from the built HTML."""
+    marker = "GW.COPY = Object.freeze("
+    index = text.find(marker)
+    if index < 0:
+        return None
+    start = text.find("{", index)
+    if start < 0:
+        return None
+    try:
+        value, _end = json.JSONDecoder().raw_decode(text, start)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _file_portion(text: str, source_rel: str) -> str:
+    """Slice the generated game JS for one src file out of the bundle.
+
+    ``tools/build_game.py`` emits ``/* ---- src/<rel> ---- */`` before every
+    concatenated source file, so the per-file slice can be asserted without
+    matching identifiers from unrelated modules.
+    """
+    marker = "/* ---- src/" + source_rel + " ---- */"
+    start = text.find(marker)
+    if start < 0:
+        return ""
+    start += len(marker)
+    end = text.find("/* ---- src/", start)
+    return text[start:end] if end >= 0 else text[start:]
+
+
+def _generated_portion(text: str) -> str:
+    """Slice the generated wrapper (after the inlined vendor three.js)."""
+    marker = "/* The Golden Wrapper - generated"
+    index = text.find(marker)
+    return text[index:] if index >= 0 else text
+
+
+def _artifact_matches(info: dict, expected: dict) -> bool:
+    return (info.get("bytes") == expected["bytes"]
+            and info.get("lines") == expected["lines"]
+            and info.get("sha256") == expected["sha256"])
+
+
+def _viewport_meta_errors(text: str) -> list[str]:
+    """Return the missing mobile viewport meta requirements."""
+    tags = re.findall(r"<meta\b[^>]*>", text, re.IGNORECASE)
+    viewport = [tag for tag in tags
+                if re.search(r"name\s*=\s*[\"']viewport[\"']", tag, re.IGNORECASE)]
+    if not viewport:
+        return ["<meta name=\"viewport\"> missing"]
+    errors: list[str] = []
+    if not re.search(r"user-scalable\s*=\s*no\b", viewport[0], re.IGNORECASE):
+        errors.append("user-scalable=no")
+    if not re.search(r"viewport-fit\s*=\s*cover\b", viewport[0], re.IGNORECASE):
+        errors.append("viewport-fit=cover")
+    return errors
+
+
+def _numeric_hits(block, wanted: float, tolerance: float = 1e-9,
+                  prefix: str = "") -> list[str]:
+    """Dotted key paths inside ``block`` whose numeric value equals ``wanted``."""
+    hits: list[str] = []
+    if not isinstance(block, dict):
+        return hits
+    for key, value in block.items():
+        path = f"{prefix}.{key}" if prefix else str(key)
+        if isinstance(value, dict):
+            hits.extend(_numeric_hits(value, wanted, tolerance, path))
+        elif not isinstance(value, bool) and isinstance(value, (int, float)) \
+                and abs(float(value) - float(wanted)) <= tolerance:
+            hits.append(path)
+    return hits
+
+
+# ---------------------------------------------------------------------------
+# v0.7.8 mobile build contract (docs/22 §6 / §8) -- browser-free static gate.
+# ---------------------------------------------------------------------------
+# docs/22 §6.3: the touch input layer must expose the SAME GW.input API shape as
+# the desktop layer plus interruptHolds().
+MOBILE_REQUIRED_INPUT_API = (
+    "canControl", "consumeLook", "consumeMove", "consumeSecondaryInterrupt",
+    "debugLog", "enterGame", "getActionClickCount", "getDiag", "getHintShown",
+    "getLastActionAt", "getLockState", "getTargetId", "init", "isDown",
+    "isFallback", "isLocked", "isPending", "isPlaying", "isPrimaryHeld",
+    "isRawMode", "isSecondaryHeld", "leaveGame", "onPrimaryCancel",
+    "onPrimaryUp", "update", "wasSecondaryInterrupted", "interruptHolds",
+)
+# docs/22 §6.2/§6.3: mobile shell control layer + build header markers.
+MOBILE_CONTROL_MARKERS = (
+    "touch-controls", "joystick", "joystick-knob", "btn-work", "btn-use",
+    "btn-pause", "rotate-screen", "btn-fullscreen-title", "btn-fullscreen-pause",
+)
+# docs/22 §6.3: touch copy for the controls / orientation prompt.
+MOBILE_COPY_MARKERS = (
+    "WORK",
+    "USE",
+    "HOLD WORK TO POUR",
+    "HOLD WORK TO UNWRAP",
+    "HOLD USE TO CARRY",
+    "ROTATE YOUR PHONE",
+)
+# docs/22 §6.3/§10: touch-only means no keyboard / mouse / pointer-lock code.
+MOBILE_FORBIDDEN_POINTER_API = (
+    "requestPointerLock", "pointerLockElement", "exitPointerLock",
+)
+MOBILE_FORBIDDEN_LISTENERS = (
+    "keydown", "keyup", "mousedown", "mousemove", "mouseup", "contextmenu",
+)
+# docs/22 §6.2: tuning-mobile may only add the four frozen touch parameters.
+MOBILE_TOUCH_EXPECTED = {
+    "joystickDeadzone": 0.15,
+    "lookSensitivity": 0.0036,
+    "lookZoneStart": 0.40,
+    "lookMaxStepPx": 160,
+}
+
+
 def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
     """Base M1-M3 static checks plus the v0.7.4 rules + v0.7.5 polish
     (save v6 / 2 FOIL / magic automation / detector / east iron window / hand
@@ -1921,9 +2057,12 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
     checks: list[dict] = section["checks"]
     info: dict = section["info"]
     # docs/18 + user sign-off 2026-11-01: project budget is 5,000,000 B.
-    # The imported base harness still carries the historical 1,250,000 B
-    # file.size_budget check; drop it and re-evaluate below with SIZE_BUDGET.
-    checks[:] = [check for check in checks if check.get("id") != "file.size_budget"]
+    # The imported base harness still carries the historical file.size_budget
+    # check; drop it and re-evaluate below with SIZE_BUDGET.  docs/22 §10: the
+    # base `file.single_html` check is also replaced -- v0.7.8 ships TWO builds
+    # (desktop + mobile) in game/, asserted by static.v078_two_builds below.
+    checks[:] = [check for check in checks
+                 if check.get("id") not in ("file.size_budget", "file.single_html")]
 
     def add(check_id: str, status: str, detail: str) -> None:
         checks.append({"id": check_id, "status": status, "detail": base._truncate(detail)})
@@ -1949,16 +2088,14 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
     lower = text.lower()
     add("static.build_meta", "pass",
         f"{info['bytes']:,} bytes, {info['lines']:,} lines, sha256 {info['sha256']}")
-    # docs/20 v0.7.7: the frozen checkpoint artifact must be exactly the Lead's
-    # final build (adds the heap unwrap + golden front-view behaviour). If the
-    # build is intentionally rebuilt, update EXPECTED_BUILD with the new numbers.
-    build_matches = (info["bytes"] == EXPECTED_BUILD["bytes"]
-                     and info["lines"] == EXPECTED_BUILD["lines"]
-                     and info["sha256"] == EXPECTED_BUILD["sha256"])
-    mark("static.v077_build_meta", build_matches,
-         f"frozen v0.7.7 artifact matches: {EXPECTED_BUILD['bytes']:,} bytes / "
+    # docs/22 §8.5: v0.7.8 rebuilds the desktop artifact (wood-plank walls,
+    # steel H-frame table); the frozen artifact must be exactly the Lead's final
+    # build. If the build is intentionally rebuilt, update EXPECTED_BUILD.
+    build_matches = _artifact_matches(info, EXPECTED_BUILD)
+    mark("static.v078_build_meta", build_matches,
+         f"frozen v0.7.8 desktop artifact matches: {EXPECTED_BUILD['bytes']:,} bytes / "
          f"{EXPECTED_BUILD['lines']:,} lines / sha256 {EXPECTED_BUILD['sha256']}",
-         f"build does not match the frozen v0.7.7 artifact: "
+         f"build does not match the frozen v0.7.8 desktop artifact: "
          f"{info['bytes']:,} bytes / {info['lines']:,} lines / sha256 {info['sha256']} "
          f"(expected {EXPECTED_BUILD['bytes']:,} / {EXPECTED_BUILD['lines']:,} / "
          f"{EXPECTED_BUILD['sha256']})")
@@ -2507,6 +2644,68 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
          "the old auto open-box display is gone",
          "missing auto heap-unwrap markers: " + ", ".join(missing_heap)
          + ("; stale auto open-box markers: " + ", ".join(stale_heap) if stale_heap else ""))
+    # ---- v0.7.8 modeling + two-build desktop checks (docs/22 §4/§5/§6.1) --
+    # docs/22 §6.1: v0.7.8 ships TWO deliverables in game/; the imported base
+    # file.single_html check was removed above and is replaced by this one.
+    game_dir = ROOT / "game"
+    html_files = sorted(p.name for p in game_dir.glob("*.html")) if game_dir.exists() else []
+    expected_game = ["the-golden-wrapper-mobile.html", "the-golden-wrapper.html"]
+    mark("static.v078_two_builds", html_files == expected_game,
+         "game/ contains exactly the two v0.7.8 builds "
+         "(the-golden-wrapper-mobile.html, the-golden-wrapper.html)",
+         f"game/ html files: {html_files} (expected {expected_game})")
+    generated = _generated_portion(text)
+    materials_portion = _file_portion(text, "world/materials.js")
+    scene_portion = _file_portion(text, "world/scene.js")
+    # docs/22 §4.1: the brick painter / TEXTURE_SIZES.brick / material
+    # registration are deleted from materials.js and the warmer wallPlanks
+    # painter replaces them; the room walls sample texture("wallPlanks") with
+    # the continuous 2 m-tile UV.  QA facts may still record brick:false, so the
+    # absence assertions are scoped to the material/registration API.
+    wall_errors: list[str] = []
+    if "wallPlanks" not in materials_portion:
+        wall_errors.append("materials.js is missing the wallPlanks painter/registration")
+    if re.search(r"texture\(\s*[\"']wallPlanks[\"']\s*\)", scene_portion) is None:
+        wall_errors.append('scene wall material does not use texture("wallPlanks")')
+    if "brick" in materials_portion.lower():
+        wall_errors.append("brick painter/registration still referenced in materials.js")
+    stale_brick = [pattern for pattern in (
+        r"TEXTURE_SIZES\.brick\b",
+        r"texture\(\s*[\"']brick[\"']",
+        r"MAT\.get\(\s*[\"']brick[\"']",
+        r"materialFactories\.brick\b",
+    ) if re.search(pattern, generated)]
+    if stale_brick:
+        wall_errors.append("stale brick material API: " + ", ".join(stale_brick))
+    mark("static.v078_wall_planks", not wall_errors,
+         "wood-plank walls: wallPlanks painter/TEXTURE_SIZES/registration present, "
+         "brick painter + material API removed, room walls use "
+         'texture("wallPlanks") (docs/22 §4.1)',
+         "wall-plank build checks failed: " + "; ".join(wall_errors))
+    # docs/22 §5.2: the table base is ONE tableSteel InstancedMesh (capacity 38)
+    # with the H-frame parts; the scene QA exposes table.base facts.
+    table_portion = scene_portion
+    table_markers = ("tableSteel", "tableBase", "legs", "aprons", "crossBeams",
+                     "lowStretchers", "longLowerRails", "braces", "feet",
+                     "endEdges", "withinFootprint")
+    missing_table = [marker for marker in table_markers if marker not in table_portion]
+    steel_38 = re.search(r"\b38\b", table_portion) is not None
+    table_errors = [f"missing table-base marker: {marker}" for marker in missing_table]
+    if not steel_38:
+        table_errors.append("tableSteel instance capacity 38 not found in scene.js portion")
+    mark("static.v078_table_base", not table_errors,
+         "steel H-frame table base: tableSteel/tableBase + legs/aprons/crossBeams/"
+         "lowStretchers/longLowerRails/braces/feet/endEdges markers, 38 instances, "
+         "table.base withinFootprint facts (docs/22 §5.2)",
+         "; ".join(table_errors))
+    # docs/22 §6.1/§8.5: the desktop build must stay keyboard/mouse + pointer
+    # lock only -- no mobile header, no touch control layer, no touch input.
+    mobile_bleed = [marker for marker in ("GW_MOBILE", "touch-controls",
+                                          "src/input/touch.js") if marker in text]
+    mark("static.v078_mobile_isolation", not mobile_bleed,
+         "desktop build is mobile-free: no GW_MOBILE header, no touch-controls "
+         "layer, no src/input/touch.js input layer (docs/22 §6.1)",
+         "mobile markers leaked into the desktop build: " + ", ".join(mobile_bleed))
     polish_timings = (tuning or {}).get("timings") if isinstance(tuning, dict) else None
     rise_ms = (polish_timings or {}).get("goldenRevealMs")
     settle_ms = (polish_timings or {}).get("openCrateSettleMs")
@@ -2591,6 +2790,254 @@ def run_static_checks_v07(build_path: Path, transitional: bool = False) -> dict:
     mark("static.no_app_console_log", not app_log_lines,
          f"no application console.log in shipped build (vendor three.js lines ignored: {vendor_log_lines})",
          f"{len(app_log_lines)} application console.log line(s): {app_log_lines[:8]}")
+
+    return section
+
+
+def run_static_checks_v07_mobile(build_path: Path, transitional: bool = False) -> dict:
+    """Base static checks (minus single-file delivery) plus the v0.7.8 mobile
+    branch checks from docs/22 §6/§8.
+
+    The mobile build is the same-source touch-only variant: one inline script,
+    zero external resources, F1-F5/credits, the frozen v6 tuning (plus the
+    mobile-only ``touch`` block), the touch control layer in the shell, touch
+    copy, no keyboard/mouse/pointer-lock code and the full desktop-shaped
+    ``GW.input`` API (including ``interruptHolds``).
+    """
+    section = run_static_checks(build_path)
+    checks: list[dict] = section["checks"]
+    info: dict = section["info"]
+    # The base harness assumes ONE deliverable in game/ and the historical
+    # 1,250,000 B budget; drop both and re-assert v0.7.8 mobile budget below.
+    checks[:] = [check for check in checks
+                 if check.get("id") not in ("file.single_html", "file.size_budget")]
+
+    def add(check_id: str, status: str, detail: str) -> None:
+        checks.append({"id": check_id, "status": status, "detail": base._truncate(detail)})
+
+    def mark(check_id: str, ok: bool, pass_detail: str, fail_detail: str) -> None:
+        if ok:
+            add(check_id, "pass", pass_detail)
+        elif transitional:
+            add(check_id, "skip", fail_detail + " (transitional build: not asserted)")
+        else:
+            add(check_id, "fail", fail_detail)
+
+    if not build_path.exists():
+        add("static.v078_mobile_build_meta", "fail",
+            f"missing mobile build file: {build_path}")
+        return section
+    data = build_path.read_bytes()
+    info["lines"] = data.count(b"\n") + 1
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        add("static.v078_mobile_build_meta", "fail", "mobile build is not valid UTF-8")
+        return section
+    lower = text.lower()
+    add("static.v078_mobile_build_meta", "pass",
+        f"{info['bytes']:,} bytes, {info['lines']:,} lines, sha256 {info['sha256']}")
+    # docs/22 §6.1: the mobile deliverable is a frozen artifact too.
+    mobile_matches = _artifact_matches(info, EXPECTED_BUILD_MOBILE)
+    mark("static.v078_mobile_frozen_artifact", mobile_matches,
+         f"frozen v0.7.8 mobile artifact matches: {EXPECTED_BUILD_MOBILE['bytes']:,} bytes / "
+         f"{EXPECTED_BUILD_MOBILE['lines']:,} lines / sha256 {EXPECTED_BUILD_MOBILE['sha256']}",
+         f"mobile build does not match the frozen v0.7.8 artifact: "
+         f"{info['bytes']:,} bytes / {info['lines']:,} lines / sha256 {info['sha256']} "
+         f"(expected {EXPECTED_BUILD_MOBILE['bytes']:,} / "
+         f"{EXPECTED_BUILD_MOBILE['lines']:,} / {EXPECTED_BUILD_MOBILE['sha256']})")
+    mark("static.v078_mobile_size_budget", len(data) <= SIZE_BUDGET,
+         f"{len(data):,} bytes <= {SIZE_BUDGET:,} mobile build budget",
+         f"{len(data):,} bytes exceeds {SIZE_BUDGET:,} mobile build budget")
+
+    # -- one inline script / zero external resources (docs/22 §6.1/§8.9) --
+    first_script = lower.find("<script")
+    last_close = lower.rfind("</script")
+    if first_script >= 0 and last_close > first_script:
+        open_end = text.find(">", first_script) + 1
+        shell = text[:open_end] + text[last_close:]
+    else:
+        shell = text
+    script_opens = len(re.findall(r"<script\b", shell))
+    script_closes = len(re.findall(r"</script\s*>", shell))
+    external_scripts = re.findall(r"<script\b[^>]*\bsrc\s*=", text, re.IGNORECASE)
+    external_tags = re.findall(
+        r"<(?:link|img|iframe|source|audio|video|object|embed)\b[^>]*(?:href|src)\s*=",
+        shell, re.IGNORECASE)
+    script_ok = (script_opens == 1 and script_closes == 1
+                 and not external_scripts and not external_tags)
+    mark("static.v078_mobile_single_script", script_ok,
+         "mobile build: exactly 1 inline script, 0 external script tags, "
+         "0 external media/link tags (docs/22 §6.1)",
+         f"mobile build scripts={script_opens}/{script_closes}, "
+         f"external script tags={len(external_scripts)}, external tags={len(external_tags)}")
+
+    # -- F1-F5 facts + credits verbatim (docs/22 §8.2) --------------------
+    missing_facts = [f"{fid}:{value}" for fid, _key, value in EXPECTED_FACTS
+                     if value not in text]
+    missing_credits = [token for token in TITLE_CREDITS_EXPECTED if token not in text]
+    mark("static.v078_mobile_facts_credits",
+         not missing_facts and not missing_credits,
+         "mobile build keeps F1-F5 verbatim and the credits surface "
+         "(three.js r158/MIT/primitives/No characters/system fonts/AI tools/Chace)",
+         "missing facts: " + ", ".join(missing_facts)
+         + "; missing credits: " + ", ".join(missing_credits))
+
+    # -- frozen v6 tuning + the mobile-only touch block (docs/22 §6.2) ----
+    tuning = _extract_embedded_tuning(text)
+    tuning_errors: list[str] = []
+    if tuning is None:
+        tuning_errors.append("embedded GW.TUNING object not found/parseable")
+    else:
+        if tuning.get("version") != 6:
+            tuning_errors.append(f"tuning.version={tuning.get('version')!r} (expected 6)")
+        _compare_block(tuning_errors, "save", tuning.get("save"), {"version": 6})
+        for key, wanted in EXPECTED_ECONOMY.items():
+            if tuning.get(key) != wanted:
+                tuning_errors.append(f"tuning.{key}={tuning.get(key)!r} (expected {wanted!r})")
+        challenge2 = [str(item) for item in (tuning.get("challenge2Nodes") or [])]
+        if challenge2 != list(C2_MIN_NODES):
+            tuning_errors.append(f"challenge2Nodes={challenge2} (expected {list(C2_MIN_NODES)})")
+        layout = tuning.get("layout") or {}
+        _compare_block(tuning_errors, "layout.room", layout.get("room"),
+                       {"width": 15.0, "depth": 10.0, "height": 5.0})
+        table = _layout_table(layout)
+        _compare_block(tuning_errors, "layout.table", table,
+                       {"length": 7.4, "width": 1.6, "topY": 0.95, "legHeight": 0.9})
+        _compare_block(tuning_errors, "layout.table.center", table.get("center"),
+                       {"x": 0.4, "z": 0.6})
+        _compare_block(tuning_errors, "layout.table.tray", table.get("tray"),
+                       {"x": EXPECTED_TRAY_HOME[0], "z": EXPECTED_TRAY_HOME[1],
+                        "capacity": EXPECTED_TRAY_CAPACITY})
+        slots = table.get("boxSlots")
+        if not isinstance(slots, list) or len(slots) != 5:
+            tuning_errors.append(f"layout.table.boxSlots={slots!r} (expected 5 slots)")
+        else:
+            for index, (slot, (x, z)) in enumerate(zip(slots, EXPECTED_BOX_SLOTS)):
+                _compare_block(tuning_errors, f"layout.table.boxSlots[{index}]", slot,
+                               {"x": x, "z": z})
+        conveyor = layout.get("conveyor") or {}
+        _compare_block(tuning_errors, "layout.conveyor.hatch", conveyor.get("hatch"),
+                       {"wall": EXPECTED_CONVEYOR["hatchWall"],
+                        "x": EXPECTED_CONVEYOR["hatchX"], "y": EXPECTED_CONVEYOR["hatchY"],
+                        "z": EXPECTED_CONVEYOR["hatchZ"],
+                        "width": EXPECTED_CONVEYOR["hatchWidth"],
+                        "height": EXPECTED_CONVEYOR["hatchHeight"]})
+        pile_block = tuning.get("pile") or {}
+        _compare_block(tuning_errors, "pile", pile_block,
+                       {"crates": 50, "boxesPerCrate": 8, "chocolatesPerBox": 60})
+        nodes = tuning.get("nodes") or []
+        by_id = {node.get("id"): node for node in nodes if isinstance(node, dict)}
+        for node_id, cost in EXPECTED_NODE_COSTS.items():
+            node = by_id.get(node_id)
+            if not node:
+                tuning_errors.append(f"missing node: {node_id}")
+                continue
+            if int(node.get("cost", -1)) != cost:
+                tuning_errors.append(f"{node_id}.cost={node.get('cost')!r} (expected {cost})")
+            requires = [str(item) for item in (node.get("requires") or [])]
+            expected_requires = list(EXPECTED_NODE_REQUIRES.get(node_id, ()))
+            if requires != expected_requires:
+                tuning_errors.append(f"{node_id}.requires={requires} "
+                                     f"(expected {expected_requires})")
+        extra_nodes = [node_id for node_id in by_id if node_id not in EXPECTED_NODE_COSTS]
+        if extra_nodes:
+            tuning_errors.append(f"unexpected nodes: {extra_nodes}")
+        touch = tuning.get("touch")
+        if not isinstance(touch, dict):
+            tuning_errors.append("tuning.touch block missing on the mobile build")
+        else:
+            deadzone = touch.get("joystickDeadzone")
+            if not _close(deadzone, MOBILE_TOUCH_EXPECTED["joystickDeadzone"]):
+                tuning_errors.append(
+                    f"tuning.touch.joystickDeadzone={deadzone!r} (expected 0.15)")
+            for wanted in (MOBILE_TOUCH_EXPECTED["lookSensitivity"],
+                           MOBILE_TOUCH_EXPECTED["lookZoneStart"],
+                           MOBILE_TOUCH_EXPECTED["lookMaxStepPx"]):
+                if not _numeric_hits(touch, wanted):
+                    tuning_errors.append(
+                        f"tuning.touch is missing the frozen value {wanted!r}")
+    mark("static.v078_mobile_tuning", not tuning_errors,
+         "mobile embedded tuning v6 keeps the frozen room 15x10x5 / table 7.4x1.6 "
+         "topY 0.95 / tray 72 at (3.35,0.45) / 5 box slots / east iron portal "
+         "1.2x0.95 / 11-node tree (C2=156) / 2-FOIL economy and adds the frozen "
+         "touch block (joystickDeadzone 0.15, sensitivity 0.0036, lookZoneStart "
+         "0.40, lookMaxStepPx 160)",
+         "mobile tuning mismatches: " + "; ".join(tuning_errors))
+
+    # -- mobile shell / control layer (docs/22 §6.2/§6.3) -----------------
+    shell_errors: list[str] = []
+    shell_errors.extend(_viewport_meta_errors(text))
+    if re.search(r"touch-action\s*:\s*none", text) is None:
+        shell_errors.append("CSS touch-action: none")
+    if "safe-area-inset" not in text:
+        shell_errors.append("safe-area-inset")
+    missing_controls = [marker for marker in MOBILE_CONTROL_MARKERS if marker not in text]
+    if missing_controls:
+        shell_errors.append("missing controls: " + ", ".join(missing_controls))
+    if "GW_MOBILE" not in text:
+        shell_errors.append("GW_MOBILE build header marker")
+    if re.search(r"GW\.MOBILE\s*=\s*true", text) is None:
+        shell_errors.append("GW.MOBILE = true runtime marker")
+    if "/* ---- src/input/touch.js ---- */" not in text:
+        shell_errors.append("src/input/touch.js input layer")
+    if "/* ---- src/input/input.js ---- */" in text:
+        shell_errors.append("desktop src/input/input.js must not be bundled")
+    mark("static.v078_mobile_shell", not shell_errors,
+         "mobile shell/build: viewport user-scalable=no + viewport-fit=cover, "
+         "touch-action:none, safe-area-inset, touch-controls/joystick/joystick-knob/"
+         "btn-work/btn-use/btn-pause/rotate-screen/btn-fullscreen-title/"
+         "btn-fullscreen-pause, GW_MOBILE + GW.MOBILE, src/input/touch.js bundled, "
+         "src/input/input.js absent",
+         "; ".join(shell_errors))
+
+    # -- touch copy (docs/22 §6.3) ----------------------------------------
+    copy_data = _extract_embedded_copy(text)
+    copy_errors: list[str] = []
+    if copy_data is None:
+        copy_errors.append("embedded GW.COPY object not found/parseable")
+    elif not isinstance(copy_data.get("touch"), dict):
+        copy_errors.append("COPY.touch block missing")
+    missing_copy = [marker for marker in MOBILE_COPY_MARKERS if marker not in text]
+    if missing_copy:
+        copy_errors.append("missing copy markers: " + ", ".join(missing_copy))
+    mark("static.v078_mobile_copy", not copy_errors,
+         "mobile touch copy present (WORK / USE / HOLD WORK TO POUR / "
+         "HOLD WORK TO UNWRAP / HOLD USE TO CARRY / ROTATE YOUR PHONE + COPY.touch)",
+         "mobile copy mismatches: " + "; ".join(copy_errors))
+
+    generated = _generated_portion(text)
+    # -- no pointer lock (docs/22 §6.3/§8.9) ------------------------------
+    pointer_hits = [token for token in MOBILE_FORBIDDEN_POINTER_API if token in generated]
+    mark("static.v078_mobile_no_pointer_lock", not pointer_hits,
+         "mobile build has no pointer-lock API (requestPointerLock/"
+         "pointerLockElement/exitPointerLock)",
+         "pointer-lock markers in the mobile build: " + ", ".join(pointer_hits))
+    # -- no keyboard / mouse event listeners (touch-only input) -----------
+    listener_hits: list[str] = []
+    for name in MOBILE_FORBIDDEN_LISTENERS:
+        if re.search(r"addEventListener\s*\(\s*[\"']" + name + r"[\"']", generated):
+            listener_hits.append(f"addEventListener({name!r})")
+        if re.search(r"\.on" + name + r"\s*=", generated):
+            listener_hits.append(f"on{name}=")
+    mark("static.v078_mobile_no_keyboard_mouse", not listener_hits,
+         "mobile build registers no keydown/keyup/mousedown/mousemove/mouseup/"
+         "contextmenu listeners (touch-only input, docs/22 §6.3)",
+         "keyboard/mouse listeners in the mobile build: " + ", ".join(listener_hits))
+    # -- full desktop-shaped GW.input API + interruptHolds (docs/22 §6.3) --
+    touch_portion = _file_portion(text, "input/touch.js")
+    missing_api = [name for name in MOBILE_REQUIRED_INPUT_API
+                   if re.search(r"\b" + re.escape(name) + r"\b", touch_portion) is None]
+    api_errors = [f"missing GW.input.{name}" for name in missing_api]
+    if "GW.input" not in touch_portion:
+        api_errors.append("touch layer does not register GW.input")
+    if "pointerType" not in touch_portion:
+        api_errors.append("touch layer does not filter pointerType")
+    mark("static.v078_mobile_input_api", not api_errors,
+         "mobile touch layer registers the full desktop-shaped GW.input API "
+         "(canControl/consumeLook/consumeMove/.../update/wasSecondaryInterrupted) "
+         "plus interruptHolds(), filtering pointerType (docs/22 §6.3)",
+         "; ".join(api_errors))
 
     return section
 
@@ -6280,14 +6727,33 @@ def print_browser_report_v07(report: dict) -> None:
     print(f"[qa-v07]   RESULT: {summary['result']}")
 
 
+def _count_static(section: dict) -> dict:
+    counts = {"pass": 0, "fail": 0, "skip": 0}
+    for check in section["checks"]:
+        counts[check["status"]] = counts.get(check["status"], 0) + 1
+    return counts
+
+
+def _static_failures(section: dict) -> list[dict]:
+    return [check for check in section["checks"] if check["status"] == "fail"]
+
+
+def _static_label(target: str) -> str:
+    return "STATIC" if target == "desktop" else "MOBILE STATIC"
+
+
 def main(argv: list[str] | None = None) -> int:
     sys.stdout.reconfigure(errors="replace")
     parser = argparse.ArgumentParser(
-        description="The Golden Wrapper independent v0.7 browser acceptance harness.")
+        description="The Golden Wrapper independent v0.7.8 two-build acceptance harness.")
     parser.add_argument("--browsers", default="chrome,edge",
                         help="comma separated browser list: chrome,edge (default both)")
     parser.add_argument("--build", default=str(DEFAULT_BUILD),
-                        help="single-file build to test (default game/the-golden-wrapper.html)")
+                        help="desktop single-file build to test "
+                             "(default game/the-golden-wrapper.html)")
+    parser.add_argument("--mobile-build", default=str(DEFAULT_BUILD_MOBILE),
+                        help="mobile single-file build to test "
+                             "(default game/the-golden-wrapper-mobile.html)")
     parser.add_argument("--out", default=str(DEFAULT_OUT),
                         help="output directory for reports/screenshots (default .tmp/qa)")
     parser.add_argument("--fps-seconds", type=float, default=3.0,
@@ -6301,6 +6767,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="pre-integration build: suites whose v0.7 API is missing are SKIP, not FAIL")
     parser.add_argument("--static-only", action="store_true",
                         help="run only the browser-free static build gate; never launches a browser")
+    parser.add_argument("--static-target", choices=("desktop", "mobile", "both"), default=None,
+                        help="browser-free static gate target: desktop, mobile or both "
+                             "(default: both with --static-only, desktop otherwise)")
     parser.add_argument("--allow-browser", action="store_true",
                         help="explicitly allow the HELD browser suites to launch Chrome/Edge "
                              "(docs/16 keeps browser acceptance HELD this round)")
@@ -6309,70 +6778,104 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--verbose", action="store_true", help="print extra harness progress")
     args = parser.parse_args(argv)
 
-    build_path = Path(args.build)
-    if not build_path.is_absolute():
-        build_path = (ROOT / build_path).resolve()
-    out_dir = Path(args.out)
-    if not out_dir.is_absolute():
-        out_dir = (ROOT / out_dir).resolve()
+    def _resolve(value: str) -> Path:
+        path = Path(value)
+        return path if path.is_absolute() else (ROOT / path).resolve()
+
+    build_path = _resolve(args.build)
+    mobile_build_path = _resolve(args.mobile_build)
+    out_dir = _resolve(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     fps_seconds = max(2.0, min(5.0, args.fps_seconds))
     soak_seconds = max(10.0, min(900.0, args.soak_seconds))
 
+    # docs/22 §8.5: two builds; the desktop report keeps its historical shape and
+    # the mobile static gate has its own report file.  Browser suites always use
+    # the desktop build and stay HELD.
+    static_target = args.static_target or ("both" if args.static_only else "desktop")
+    if args.allow_browser and static_target == "mobile":
+        parser.error("--allow-browser tests the desktop build; use "
+                     "--static-target desktop or both")
+    want_desktop = static_target in ("desktop", "both")
+    want_mobile = static_target in ("mobile", "both")
+
     global _TRANSITIONAL_RUN
     _TRANSITIONAL_RUN = bool(args.transitional)
-    static_section = run_static_checks_v07(build_path, transitional=args.transitional)
-    static_failures = [check for check in static_section["checks"] if check["status"] == "fail"]
-    print(f"[qa-v07] build: {_relative(build_path)}")
-    info = static_section.get("info") or {}
-    if info.get("sha256"):
-        print(f"[qa-v07] build: {info['bytes']:,} bytes, sha256 {info['sha256']}")
-    for check in static_section["checks"]:
-        if check["status"] == "fail":
-            print(f"[qa-v07] STATIC FAIL {check['id']}: {check['detail']}")
-        elif check["status"] == "skip" and args.verbose:
-            print(f"[qa-v07] STATIC SKIP {check['id']}: {check['detail']}")
-    if not build_path.exists():
-        print("[qa-v07] RESULT: FAIL (missing build)")
-        return 1
-    static_ok = not static_failures
+
+    selected: list[tuple[str, dict, Path, str]] = []
+    if want_desktop:
+        section = run_static_checks_v07(build_path, transitional=args.transitional)
+        selected.append(("desktop", section, build_path, "v07-static.json"))
+    if want_mobile:
+        section = run_static_checks_v07_mobile(mobile_build_path,
+                                               transitional=args.transitional)
+        selected.append(("mobile", section, mobile_build_path, "v07-static-mobile.json"))
+
+    for target, section, path, _report_name in selected:
+        prefix = "[qa-v07]" if target == "desktop" else "[qa-v07] MOBILE"
+        print(f"{prefix} build: {_relative(path)}")
+        info = section.get("info") or {}
+        if info.get("sha256"):
+            print(f"{prefix} build: {info['bytes']:,} bytes, sha256 {info['sha256']}")
+        label = _static_label(target)
+        for check in section["checks"]:
+            if check["status"] == "fail":
+                print(f"[qa-v07] {label} FAIL {check['id']}: {check['detail']}")
+            elif check["status"] == "skip" and args.verbose:
+                print(f"[qa-v07] {label} SKIP {check['id']}: {check['detail']}")
+
+    static_ok = all(not _static_failures(section) for _target, section, _path, _name in selected)
+    desktop_section = next((section for target, section, _path, _name in selected
+                            if target == "desktop"), None)
 
     if args.static_only:
-        counts = {"pass": 0, "fail": 0, "skip": 0}
-        for check in static_section["checks"]:
-            counts[check["status"]] = counts.get(check["status"], 0) + 1
-            print(f"[qa-v07] STATIC {check['status'].upper():4s} {check['id']}: {check['detail']}")
-        static_report = {
-            "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-            "harness": "tools/e2e_v07.py",
-            "mode": "static-only (no browser launched)",
-            "build": info,
-            "checks": static_section["checks"],
-            "counts": counts,
-            "result": "PASS" if not static_failures else "FAIL",
-        }
-        static_path = out_dir / "v07-static.json"
-        static_path.write_text(json.dumps(static_report, ensure_ascii=False, indent=2) + "\n",
-                               encoding="utf-8")
-        print(f"[qa-v07] static report: {_relative(static_path)}")
-        print(f"[qa-v07] RESULT: {'PASS' if not static_failures else 'FAIL'} (static only, "
-              f"{counts['pass']} pass / {counts['fail']} fail / {counts['skip']} skip)")
-        return 0 if not static_failures else 1
+        summary_parts: list[str] = []
+        for target, section, _path, report_name in selected:
+            label = _static_label(target)
+            counts = _count_static(section)
+            for check in section["checks"]:
+                print(f"[qa-v07] {label} {check['status'].upper():4s} "
+                      f"{check['id']}: {check['detail']}")
+            report = {
+                "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "harness": "tools/e2e_v07.py",
+                "mode": "static-only (no browser launched)",
+                "build": section.get("info") or {},
+                "checks": section["checks"],
+                "counts": counts,
+                "result": "PASS" if not _static_failures(section) else "FAIL",
+            }
+            report_path = out_dir / report_name
+            report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+                                   encoding="utf-8")
+            print(f"[qa-v07] static report ({target}): {_relative(report_path)}")
+            summary_parts.append(f"{target} {counts['pass']} pass / {counts['fail']} fail / "
+                                 f"{counts['skip']} skip")
+        print(f"[qa-v07] RESULT: {'PASS' if static_ok else 'FAIL'} (static only, "
+              + "; ".join(summary_parts) + ")")
+        return 0 if static_ok else 1
 
     # docs/16 §0/§10: browser acceptance is HELD this round. The browser suites
     # are updated for the v0.7.4 static/API surface but must not launch a browser
     # (no profile, no --user-data-dir) unless the operator explicitly opts in.
     if not args.allow_browser:
-        counts = {"pass": 0, "fail": 0, "skip": 0}
-        for check in static_section["checks"]:
-            counts[check["status"]] = counts.get(check["status"], 0) + 1
+        summary_parts = []
+        for target, section, _path, _name in selected:
+            counts = _count_static(section)
+            summary_parts.append(f"{target} {counts['pass']} pass / {counts['fail']} fail / "
+                                 f"{counts['skip']} skip")
         print("[qa-v07] BROWSER SUITES HELD (docs/17): no browser was launched, no profile "
               "was created. Re-run with --allow-browser only after the user/Lead unholds "
               "browser acceptance.")
-        print(f"[qa-v07] RESULT: {'PASS' if static_ok else 'FAIL'} (static gate only, browser HELD; "
-              f"{counts['pass']} pass / {counts['fail']} fail / {counts['skip']} skip)")
+        print(f"[qa-v07] RESULT: {'PASS' if static_ok else 'FAIL'} (static gate only, "
+              f"browser HELD; {'; '.join(summary_parts)})")
         return 0 if static_ok else 1
 
+    if desktop_section is None:
+        parser.error("--allow-browser needs the desktop static gate")
+    if not build_path.exists():
+        print("[qa-v07] RESULT: FAIL (missing build)")
+        return 1
     build_uri = build_path.as_uri()
     names = [part.strip().lower() for part in args.browsers.split(",") if part.strip()]
     if not names:

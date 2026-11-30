@@ -162,3 +162,14 @@
 - 本轮只讨论 + 写提示词 + 保存检查点记录；**未改代码/未构建/未启动浏览器/未连接真机**。
 - 完整规格见 [docs/21-next-conversation-prompt-v0.7.8.md](21-next-conversation-prompt-v0.7.8.md)。
 
+## 15. v0.7.8 变更摘要（当前）
+
+- 建模：墙面删除 brick painter/纹理/材质，新增 `wallPlanks`（512×512，10 竖向板/2 m tile → 0.20 m 板宽，暖中棕/木纹/节疤/板缝/钉头）；`wallMaterial` 保留 10 段墙连续 UV。新增 1 个 `roomTimber` InstancedMesh（woodDark，27 实例 = 17 柱/4 顶圈梁/6 踢脚，1 draw call/324 tris，raycast no-op，无 collider/light/interactable）；柱避开窗/科技板/portal/门/告示板/8 钢柱，梁可搭钢柱、踢脚过钢柱背。桌面顶部/woodTable/TABLE_RECT/5 槽位/托盘/pile 不变；`tableSteel` 扩为 38 实例（2 长+2 端包边、6 腿、6 底脚、2 围裙、3 上横梁、3 低位横撑、2 长下撑、12 斜撑），同 1 mesh/1 draw call/456 tris，所有 AABB 在 footprint，无新 collider/pick。
+- 手机：新增 `game/the-golden-wrapper-mobile.html`（同源 core/world/规则/存档/挑战）；`input/input.js` 不打包，新增 `src/input/touch.js`（仅 pointerType==="touch"，无键盘/鼠标/pointer-lock；摇杆/右侧滑动/WORK/USE/暂停/全屏/横屏）；`src/shell-mobile.html` + `copy-mobile.json` + `tuning-mobile.json` 深合并；`boot.js` MOBILE 分支（pause/resume/interruptHolds、竖屏暂停、body class）。桌面键鼠体验、无游戏内按钮不变。
+- 新 QA：`getSceneQA().version="v0.7.8"`、`room.modeling`、`table.base`；scene_probe 新增 `room_modeling` 95 / `table_base` 103（总 1035/1035，28 groups；原 837 项不削弱）。e2e_v07 双产物 static（桌面 54 + 手机 21）、`check_copy.py --mobile`、`mobile_test.py` + Node harness 390/390、soft_render 新增 `wall-corner`/`table-under`（结构证据，不是视觉验收）。
+- 最终 build：桌面 **1,547,360 B / 27,323 lines / sha256 `00680c865db411caaebf305631140f1759bf02f2b8ba996fe75e9375277c95c4`**；手机 **1,564,873 B / 27,829 lines / sha256 `315c4bc643bd50e761fe310ec72da42acc6b82c20c2d1fcd776d2e309d15544e`**；各自 1 inline script/0 external；预算 5,000,000 B（不压缩）。
+- 门禁：check_copy 桌面/手机 OK；core 685/0、select 163/0、automation 369/0、interaction 335/335、scene_probe 1035/1035、e2e static 54+21、mobile harness 390/390；`node --check`/`py_compile` 干净。
+- 平衡：下界 1000×3 band PASS（normal 4:25/4:26、slow 5:52、fast 3:32、100%、全清 3.06–3.10 h）；规则未改。
+- 检查点：**`v0.7.8-checkpoint`**（阶段性，非 release/acceptance tag）。
+- 未做：Chrome/Edge 运行验收 HELD、手机真机验收 HELD、真人 5 局、教室 fps、M4、M1/M2 手工修改；不宣布最终完成。soft_render 颜色/纹理观感与真实游戏不一致（用户确认），仅结构证据。
+

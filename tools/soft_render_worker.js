@@ -1412,6 +1412,18 @@ const POSES = {
     qa: "default",
     camera: { position: [0.9, 1.7, -2.2], target: [0.1, 1.0, 1.0] },
   },
+  /* v0.7.8 modeling audit: north/east wall corner with plank boards, timber
+   * posts/head beam/skirting and the retained steel columns/tech board/window. */
+  "wall-corner": {
+    qa: "default",
+    camera: { position: [5.2, 1.75, -2.4], target: [2.0, 2.5, 4.9] },
+  },
+  /* v0.7.8 modeling audit: low camera under the table showing the steel H-frame,
+   * aprons, stretchers, diagonal braces and feet. */
+  "table-under": {
+    qa: "default",
+    camera: { position: [4.6, 0.62, -0.9], target: [0.3, 0.55, 0.75] },
+  },
 };
 
 /* ================================================================== *

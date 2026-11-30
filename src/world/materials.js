@@ -19,6 +19,17 @@
  *   materials.unitBoxEdges()            -> shared unit-box EdgesGeometry
  *   materials.disposeAll()              -> QA/teardown helper (unused in game)
  *
+ * v0.7.8 (docs/22 §4.1): the old painted masonry-above-timber wall canvas and its
+ * registrations are DELETED. All four room walls now sample ONE procedural
+ * vertical tongue-and-groove board canvas ("wallPlanks", 512x512, 10 boards per
+ * tile): the scene maps one tile to 2 m, so every board reads 0.20 m wide. Warm
+ * mid-brown, vertical grain, knots, a 2 px dark seam + 1 px lit lip per board
+ * and nail heads; there is deliberately no masonry course and no horizontal
+ * mid rail band.
+ * The wall/wallSide material factories point at that canvas and repeated()
+ * clones carry a stable `name` equal to the source canvas name (e.g.
+ * "wallPlanks") for QA.
+ *
  * v0.7.5 (docs/17 §3): the short conveyor belt is DELETED, so the belt Canvas
  * painter, its 128x128 texture and its Lambert material are removed with it.
  * The opaque black `hatchMask` canopy stays — the east portal is now the iron
@@ -39,8 +50,8 @@
  * 3D in scene.js and colours its instances through the outsideNear/outsideFar/
  * outsideGlow Basic materials.
  *
- * Dead v0.7.2/v0.7.3 press / tear-pad / exterior-brick materials were removed in
- * v0.7.4 after a full-source usage grep; no external assets are ever loaded.
+ * Dead v0.7.2/v0.7.3 press / tear-pad / exterior-masonry materials were removed
+ * in v0.7.4 after a full-source usage grep; no external assets are ever loaded.
  */
 (() => {
   const GW = window.GW;
@@ -156,6 +167,24 @@
       for (let x = 0; x <= w; x += 16) {
         const wobble = Math.sin((x + i * 31) * 0.02) * amplitude * (0.4 + rng() * 0.6);
         ctx.lineTo(x, base + wobble + (rng() - 0.5) * 1.6);
+      }
+      ctx.stroke();
+    }
+  }
+
+  /* Vertical version of woodGrain: wavy lines that run along the board length.
+   * The wall-plank canvas is U = across the boards, V = board length, so the
+   * grain has to travel top-to-bottom instead of left-to-right. */
+  function verticalWoodGrain(ctx, w, h, rng, from, to, color, lineCount, amplitude) {
+    for (let i = 0; i < lineCount; i += 1) {
+      const base = from + ((to - from) * i) / lineCount + rng() * 2;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 0.6 + rng() * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(base, 0);
+      for (let y = 0; y <= h; y += 16) {
+        const wobble = Math.sin((y + i * 37) * 0.02) * amplitude * (0.4 + rng() * 0.6);
+        ctx.lineTo(base + wobble + (rng() - 0.5) * 1.4, y);
       }
       ctx.stroke();
     }
@@ -287,72 +316,65 @@
       grain(ctx, w, h, rng, 1400, 0.05);
     },
 
-    /* Painted brick above a dark timber wainscot: one wall texture. */
-    brick(ctx, w, h, rng) {
-      const brickBottom = Math.floor(h * 0.74);
-      const mortar = "#241e18";
-      ctx.fillStyle = mortar;
-      ctx.fillRect(0, 0, w, brickBottom);
-      const rowH = 22;
-      const brickW = 46;
-      for (let row = 0; row * rowH < brickBottom; row += 1) {
-        const offset = row % 2 === 0 ? 0 : brickW / 2;
-        for (let col = -1; col * brickW + offset < w; col += 1) {
-          const x = col * brickW + offset + 2;
-          const y = row * rowH + 2;
-          const shade = 0.66 + rng() * 0.52;
-          const cool = rng() > 0.82 ? 1.18 : 1;
-          const r = Math.floor(72 * shade);
-          const g = Math.floor(55 * shade);
-          const b = Math.floor(43 * shade * cool);
-          ctx.fillStyle = "rgb(" + r + "," + g + "," + b + ")";
-          ctx.fillRect(x, y, brickW - 4, rowH - 4);
-          ctx.fillStyle = "rgba(255,220,180,0.045)";
-          ctx.fillRect(x, y, brickW - 4, 1);
-          ctx.fillStyle = "rgba(0,0,0,0.2)";
-          ctx.fillRect(x, y + rowH - 5, brickW - 4, 1);
-          if (rng() > 0.9) {
-            ctx.fillStyle = "rgba(0,0,0,0.14)";
-            ctx.fillRect(x, y, brickW - 4, rowH - 4);
+    /* Full-height vertical tongue-and-groove boards for EVERY room wall
+     * (v0.7.8, docs/22 §4.1). 10 boards per 512 px tile; the scene maps one
+     * tile to 2 m, so each board is 0.20 m wide on the wall. Warm mid-brown,
+     * vertical grain, knots, one 2 px dark seam + 1 px lit lip per board and
+     * nail heads. Deliberately no masonry course and no mid rail: the four
+     * walls are one continuous boarded surface. */
+    wallPlanks(ctx, w, h, rng) {
+      const boards = 10;
+      const tints = ["#8a5834", "#7d4e2b", "#93613a", "#794a29", "#8e5b35",
+        "#82502e", "#95643c", "#764726", "#8b5933", "#7f4f2c"];
+      ctx.fillStyle = "#7f4f2c";
+      ctx.fillRect(0, 0, w, h);
+      for (let p = 0; p < boards; p += 1) {
+        const x0 = Math.round((p * w) / boards);
+        const x1 = Math.round(((p + 1) * w) / boards);
+        const boardW = x1 - x0;
+        ctx.fillStyle = tints[p % tints.length];
+        ctx.fillRect(x0, 0, boardW, h);
+        /* tongue-and-groove cup: dark near the seams, a lit lip inboard */
+        const cup = ctx.createLinearGradient(x0, 0, x1, 0);
+        cup.addColorStop(0, "rgba(26,13,6,0.30)");
+        cup.addColorStop(0.16, "rgba(0,0,0,0)");
+        cup.addColorStop(0.74, "rgba(0,0,0,0)");
+        cup.addColorStop(1, "rgba(255,214,160,0.10)");
+        ctx.fillStyle = cup;
+        ctx.fillRect(x0, 0, boardW, h);
+        /* vertical grain travelling down the 5 m board length */
+        verticalWoodGrain(ctx, w, h, rng, x0 + 4, x1 - 4, "rgba(46,24,11,0.30)", 11, 3.2);
+        verticalWoodGrain(ctx, w, h, rng, x0 + 5, x1 - 5, "rgba(214,164,112,0.10)", 5, 2.4);
+        /* tight knots: 1-2 per board, small enough to read at 0.2 m width */
+        const knots = 1 + (rng() > 0.42 ? 1 : 0);
+        for (let k = 0; k < knots; k += 1) {
+          const kx = x0 + boardW * (0.28 + rng() * 0.44);
+          const ky = 26 + rng() * (h - 52);
+          drawKnot(ctx, kx, ky, 3.2 + rng() * 2.8, "rgba(52,27,12,0.46)");
+        }
+        /* 2 px dark seam + 1 px lit lip: the tongue-and-groove join */
+        ctx.fillStyle = "rgba(22,11,5,0.78)";
+        ctx.fillRect(x0, 0, 2, h);
+        ctx.fillStyle = "rgba(218,166,112,0.18)";
+        ctx.fillRect(x0 + 2, 0, 1, h);
+        /* nail heads near both edges, staggered down the board */
+        for (let y = 34 + (p % 2) * 30; y < h - 16; y += 92) {
+          for (const nx of [x0 + 7, x1 - 8]) {
+            ctx.fillStyle = "rgba(26,16,10,0.62)";
+            ctx.beginPath();
+            ctx.arc(nx, y, 1.9, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "rgba(228,206,178,0.22)";
+            ctx.beginPath();
+            ctx.arc(nx - 0.5, y - 0.7, 0.9, 0, Math.PI * 2);
+            ctx.fill();
           }
         }
       }
-      /* soot streaks and damp patches */
-      for (let i = 0; i < 22; i += 1) {
-        const x = rng() * w;
-        const grad = ctx.createLinearGradient(0, 0, 0, brickBottom);
-        grad.addColorStop(0, "rgba(0,0,0,0.14)");
-        grad.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = grad;
-        ctx.fillRect(x, 0, 2 + rng() * 10, brickBottom * (0.4 + rng() * 0.6));
-      }
-      splotches(ctx, w, brickBottom, rng, 18, [14, 12, 9], 20, 90, 0.16);
-      splotches(ctx, w, brickBottom, rng, 8, [120, 96, 68], 24, 90, 0.05);
-      /* wainscot */
-      ctx.fillStyle = "#2c1d13";
-      ctx.fillRect(0, brickBottom, w, h - brickBottom);
-      for (let x = 0; x < w; x += 42) {
-        ctx.fillStyle = "rgba(0,0,0,0.34)";
-        ctx.fillRect(x, brickBottom, 2, h - brickBottom);
-        ctx.fillStyle = "rgba(120,84,52,0.1)";
-        ctx.fillRect(x + 2, brickBottom, 1, h - brickBottom);
-      }
-      ctx.fillStyle = "#4a3320";
-      ctx.fillRect(0, brickBottom - 6, w, 6);
-      ctx.fillStyle = "rgba(196,150,92,0.18)";
-      ctx.fillRect(0, brickBottom - 6, w, 1);
-      for (let x = 12; x < w; x += 42) {
-        ctx.fillStyle = "rgba(16,12,9,0.8)";
-        ctx.beginPath();
-        ctx.arc(x, brickBottom + 3, 2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      var bottom = ctx.createLinearGradient(0, h - 70, 0, h);
-      bottom.addColorStop(0, "rgba(0,0,0,0)");
-      bottom.addColorStop(1, "rgba(0,0,0,0.38)");
-      ctx.fillStyle = bottom;
-      ctx.fillRect(0, h - 70, w, 70);
-      grain(ctx, w, h, rng, 2400, 0.05);
+      /* gentle warm/damp variation + fine tooth; no big dark blotches */
+      splotches(ctx, w, h, rng, 6, [40, 20, 9], 18, 70, 0.06);
+      splotches(ctx, w, h, rng, 5, [212, 158, 104], 14, 60, 0.045);
+      grain(ctx, w, h, rng, 2600, 0.05);
     },
 
     /* Worn concrete slab floor. */
@@ -1135,7 +1157,9 @@
     snowflake: [32, 32],
     chocolateBox: [256, 128],
     woodTable: [512, 256],
-    brick: [512, 512],
+    /* v0.7.8 (docs/22 §4.1): 10 vertical boards per 512 px tile = 0.20 m boards
+     * at the scene's 2 m/tile wall UV. */
+    wallPlanks: [512, 512],
     concrete: [512, 512],
     wrapper: [256, 128],
     wrappedChocolate: [128, 64],
@@ -1173,7 +1197,10 @@
     return TEXTURES[resolved];
   }
 
-  /* One texture, many repeat values: clone shares the canvas image. */
+  /* One texture, many repeat values: clone shares the canvas image. Each clone
+   * carries a STABLE `name` equal to the source canvas name (e.g. "goldFoil",
+   * "wallPlanks") so QA can report a map name instead of an empty string; the
+   * repeat variant itself stays visible through map.repeat. */
   function repeated(name, u, v) {
     const resolved = TEXTURE_ALIASES[name] || name;
     const base = texture(resolved);
@@ -1181,6 +1208,7 @@
     const key = resolved + "@" + u + "x" + v;
     if (TEXTURES[key]) return TEXTURES[key];
     const clone = base.clone();
+    clone.name = resolved;
     clone.colorSpace = THREE.SRGBColorSpace;
     clone.anisotropy = 4;
     clone.wrapS = THREE.RepeatWrapping;
@@ -1202,8 +1230,8 @@
   const materialFactories = {
     /* Textured materials keep color 0xffffff: the canvas painters already
      * carry the final palette, and the warm key light does the tinting. */
-    wall: () => lambert({ map: repeated("brick", 4, 1), color: 0xffffff }),
-    wallSide: () => lambert({ map: repeated("brick", 3, 1), color: 0xffffff }),
+    wall: () => lambert({ map: repeated("wallPlanks", 4, 1), color: 0xffffff }),
+    wallSide: () => lambert({ map: repeated("wallPlanks", 3, 1), color: 0xffffff }),
     floor: () => lambert({ map: repeated("concrete", 3, 2), color: 0xffffff }),
     ceiling: () => lambert({ color: 0x241d17 }),
     /* v0.7.4 valid wood family (docs/16 §1 bug b / §2): every name resolves to

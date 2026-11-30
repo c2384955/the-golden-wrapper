@@ -7028,6 +7028,17 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
 
 
+
+
+
+
+
+
+
+
+
+
+
 (() => {
   const GW = window.GW;
   GW.world = GW.world || {};
@@ -7142,6 +7153,24 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       for (let x = 0; x <= w; x += 16) {
         const wobble = Math.sin((x + i * 31) * 0.02) * amplitude * (0.4 + rng() * 0.6);
         ctx.lineTo(x, base + wobble + (rng() - 0.5) * 1.6);
+      }
+      ctx.stroke();
+    }
+  }
+
+
+
+
+  function verticalWoodGrain(ctx, w, h, rng, from, to, color, lineCount, amplitude) {
+    for (let i = 0; i < lineCount; i += 1) {
+      const base = from + ((to - from) * i) / lineCount + rng() * 2;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 0.6 + rng() * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(base, 0);
+      for (let y = 0; y <= h; y += 16) {
+        const wobble = Math.sin((y + i * 37) * 0.02) * amplitude * (0.4 + rng() * 0.6);
+        ctx.lineTo(base + wobble + (rng() - 0.5) * 1.4, y);
       }
       ctx.stroke();
     }
@@ -7274,71 +7303,64 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     },
 
 
-    brick(ctx, w, h, rng) {
-      const brickBottom = Math.floor(h * 0.74);
-      const mortar = "#241e18";
-      ctx.fillStyle = mortar;
-      ctx.fillRect(0, 0, w, brickBottom);
-      const rowH = 22;
-      const brickW = 46;
-      for (let row = 0; row * rowH < brickBottom; row += 1) {
-        const offset = row % 2 === 0 ? 0 : brickW / 2;
-        for (let col = -1; col * brickW + offset < w; col += 1) {
-          const x = col * brickW + offset + 2;
-          const y = row * rowH + 2;
-          const shade = 0.66 + rng() * 0.52;
-          const cool = rng() > 0.82 ? 1.18 : 1;
-          const r = Math.floor(72 * shade);
-          const g = Math.floor(55 * shade);
-          const b = Math.floor(43 * shade * cool);
-          ctx.fillStyle = "rgb(" + r + "," + g + "," + b + ")";
-          ctx.fillRect(x, y, brickW - 4, rowH - 4);
-          ctx.fillStyle = "rgba(255,220,180,0.045)";
-          ctx.fillRect(x, y, brickW - 4, 1);
-          ctx.fillStyle = "rgba(0,0,0,0.2)";
-          ctx.fillRect(x, y + rowH - 5, brickW - 4, 1);
-          if (rng() > 0.9) {
-            ctx.fillStyle = "rgba(0,0,0,0.14)";
-            ctx.fillRect(x, y, brickW - 4, rowH - 4);
+
+
+
+
+
+    wallPlanks(ctx, w, h, rng) {
+      const boards = 10;
+      const tints = ["#8a5834", "#7d4e2b", "#93613a", "#794a29", "#8e5b35",
+        "#82502e", "#95643c", "#764726", "#8b5933", "#7f4f2c"];
+      ctx.fillStyle = "#7f4f2c";
+      ctx.fillRect(0, 0, w, h);
+      for (let p = 0; p < boards; p += 1) {
+        const x0 = Math.round((p * w) / boards);
+        const x1 = Math.round(((p + 1) * w) / boards);
+        const boardW = x1 - x0;
+        ctx.fillStyle = tints[p % tints.length];
+        ctx.fillRect(x0, 0, boardW, h);
+
+        const cup = ctx.createLinearGradient(x0, 0, x1, 0);
+        cup.addColorStop(0, "rgba(26,13,6,0.30)");
+        cup.addColorStop(0.16, "rgba(0,0,0,0)");
+        cup.addColorStop(0.74, "rgba(0,0,0,0)");
+        cup.addColorStop(1, "rgba(255,214,160,0.10)");
+        ctx.fillStyle = cup;
+        ctx.fillRect(x0, 0, boardW, h);
+
+        verticalWoodGrain(ctx, w, h, rng, x0 + 4, x1 - 4, "rgba(46,24,11,0.30)", 11, 3.2);
+        verticalWoodGrain(ctx, w, h, rng, x0 + 5, x1 - 5, "rgba(214,164,112,0.10)", 5, 2.4);
+
+        const knots = 1 + (rng() > 0.42 ? 1 : 0);
+        for (let k = 0; k < knots; k += 1) {
+          const kx = x0 + boardW * (0.28 + rng() * 0.44);
+          const ky = 26 + rng() * (h - 52);
+          drawKnot(ctx, kx, ky, 3.2 + rng() * 2.8, "rgba(52,27,12,0.46)");
+        }
+
+        ctx.fillStyle = "rgba(22,11,5,0.78)";
+        ctx.fillRect(x0, 0, 2, h);
+        ctx.fillStyle = "rgba(218,166,112,0.18)";
+        ctx.fillRect(x0 + 2, 0, 1, h);
+
+        for (let y = 34 + (p % 2) * 30; y < h - 16; y += 92) {
+          for (const nx of [x0 + 7, x1 - 8]) {
+            ctx.fillStyle = "rgba(26,16,10,0.62)";
+            ctx.beginPath();
+            ctx.arc(nx, y, 1.9, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "rgba(228,206,178,0.22)";
+            ctx.beginPath();
+            ctx.arc(nx - 0.5, y - 0.7, 0.9, 0, Math.PI * 2);
+            ctx.fill();
           }
         }
       }
 
-      for (let i = 0; i < 22; i += 1) {
-        const x = rng() * w;
-        const grad = ctx.createLinearGradient(0, 0, 0, brickBottom);
-        grad.addColorStop(0, "rgba(0,0,0,0.14)");
-        grad.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = grad;
-        ctx.fillRect(x, 0, 2 + rng() * 10, brickBottom * (0.4 + rng() * 0.6));
-      }
-      splotches(ctx, w, brickBottom, rng, 18, [14, 12, 9], 20, 90, 0.16);
-      splotches(ctx, w, brickBottom, rng, 8, [120, 96, 68], 24, 90, 0.05);
-
-      ctx.fillStyle = "#2c1d13";
-      ctx.fillRect(0, brickBottom, w, h - brickBottom);
-      for (let x = 0; x < w; x += 42) {
-        ctx.fillStyle = "rgba(0,0,0,0.34)";
-        ctx.fillRect(x, brickBottom, 2, h - brickBottom);
-        ctx.fillStyle = "rgba(120,84,52,0.1)";
-        ctx.fillRect(x + 2, brickBottom, 1, h - brickBottom);
-      }
-      ctx.fillStyle = "#4a3320";
-      ctx.fillRect(0, brickBottom - 6, w, 6);
-      ctx.fillStyle = "rgba(196,150,92,0.18)";
-      ctx.fillRect(0, brickBottom - 6, w, 1);
-      for (let x = 12; x < w; x += 42) {
-        ctx.fillStyle = "rgba(16,12,9,0.8)";
-        ctx.beginPath();
-        ctx.arc(x, brickBottom + 3, 2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      var bottom = ctx.createLinearGradient(0, h - 70, 0, h);
-      bottom.addColorStop(0, "rgba(0,0,0,0)");
-      bottom.addColorStop(1, "rgba(0,0,0,0.38)");
-      ctx.fillStyle = bottom;
-      ctx.fillRect(0, h - 70, w, 70);
-      grain(ctx, w, h, rng, 2400, 0.05);
+      splotches(ctx, w, h, rng, 6, [40, 20, 9], 18, 70, 0.06);
+      splotches(ctx, w, h, rng, 5, [212, 158, 104], 14, 60, 0.045);
+      grain(ctx, w, h, rng, 2600, 0.05);
     },
 
 
@@ -8121,7 +8143,9 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     snowflake: [32, 32],
     chocolateBox: [256, 128],
     woodTable: [512, 256],
-    brick: [512, 512],
+
+
+    wallPlanks: [512, 512],
     concrete: [512, 512],
     wrapper: [256, 128],
     wrappedChocolate: [128, 64],
@@ -8160,6 +8184,9 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
 
+
+
+
   function repeated(name, u, v) {
     const resolved = TEXTURE_ALIASES[name] || name;
     const base = texture(resolved);
@@ -8167,6 +8194,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     const key = resolved + "@" + u + "x" + v;
     if (TEXTURES[key]) return TEXTURES[key];
     const clone = base.clone();
+    clone.name = resolved;
     clone.colorSpace = THREE.SRGBColorSpace;
     clone.anisotropy = 4;
     clone.wrapS = THREE.RepeatWrapping;
@@ -8188,8 +8216,8 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   const materialFactories = {
 
 
-    wall: () => lambert({ map: repeated("brick", 4, 1), color: 0xffffff }),
-    wallSide: () => lambert({ map: repeated("brick", 3, 1), color: 0xffffff }),
+    wall: () => lambert({ map: repeated("wallPlanks", 4, 1), color: 0xffffff }),
+    wallSide: () => lambert({ map: repeated("wallPlanks", 3, 1), color: 0xffffff }),
     floor: () => lambert({ map: repeated("concrete", 3, 2), color: 0xffffff }),
     ceiling: () => lambert({ color: 0x241d17 }),
 
@@ -8457,6 +8485,27 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
 
 /* ---- src/world/scene.js ---- */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -8997,6 +9046,10 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
   const refs = {
     table: null,
+
+
+    roomTimber: null,
+    tableSteel: null,
     window: null,
     windowGlass: null,
     windowFrame: null,
@@ -9052,8 +9105,16 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   let animationScaleRestoreAt = 0;
   let realElapsed = 0;
 
+
+
+
+  let roomTimberBounds = null;
+  let tableBaseBounds = null;
+  let tableBaseWithinFootprint = false;
+
   const dummy = new THREE.Object3D();
   const colorScratch = new THREE.Color();
+  const UNIT_BOX3 = new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5));
 
 
 
@@ -9109,10 +9170,93 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
 
 
-  function wallMaterial(totalWidth, totalHeight, segmentWidth, segmentHeight, worldX, worldY) {
-    const texture = MAT.texture("brick");
+  function instanceAabbUnion(mesh, count) {
+    const union = new THREE.Box3();
+    const local = new THREE.Box3();
+    const matrix = new THREE.Matrix4();
+    union.makeEmpty();
+    for (let i = 0; i < count; i += 1) {
+      mesh.getMatrixAt(i, matrix);
+      local.copy(UNIT_BOX3).applyMatrix4(matrix);
+      union.union(local);
+    }
+    return union;
+  }
+
+  function boxToQA(box) {
+    if (!box || box.isEmpty()) return null;
+    return {
+      min: { x: box.min.x, y: box.min.y, z: box.min.z },
+      max: { x: box.max.x, y: box.max.y, z: box.max.z },
+    };
+  }
+
+
+
+
+
+
+
+
+
+
+
+  const TIMBER_INSET = 0.005;
+  const TIMBER_SPEC = (() => {
+    const halfW = ROOM.width / 2;
+    const halfD = ROOM.depth / 2;
+    const postDepth = 0.10;
+
+
+    const posts = [];
+    for (const x of [-6.95, -1.20, 3.85, 6.95]) {
+      posts.push({ wall: "north", x, y: 4.85 / 2, z: halfD - TIMBER_INSET - postDepth / 2, sx: 0.16, sy: 4.85, sz: postDepth });
+    }
+    for (const x of [-6.95, -3.90, -0.90, 2.40, 3.95]) {
+      posts.push({ wall: "south", x, y: 4.85 / 2, z: -halfD + TIMBER_INSET + postDepth / 2, sx: 0.16, sy: 4.85, sz: postDepth });
+    }
+    for (const z of [-4.20, -1.60, 2.20, 4.20]) {
+      posts.push({ wall: "east", x: halfW - TIMBER_INSET - postDepth / 2, y: 4.85 / 2, z, sx: postDepth, sy: 4.85, sz: 0.16 });
+    }
+    for (const z of [-4.20, -1.60, 1.20, 4.20]) {
+      posts.push({ wall: "west", x: -halfW + TIMBER_INSET + postDepth / 2, y: 4.85 / 2, z, sx: postDepth, sy: 4.85, sz: 0.16 });
+    }
+
+    const beamZ = halfD - TIMBER_INSET - 0.10 / 2;
+    const beamX = halfW - TIMBER_INSET - 0.10 / 2;
+    const headBeams = [
+      { wall: "north", x: 0, y: 4.77, z: beamZ, sx: ROOM.width, sy: 0.16, sz: 0.10 },
+      { wall: "south", x: 0, y: 4.77, z: -beamZ, sx: ROOM.width, sy: 0.16, sz: 0.10 },
+      { wall: "east", x: beamX, y: 4.77, z: 0, sx: 0.10, sy: 0.16, sz: ROOM.depth },
+      { wall: "west", x: -beamX, y: 4.77, z: 0, sx: 0.10, sy: 0.16, sz: ROOM.depth },
+    ];
+
+    const baseZ = halfD - TIMBER_INSET - 0.03 / 2;
+    const baseX = halfW - TIMBER_INSET - 0.03 / 2;
+    const baseboards = [
+      { wall: "north", x: 0, y: 0.07, z: baseZ, sx: ROOM.width, sy: 0.14, sz: 0.03 },
+      { wall: "south", x: (-halfW + 4.2) / 2, y: 0.07, z: -baseZ, sx: 4.2 + halfW, sy: 0.14, sz: 0.03 },
+      { wall: "south", x: (5.4 + halfW) / 2, y: 0.07, z: -baseZ, sx: halfW - 5.4, sy: 0.14, sz: 0.03 },
+      { wall: "east", x: baseX, y: 0.07, z: -halfD / 2, sx: 0.03, sy: 0.14, sz: halfD },
+      { wall: "east", x: baseX, y: 0.07, z: (1.2 + halfD) / 2, sx: 0.03, sy: 0.14, sz: halfD - 1.2 },
+      { wall: "west", x: -baseX, y: 0.07, z: 0, sx: 0.03, sy: 0.14, sz: ROOM.depth },
+    ];
+    return { posts, headBeams, baseboards };
+  })();
+
+
+  const WALL_SEGMENT_QA = [];
+
+
+
+
+
+
+  function wallMaterial(totalWidth, totalHeight, segmentWidth, segmentHeight, worldX, worldY, kind) {
+    const texture = MAT.texture("wallPlanks");
     const material = MAT.clone("wall");
     const map = texture.clone();
+    map.name = "wallPlanks";
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 4;
     const uTotal = Math.max(1, Math.round((totalWidth / 2) * 2) / 2);
@@ -9123,7 +9267,52 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     );
     map.needsUpdate = true;
     material.map = map;
+    WALL_SEGMENT_QA.push({
+      kind: kind || "wall",
+      width: segmentWidth,
+      height: segmentHeight,
+      center: { x: worldX, y: worldY },
+      tileWidthM: 2,
+      repeat: { u: map.repeat.x, v: map.repeat.y },
+      offset: { u: map.offset.x, v: map.offset.y },
+    });
     return material;
+  }
+
+
+
+
+  function buildRoomTimber() {
+    const timber = new THREE.InstancedMesh(MAT.box(1, 1, 1), MAT.get("woodDark"), 27);
+    let index = 0;
+    for (const item of TIMBER_SPEC.posts) {
+      instanceAt(timber, index, item.x, item.y, item.z, item.sx, item.sy, item.sz);
+      index += 1;
+    }
+    for (const item of TIMBER_SPEC.headBeams) {
+      instanceAt(timber, index, item.x, item.y, item.z, item.sx, item.sy, item.sz);
+      index += 1;
+    }
+    for (const item of TIMBER_SPEC.baseboards) {
+      instanceAt(timber, index, item.x, item.y, item.z, item.sx, item.sy, item.sz);
+      index += 1;
+    }
+    timber.count = index;
+    timber.instanceMatrix.needsUpdate = true;
+    roomTimberBounds = instanceAabbUnion(timber, index);
+    timber.name = "roomTimber";
+    timber.userData.kind = "roomTimber";
+    timber.userData.material = "woodDark";
+    timber.userData.roles = {
+      posts: TIMBER_SPEC.posts.length,
+      headBeams: TIMBER_SPEC.headBeams.length,
+      baseboards: TIMBER_SPEC.baseboards.length,
+    };
+
+    timber.raycast = () => {};
+    refs.roomTimber = timber;
+    scene.add(timber);
+    return timber;
   }
 
 
@@ -9171,26 +9360,28 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       },
     ];
     for (const segment of north) {
+      const kind = "wallNorth";
       const mesh = addPlane(
         scene,
         segment.width,
         segment.height,
-        wallMaterial(ROOM.width, ROOM.height, segment.width, segment.height, segment.x, segment.y),
+        wallMaterial(ROOM.width, ROOM.height, segment.width, segment.height, segment.x, segment.y, kind),
         segment.x,
         segment.y,
         wallZ,
         0,
         Math.PI
       );
-      mesh.userData.kind = "wallNorth";
+      mesh.userData.kind = kind;
     }
 
 
     const back = new THREE.Mesh(
       MAT.plane(ROOM.width, ROOM.height),
-      wallMaterial(ROOM.width, ROOM.height, ROOM.width, ROOM.height, 0, ROOM.height / 2)
+      wallMaterial(ROOM.width, ROOM.height, ROOM.width, ROOM.height, 0, ROOM.height / 2, "wallSouth")
     );
     back.position.set(0, ROOM.height / 2, -wallZ);
+    back.userData.kind = "wallSouth";
     scene.add(back);
 
 
@@ -9227,25 +9418,27 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     ];
     for (const segment of eastSegments) {
       if (segment.width <= 0.001 || segment.height <= 0.001) continue;
+      const kind = "wallEast";
       const mesh = addPlane(
         scene,
         segment.width,
         segment.height,
-        wallMaterial(ROOM.depth, ROOM.height, segment.width, segment.height, segment.z, segment.y),
+        wallMaterial(ROOM.depth, ROOM.height, segment.width, segment.height, segment.z, segment.y, kind),
         halfW,
         segment.y,
         segment.z,
         0,
         -Math.PI / 2
       );
-      mesh.userData.kind = "wallEast";
+      mesh.userData.kind = kind;
     }
     const west = new THREE.Mesh(
       MAT.plane(ROOM.depth, ROOM.height),
-      wallMaterial(ROOM.depth, ROOM.height, ROOM.depth, ROOM.height, 0, ROOM.height / 2)
+      wallMaterial(ROOM.depth, ROOM.height, ROOM.depth, ROOM.height, 0, ROOM.height / 2, "wallWest")
     );
     west.position.set(-halfW, ROOM.height / 2, 0);
     west.rotation.y = Math.PI / 2;
+    west.userData.kind = "wallWest";
     scene.add(west);
 
 
@@ -9275,6 +9468,10 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     }
     columns.instanceMatrix.needsUpdate = true;
     scene.add(columns);
+
+
+
+    buildRoomTimber();
   }
 
 
@@ -9307,22 +9504,90 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     });
 
 
-    const steel = new THREE.InstancedMesh(MAT.box(1, 1, 1), MAT.get("steel"), 11);
+
+
+
+
+
+
+    const steel = new THREE.InstancedMesh(MAT.box(1, 1, 1), MAT.get("steel"), 38);
     let index = 0;
-    for (const z of [-TABLE.width / 2 + 0.02, TABLE.width / 2 - 0.02]) {
-      instanceAt(steel, index, TABLE_CENTER.x, TABLE_TOP_Y - 0.035, TABLE_CENTER.z + z, TABLE.length, 0.065, 0.05);
+    const steelPart = (x, y, z, sx, sy, sz, rx) => {
+      instanceAt(steel, index, x, y, z, sx, sy, sz, rx || 0);
       index += 1;
+    };
+
+    for (const z of [TABLE_CENTER.z - 0.775, TABLE_CENTER.z + 0.775]) {
+      steelPart(TABLE_CENTER.x, TABLE_TOP_Y - 0.035, z, TABLE.length, 0.065, 0.05);
     }
-    for (const x of [-TABLE.length / 2 + 0.45, TABLE.length / 2 - 0.45]) {
-      for (const z of [-TABLE.width / 2 + 0.24, TABLE.width / 2 - 0.24]) {
-        instanceAt(steel, index, TABLE_CENTER.x + x, TABLE.legHeight / 2, TABLE_CENTER.z + z, 0.1, TABLE.legHeight, 0.1);
-        index += 1;
-        instanceAt(steel, index, TABLE_CENTER.x + x, 0.015, TABLE_CENTER.z + z, 0.17, 0.03, 0.17);
-        index += 1;
+
+    for (const x of [TABLE_CENTER.x - 3.67, TABLE_CENTER.x + 3.67]) {
+      steelPart(x, TABLE_TOP_Y - 0.035, TABLE_CENTER.z, 0.05, 0.065, TABLE.width);
+    }
+
+
+    const steelLegXs = [-2.8, 0.4, 3.6];
+    const steelLegZs = [0.05, 1.15];
+    for (const x of steelLegXs) {
+      for (const z of steelLegZs) {
+        steelPart(x, TABLE.legHeight / 2, z, 0.12, TABLE.legHeight, 0.12);
+        steelPart(x, 0.015, z, 0.18, 0.03, 0.18);
       }
     }
-    instanceAt(steel, index, TABLE_CENTER.x, 0.31, TABLE_CENTER.z, TABLE.length - 0.9, 0.06, 0.06);
+
+    for (const z of steelLegZs) {
+      steelPart(TABLE_CENTER.x, 0.81, z, 7.0, 0.16, 0.10);
+    }
+
+    for (const x of steelLegXs) {
+      steelPart(x, 0.82, TABLE_CENTER.z, 0.10, 0.14, 1.22);
+    }
+
+    for (const x of steelLegXs) {
+      steelPart(x, 0.25, TABLE_CENTER.z, 0.08, 0.10, 1.10);
+    }
+
+    for (const z of steelLegZs) {
+      steelPart(TABLE_CENTER.x, 0.25, z, 7.0, 0.10, 0.08);
+    }
+
+
+    for (const x of steelLegXs) {
+      for (const z of [0.3, 0.9]) {
+        for (const rx of [0.993, -0.993]) {
+          steelPart(x, 0.51, z, 0.05, 0.05, 0.58, rx);
+        }
+      }
+    }
+    steel.count = index;
     steel.instanceMatrix.needsUpdate = true;
+    tableBaseBounds = instanceAabbUnion(steel, index);
+
+
+
+    const footprintEpsilon = 1e-6;
+    tableBaseWithinFootprint = !!tableBaseBounds
+      && tableBaseBounds.min.x >= TABLE_RECT.minX - footprintEpsilon
+      && tableBaseBounds.max.x <= TABLE_RECT.maxX + footprintEpsilon
+      && tableBaseBounds.min.z >= TABLE_RECT.minZ - footprintEpsilon
+      && tableBaseBounds.max.z <= TABLE_RECT.maxZ + footprintEpsilon;
+    steel.name = "tableSteel";
+    steel.userData.kind = "tableBase";
+    steel.userData.material = "steel";
+    steel.userData.roles = {
+      longEdges: 2,
+      endEdges: 2,
+      legs: 6,
+      feet: 6,
+      aprons: 2,
+      crossBeams: 3,
+      lowStretchers: 3,
+      longLowerRails: 2,
+      braces: 12,
+    };
+
+    steel.raycast = () => {};
+    refs.tableSteel = steel;
     scene.add(steel);
 
 
@@ -10582,6 +10847,162 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     };
   }
 
+
+  function roomModelingQA() {
+    const wallTexture = MAT.texture("wallPlanks");
+    const wallMaterial = MAT.get("wall");
+    const timber = refs.roomTimber;
+    const timberInstances = timber && typeof timber.count === "number" ? timber.count : 0;
+    const roles = {
+      posts: TIMBER_SPEC.posts.length,
+      headBeams: TIMBER_SPEC.headBeams.length,
+      baseboards: TIMBER_SPEC.baseboards.length,
+    };
+    const posts = TIMBER_SPEC.posts.map((post) => ({
+      wall: post.wall,
+      x: roundQa(post.x),
+      y: roundQa(post.y),
+      z: roundQa(post.z),
+      size: { x: roundQa(post.sx), y: roundQa(post.sy), z: roundQa(post.sz) },
+    }));
+    const headBeams = TIMBER_SPEC.headBeams.map((beam) => ({
+      wall: beam.wall,
+      x: roundQa(beam.x),
+      y: roundQa(beam.y),
+      z: roundQa(beam.z),
+      size: { x: roundQa(beam.sx), y: roundQa(beam.sy), z: roundQa(beam.sz) },
+    }));
+    const baseboards = TIMBER_SPEC.baseboards.map((base) => ({
+      wall: base.wall,
+      x: roundQa(base.x),
+      y: roundQa(base.y),
+      z: roundQa(base.z),
+      size: { x: roundQa(base.sx), y: roundQa(base.sy), z: roundQa(base.sz) },
+    }));
+    const positions = [];
+    for (const post of posts) positions.push({ role: "post", wall: post.wall, x: post.x, y: post.y, z: post.z });
+    for (const beam of headBeams) positions.push({ role: "headBeam", wall: beam.wall, x: beam.x, y: beam.y, z: beam.z });
+    for (const base of baseboards) positions.push({ role: "baseboard", wall: base.wall, x: base.x, y: base.y, z: base.z });
+    return {
+      wallTexture: "wallPlanks",
+      wallMaterial: "wall",
+      brick: false,
+      midRail: false,
+      boardCountPerTile: 10,
+      plankWidthM: 0.2,
+      tileWidthM: 2,
+      textureSize:
+        wallTexture && wallTexture.image
+          ? { width: wallTexture.image.width, height: wallTexture.image.height }
+          : null,
+      textureName: wallTexture ? wallTexture.name || "" : "",
+      materialMapName: wallMaterial && wallMaterial.map ? wallMaterial.map.name || "" : "",
+      wallSegments: WALL_SEGMENT_QA.map((segment) => ({
+        kind: segment.kind,
+        width: segment.width,
+        height: segment.height,
+        center: { x: segment.center.x, y: segment.center.y },
+        tileWidthM: segment.tileWidthM,
+        repeat: { u: segment.repeat.u, v: segment.repeat.v },
+        offset: { u: segment.offset.u, v: segment.offset.v },
+        continuous: true,
+      })),
+      wallSegmentCount: WALL_SEGMENT_QA.length,
+      wallSegmentKinds: WALL_SEGMENT_QA.map((segment) => segment.kind),
+      timber: {
+        name: "roomTimber",
+        material: "woodDark",
+        roles,
+        counts: roles,
+        instances: timberInstances,
+        capacity: timber && timber.instanceMatrix ? timber.instanceMatrix.count : 0,
+        drawCalls: 1,
+        triangles: timberInstances * 12,
+        insetM: TIMBER_INSET,
+        postSize: { alongWall: 0.16, height: 4.85, depth: 0.10 },
+        headBeamSize: { height: 0.16, depth: 0.10, y: 4.77, northSouthLength: ROOM.width, eastWestLength: ROOM.depth },
+        baseboardSize: { height: 0.14, depth: 0.03 },
+        posts,
+        postPositions: posts.map((post) => ({ wall: post.wall, x: post.x, y: post.y, z: post.z })),
+        headBeams,
+        headBeamPositions: headBeams.map((beam) => ({ wall: beam.wall, x: beam.x, y: beam.y, z: beam.z })),
+        baseboards,
+        baseboardPositions: baseboards.map((base) => ({ wall: base.wall, x: base.x, y: base.y, z: base.z })),
+        positions,
+        bounds: boxToQA(roomTimberBounds),
+        raycast: "noop",
+        pickable: false,
+        colliders: 0,
+        interactables: 0,
+      },
+    };
+  }
+
+
+
+  function tableBaseQA() {
+    const steel = refs.tableSteel;
+    const instances = steel && typeof steel.count === "number" ? steel.count : 0;
+    const bounds = tableBaseBounds;
+    const floor = 1e-6;
+    const withinFootprint = !!bounds
+      && bounds.min.x >= TABLE_RECT.minX - floor
+      && bounds.max.x <= TABLE_RECT.maxX + floor
+      && bounds.min.z >= TABLE_RECT.minZ - floor
+      && bounds.max.z <= TABLE_RECT.maxZ + floor;
+    return {
+      name: "tableSteel",
+      kind: "tableBase",
+      material: "steel",
+      longEdges: 2,
+      endEdges: 2,
+      legs: 6,
+      feet: 6,
+      aprons: 2,
+      crossBeams: 3,
+      lowStretchers: 3,
+      longLowerRails: 2,
+      braces: 12,
+      instances,
+      capacity: steel && steel.instanceMatrix ? steel.instanceMatrix.count : 0,
+      drawCalls: 1,
+      triangles: instances * 12,
+      footprint: {
+        minX: TABLE_RECT.minX,
+        maxX: TABLE_RECT.maxX,
+        minZ: TABLE_RECT.minZ,
+        maxZ: TABLE_RECT.maxZ,
+      },
+      withinFootprint,
+      measuredWithinFootprint: tableBaseWithinFootprint,
+      bounds: boxToQA(bounds),
+      sizes: {
+        longEdging: { x: TABLE.length, y: 0.065, z: 0.05 },
+        endEdging: { x: 0.05, y: 0.065, z: TABLE.width },
+        leg: { x: 0.12, y: 0.90, z: 0.12 },
+        foot: { x: 0.18, y: 0.03, z: 0.18 },
+        apron: { x: 7.0, y: 0.16, z: 0.10 },
+        crossBeam: { x: 0.10, y: 0.14, z: 1.22 },
+        lowStretcher: { x: 0.08, y: 0.10, z: 1.10 },
+        longLowerRail: { x: 7.0, y: 0.10, z: 0.08 },
+        brace: { x: 0.05, y: 0.05, z: 0.58 },
+      },
+      layout: {
+        longEdgingZ: [roundQa(TABLE_CENTER.z - 0.775), roundQa(TABLE_CENTER.z + 0.775)],
+        endEdgingX: [roundQa(TABLE_CENTER.x - 3.67), roundQa(TABLE_CENTER.x + 3.67)],
+        legX: [-2.8, 0.4, 3.6],
+        legZ: [0.05, 1.15],
+        braceX: [-2.8, 0.4, 3.6],
+        braceZ: [0.3, 0.9],
+        braceRx: [0.993, -0.993],
+        y: { longEdge: 0.915, apron: 0.81, crossBeam: 0.82, lowStretcher: 0.25, longLowerRail: 0.25, brace: 0.51, foot: 0.015, leg: 0.45 },
+      },
+      raycast: "noop",
+      pickable: false,
+      colliders: 0,
+    };
+  }
+
   function getSceneQA() {
     const rig = GW.world.rig;
     let rigState = null;
@@ -10607,7 +11028,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     const beltColliders = colliders.filter((collider) => collider && collider.kind === "belt");
     const windowTarget = windowTargetQA();
     return {
-      version: "v0.7.6",
+      version: "v0.7.8",
 
 
       beltRemoved: true,
@@ -10625,7 +11046,15 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
         z: BELT_CENTER_Z,
       },
       windowTarget,
-      room: { width: ROOM.width, depth: ROOM.depth, height: ROOM.height },
+
+
+
+      room: {
+        width: ROOM.width,
+        depth: ROOM.depth,
+        height: ROOM.height,
+        modeling: roomModelingQA(),
+      },
       bounds: { minX: bounds.minX, maxX: bounds.maxX, minZ: bounds.minZ, maxZ: bounds.maxZ },
       table: {
         length: TABLE.length,
@@ -10641,6 +11070,9 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
         windowPour: { x: WINDOW_MOUTH.x, y: WINDOW_MOUTH.y, z: WINDOW_MOUTH.z },
         pileOffset: { z: PILE_OFFSET_Z },
         colliders: tableCollider ? 1 : 0,
+
+
+        base: tableBaseQA(),
       },
       workTriangle: { x: WORK_TRIANGLE.x, z: WORK_TRIANGLE.z },
       detectorSpot: { x: DETECTOR_SPOT.x, z: DETECTOR_SPOT.z },
@@ -26236,6 +26668,11 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   const T = GW.TUNING;
   const $ = (id) => document.getElementById(id);
 
+
+
+
+  const MOBILE = !!(GW && GW.MOBILE === true);
+
   let renderer = null;
   let state = null;
   let playing = false;
@@ -26294,6 +26731,21 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       setText("diag-title", COPY.diag.title);
       setText("diag-hint", COPY.diag.hint);
     }
+    if (MOBILE && COPY.touch) {
+      const touch = COPY.touch;
+      setText("touch-work-label", touch.work);
+      setText("touch-use-label", touch.use);
+      setText("touch-work-sub", touch.workSub || touch.hold);
+      setText("touch-use-sub", touch.useSub || touch.hold);
+      setText("pause-title", touch.paused);
+      setText("pause-hint", touch.resume);
+      setText("rotate-title", touch.rotateTitle);
+      setText("rotate-body", touch.rotateBody);
+      setText("btn-fullscreen-title", touch.fullscreen);
+      setText("btn-fullscreen-pause", touch.fullscreen);
+      const pauseButton = $("btn-pause");
+      if (pauseButton) pauseButton.setAttribute("aria-label", touch.pause || "PAUSE");
+    }
   }
 
   function applyPixelRatio() {
@@ -26325,6 +26777,47 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     return GW.core.createState({ mode: "new" });
   }
 
+
+
+
+
+  function pauseGame() {
+    if (!playing || ended) return;
+    if (MOBILE && GW.input && typeof GW.input.interruptHolds === "function") {
+      try { GW.input.interruptHolds(); } catch (error) { /* input layer is optional */ }
+    }
+    if (GW.interaction && GW.interaction.onPrimaryCancel) GW.interaction.onPrimaryCancel();
+    if (GW.interaction && typeof GW.interaction.onPause === "function") {
+      try { GW.interaction.onPause(); } catch (error) { /* presentation only */ }
+    }
+    document.body.classList.remove("is-locked");
+    document.body.classList.add("is-paused");
+    paused = true;
+    const screen = $("pause-screen");
+    if (screen) screen.hidden = false;
+  }
+
+  function resumeGame() {
+    if (!playing || ended) return;
+    paused = false;
+    document.body.classList.remove("is-paused");
+    const screen = $("pause-screen");
+    if (screen) screen.hidden = true;
+    if (GW.input.isFallback && GW.input.isFallback()) return;
+    GW.input.enterGame($("game-canvas"));
+  }
+
+  function mobilePortrait() {
+    return MOBILE && window.innerHeight > window.innerWidth;
+  }
+
+  function syncMobileOrientation() {
+    if (!MOBILE) return;
+    const portrait = mobilePortrait();
+    document.body.classList.toggle("is-portrait", portrait);
+    if (portrait) pauseGame();
+  }
+
   function magic() {
     return (GW.world && GW.world.magic) || null;
   }
@@ -26347,6 +26840,9 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     lastAutoPauseReason = "";
     goldenView = { active: false, elapsed: 0, duration: goldenViewDuration(), done: false };
     document.body.classList.remove("is-locked");
+    document.body.classList.remove("is-paused");
+    document.body.classList.add("is-playing");
+    if (MOBILE) document.body.classList.add("is-mobile");
     if (GW.world && typeof GW.world.setAnimationScale === "function") GW.world.setAnimationScale(1);
     GW.world.reset(state);
     if (GW.world.rig && typeof GW.world.rig.reset === "function") GW.world.rig.reset(state);
@@ -26376,6 +26872,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
 
     if (goldenRevealedNow()) armGoldenView();
+    syncMobileOrientation();
   }
 
   function saveNow() {
@@ -26467,6 +26964,8 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     if (GW.world && typeof GW.world.setAnimationScale === "function") GW.world.setAnimationScale(1);
     GW.input.leaveGame();
     document.body.classList.remove("is-locked");
+    document.body.classList.remove("is-playing");
+    document.body.classList.remove("is-paused");
     GW.hud.setVisible(false);
     if ($("pause-screen")) $("pause-screen").hidden = true;
     $("hud").hidden = true;
@@ -26757,18 +27256,11 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
         if (playing && !paused && !ended) GW.interaction.onSecondaryUp();
       },
       onHint: (message) => GW.hud.toast(message, 4200),
-      onPointerLockLost: () => {
-        if (!playing || ended) return;
-        if (GW.interaction && GW.interaction.onPrimaryCancel) GW.interaction.onPrimaryCancel();
-        if (GW.interaction && typeof GW.interaction.onPause === "function") {
-          try { GW.interaction.onPause(); } catch (error) { /* presentation only */ }
-        }
-        document.body.classList.remove("is-locked");
-        paused = true;
-        $("pause-screen").hidden = false;
-      },
+      onPauseRequested: () => pauseGame(),
+      onPointerLockLost: () => pauseGame(),
       onPointerLockGained: () => {
         document.body.classList.add("is-locked");
+        document.body.classList.remove("is-paused");
         paused = false;
         $("pause-screen").hidden = true;
       },
@@ -26779,28 +27271,24 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     $("btn-continue").addEventListener("click", () => start("continue"));
     $("btn-demo").addEventListener("click", () => start("demo"));
     $("btn-again").addEventListener("click", () => start("new"));
-    $("pause-screen").addEventListener("click", () => {
-      if (!playing || ended) return;
-      paused = false;
-      $("pause-screen").hidden = true;
-      if (GW.input.isFallback()) return;
-      GW.input.enterGame(canvas);
-    });
+    $("pause-screen").addEventListener("click", () => resumeGame());
 
     window.addEventListener("resize", () => {
       applyPixelRatio();
       GW.world.resize(window.innerWidth, window.innerHeight);
+      syncMobileOrientation();
     });
+    window.addEventListener("orientationchange", syncMobileOrientation);
+    if (MOBILE) {
+      document.body.classList.add("is-mobile");
+      window.addEventListener("blur", () => {
+        if (playing && !ended && !paused) pauseGame();
+      });
+    }
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden && playing && !ended && !GW.input.isFallback()) {
-        if (GW.interaction && GW.interaction.onPrimaryCancel) GW.interaction.onPrimaryCancel();
-        if (GW.interaction && typeof GW.interaction.onPause === "function") {
-          try { GW.interaction.onPause(); } catch (error) { /* presentation only */ }
-        }
-        paused = true;
-        $("pause-screen").hidden = false;
-      }
+      if (document.hidden && !(GW.input.isFallback && GW.input.isFallback())) pauseGame();
     });
+    syncMobileOrientation();
 
     GW.app = {
       get state() { return state; },
@@ -26811,6 +27299,8 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       start,
       saveNow,
       showEnd,
+      pause: () => pauseGame(),
+      resume: () => resumeGame(),
     };
 
     if (location.search.indexOf("qa=1") >= 0) {

@@ -56,9 +56,11 @@ motes/carriers + detector), detector-hand (handheld detector at the camera),
 auto-pour (automation pours its box into the fixed heap), auto-heap (automation
 unwraps from the poured heap), golden-front/golden (revealed golden viewed in
 front of the camera), window (east cargo window/hatch), overview (player-eye
-room frame).
+room frame), wall-corner (v0.7.8 plank walls + timber posts/beams/skirting) and
+table-under (v0.7.8 steel H-frame table base).
 ``--all`` renders pile, crate-front, crate-corner, crate-top, table, tray,
-tray-72, magic, detector-hand, auto-pour, auto-heap, golden-front, window.
+tray-72, magic, detector-hand, auto-pour, auto-heap, golden-front, window,
+wall-corner, table-under.
 qa states: default, open-crate, crate-2x2x2, crate-top, table-box, table-pour,
 tray, tray-72, tray-pour, magic, detector-hand, auto-pour, auto-unwrap-heap,
 golden-front, golden, window (each pose has a default QA state; ``--qa``
@@ -138,8 +140,14 @@ POSE_ALIASES = {
     "window": "window",
     "east-window": "window",
     "overview": "overview",
+    "wall-corner": "wall-corner",
+    "wall": "wall-corner",
+    "wall-planks": "wall-corner",
+    "table-under": "table-under",
+    "table-base": "table-under",
+    "under-table": "table-under",
 }
-ALL_POSES = ("pile", "crate-front", "crate-corner", "crate-top", "table", "tray", "tray-72", "magic", "detector-hand", "auto-pour", "auto-heap", "golden-front", "golden", "window")
+ALL_POSES = ("pile", "crate-front", "crate-corner", "crate-top", "table", "tray", "tray-72", "magic", "detector-hand", "auto-pour", "auto-heap", "golden-front", "golden", "window", "wall-corner", "table-under")
 QA_STATES = (
     "default", "open-crate", "crate-2x2x2", "crate-top", "table-box", "table-pour",
     "tray", "tray-72", "tray-pour", "magic", "detector-hand", "auto-pour",
@@ -264,7 +272,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.list_poses:
         print("pose presets:")
-        for name in ("pile", "crate-front", "crate-corner", "crate-top", "table", "table-pour", "tray", "tray-72", "tray-pour", "magic", "detector-hand", "golden", "window", "overview"):
+        for name in ("pile", "crate-front", "crate-corner", "crate-top", "table", "table-pour", "tray", "tray-72", "tray-pour", "magic", "detector-hand", "golden", "window", "overview", "wall-corner", "table-under"):
             print(f"  {name}")
         print("aliases: " + ", ".join(sorted(POSE_ALIASES.keys())))
         print("qa states: " + ", ".join(QA_STATES))

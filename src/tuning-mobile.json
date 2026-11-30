@@ -1,0 +1,8 @@
+{
+  "touch": {
+    "joystickDeadzone": 0.15,
+    "lookSensitivity": 0.0036,
+    "lookZoneStart": 0.40,
+    "lookMaxStepPx": 160
+  }
+}

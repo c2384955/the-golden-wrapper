@@ -1,7 +1,8 @@
-/* OWNER: world-scene — v0.7.5 warehouse room, 7.4 m work table, ONE main
- * north view window with REAL low-poly outside depth, an EAST IRON CARGO
- * WINDOW (the v0.7.4 short belt is DELETED) through a black-canopy portal (no
- * exterior), hanging work lamps, fake light pools, camera + player spawn.
+/* OWNER: world-scene — v0.7.8 warehouse room: full-height vertical wood-plank
+ * walls with an exposed timber frame, a 7.4 m work table on a steel H-frame
+ * base, ONE main north view window with REAL low-poly outside depth, an EAST
+ * IRON CARGO WINDOW (the v0.7.4 short belt is DELETED) through a black-canopy
+ * portal (no exterior), hanging work lamps, fake light pools, camera + spawn.
  *
  * Public API consumed by boot.js / interaction.js / magic.js / rig / fx.js /
  * board.js:
@@ -65,7 +66,7 @@
  *   board on the far wall and to the right, the pile behind-right.
  *
  * East iron window (docs/17 §3; frozen portal facts in docs/16 §2/§3): there is
- * NO exterior behind the east wall in v0.7.5 — the old exterior kit, its brick
+ * NO exterior behind the east wall in v0.7.5 — the old exterior kit, its masonry
  * back wall, bins, pipes, snow and glow are all removed. Behind the 1.2 x 0.95
  * opening there is only the iron window pick target (raycast frame/housing +
  * the invisible padded opening proxy), the rig-owned animated steel door leaf
@@ -85,6 +86,26 @@
  * Budget: 8 draw calls, <2k triangles, 3 new Basic materials (near/far/glow);
  *        the windowFar/windowHaze canvases and the snowPoint material are reused.
  *        No shadows, no post-processing, no extra libraries or texture files.
+ *
+ * v0.7.8 modeling layer (docs/22 §4/§5) — PRESENTATION ONLY: no gameplay,
+ * collision, save, room or table-size change.
+ *   - All four walls sample ONE 512x512 vertical tongue-and-groove board canvas
+ *     ("wallPlanks": 10 boards per tile => 0.20 m boards at the 2 m/tile wall
+ *     UV). The old painted masonry-and-timber canvas is gone; the 10 wall
+ *     segments (north 4, south 1, east 4, west 1) keep the continuous
+ *     UV/window-hole alignment. No horizontal mid rail.
+ *   - "roomTimber" = ONE InstancedMesh (woodDark, unit box, exactly 27
+ *     instances, 1 draw call, 324 triangles): 17 exposed posts
+ *     0.16(along wall) x 4.85(high) x 0.10(deep), 4 head beams 0.16 high x
+ *     0.10 deep at y=4.77 (N/S length 15, E/W length 10) and 6 baseboard
+ *     segments 0.14 high x 0.03 deep. Every member finishes 0.005 m inside the
+ *     wall plane, raycast is a no-op and nothing new collides or picks.
+ *   - Table top / woodTable / TABLE_RECT / slots / tray / collider unchanged.
+ *     The steel base is ONE "tableSteel" InstancedMesh (38 instances, same
+ *     single draw call): 2 long + 2 end edgings, 6 legs, 6 feet, 2 aprons,
+ *     3 H-frame cross beams, 3 low stretchers, 2 long lower rails and 12
+ *     diagonal braces, all inside the table footprint x[-3.3,4.1]/z[-0.2,1.4].
+ *   - getSceneQA().room.modeling / .table.base expose these facts for QA.
  */
 (() => {
   const GW = window.GW;
@@ -385,7 +406,7 @@
    * kind/id name the rendered target as the east iron window. The invisible
    * proxy covers EXACTLY the 1.2 x 0.95 hatch opening in cross section (never a
    * belt) and carries 0.30 m of padded depth toward the room so a crosshair ray
-   * lands on the window instead of the brick reveal. The real frame/housing are
+   * lands on the window instead of the wall reveal. The real frame/housing are
    * raycastable too, giving padded aim across the whole ironwork; the black
    * canopy mask stays non-pickable. */
   const WINDOW_TARGET_TYPE = "conveyor";
@@ -538,6 +559,10 @@
 
   const refs = {
     table: null,
+    /* v0.7.8 modeling layer (docs/22 §4.2/§5.2): the ONE timber-frame and the
+     * ONE steel table-base InstancedMeshes, exposed for QA/teardown. */
+    roomTimber: null,
+    tableSteel: null,
     window: null,
     windowGlass: null,
     windowFrame: null,
@@ -593,8 +618,16 @@
   let animationScaleRestoreAt = 0;
   let realElapsed = 0;
 
+  /* v0.7.8 (docs/22 §4.2/§5.2): honest world-space AABB unions of the two new
+   * InstancedMeshes, filled by buildRoomTimber()/buildTable() and reported by
+   * getSceneQA() so the QA facts are measured, never hard-coded. */
+  let roomTimberBounds = null;
+  let tableBaseBounds = null;
+  let tableBaseWithinFootprint = false;
+
   const dummy = new THREE.Object3D();
   const colorScratch = new THREE.Color();
+  const UNIT_BOX3 = new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5));
 
   /* ------------------------------------------------------------------ *
    * small builders
@@ -646,14 +679,97 @@
     mesh.setMatrixAt(index, dummy.matrix);
   }
 
-  /* A wall material sampling one continuous texture across a segmented wall.
-   * All segments share the same CanvasTexture image but each clone samples its
-   * own UV window, so the brick/wainscot pattern lines up across the window
-   * opening (no stretching under/above the opening). */
-  function wallMaterial(totalWidth, totalHeight, segmentWidth, segmentHeight, worldX, worldY) {
-    const texture = MAT.texture("brick");
+  /* Union world-space AABB of the first `count` unit-box instances. The mesh has
+   * no transform of its own (all QA meshes sit at the scene root), so instance
+   * matrices are already world-space. Used by the v0.7.8 footprint/clearance QA
+   * facts so they are measured from the real InstancedMesh, not assumed. */
+  function instanceAabbUnion(mesh, count) {
+    const union = new THREE.Box3();
+    const local = new THREE.Box3();
+    const matrix = new THREE.Matrix4();
+    union.makeEmpty();
+    for (let i = 0; i < count; i += 1) {
+      mesh.getMatrixAt(i, matrix);
+      local.copy(UNIT_BOX3).applyMatrix4(matrix);
+      union.union(local);
+    }
+    return union;
+  }
+
+  function boxToQA(box) {
+    if (!box || box.isEmpty()) return null;
+    return {
+      min: { x: box.min.x, y: box.min.y, z: box.min.z },
+      max: { x: box.max.x, y: box.max.y, z: box.max.z },
+    };
+  }
+
+  /* ------------------------------------------------------------------ *
+   * v0.7.8 exposed timber frame (docs/22 §4.2): ONE InstancedMesh, 27 unit-box
+   * instances. Shared by buildRoomTimber() and getSceneQA().room.modeling so the
+   * QA facts are generated from the same spec. Every member's inner face
+   * finishes TIMBER_INSET (0.005 m) inside the wall plane, never coplanar.
+   * The head beams frame INTO the 8 steel columns at the wall corners / wall
+   * mid-points (intended wood-into-steel node joinery, docs/22 §10); the
+   * exposed posts themselves strictly avoid all 8 steel columns.
+   * ------------------------------------------------------------------ */
+
+  const TIMBER_INSET = 0.005;
+  const TIMBER_SPEC = (() => {
+    const halfW = ROOM.width / 2;
+    const halfD = ROOM.depth / 2;
+    const postDepth = 0.10;
+    /* posts read 0.16 along the wall, 4.85 high, 0.10 deep; the back face of
+     * each member sits TIMBER_INSET off the wall plane. */
+    const posts = [];
+    for (const x of [-6.95, -1.20, 3.85, 6.95]) {
+      posts.push({ wall: "north", x, y: 4.85 / 2, z: halfD - TIMBER_INSET - postDepth / 2, sx: 0.16, sy: 4.85, sz: postDepth });
+    }
+    for (const x of [-6.95, -3.90, -0.90, 2.40, 3.95]) {
+      posts.push({ wall: "south", x, y: 4.85 / 2, z: -halfD + TIMBER_INSET + postDepth / 2, sx: 0.16, sy: 4.85, sz: postDepth });
+    }
+    for (const z of [-4.20, -1.60, 2.20, 4.20]) {
+      posts.push({ wall: "east", x: halfW - TIMBER_INSET - postDepth / 2, y: 4.85 / 2, z, sx: postDepth, sy: 4.85, sz: 0.16 });
+    }
+    for (const z of [-4.20, -1.60, 1.20, 4.20]) {
+      posts.push({ wall: "west", x: -halfW + TIMBER_INSET + postDepth / 2, y: 4.85 / 2, z, sx: postDepth, sy: 4.85, sz: 0.16 });
+    }
+    /* 4 head beams 0.16 high x 0.10 deep at y=4.77; N/S length 15, E/W length 10 */
+    const beamZ = halfD - TIMBER_INSET - 0.10 / 2;
+    const beamX = halfW - TIMBER_INSET - 0.10 / 2;
+    const headBeams = [
+      { wall: "north", x: 0, y: 4.77, z: beamZ, sx: ROOM.width, sy: 0.16, sz: 0.10 },
+      { wall: "south", x: 0, y: 4.77, z: -beamZ, sx: ROOM.width, sy: 0.16, sz: 0.10 },
+      { wall: "east", x: beamX, y: 4.77, z: 0, sx: 0.10, sy: 0.16, sz: ROOM.depth },
+      { wall: "west", x: -beamX, y: 4.77, z: 0, sx: 0.10, sy: 0.16, sz: ROOM.depth },
+    ];
+    /* 6 baseboard segments 0.14 high x 0.03 deep, door/portal openings kept clear */
+    const baseZ = halfD - TIMBER_INSET - 0.03 / 2;
+    const baseX = halfW - TIMBER_INSET - 0.03 / 2;
+    const baseboards = [
+      { wall: "north", x: 0, y: 0.07, z: baseZ, sx: ROOM.width, sy: 0.14, sz: 0.03 },
+      { wall: "south", x: (-halfW + 4.2) / 2, y: 0.07, z: -baseZ, sx: 4.2 + halfW, sy: 0.14, sz: 0.03 },
+      { wall: "south", x: (5.4 + halfW) / 2, y: 0.07, z: -baseZ, sx: halfW - 5.4, sy: 0.14, sz: 0.03 },
+      { wall: "east", x: baseX, y: 0.07, z: -halfD / 2, sx: 0.03, sy: 0.14, sz: halfD },
+      { wall: "east", x: baseX, y: 0.07, z: (1.2 + halfD) / 2, sx: 0.03, sy: 0.14, sz: halfD - 1.2 },
+      { wall: "west", x: -baseX, y: 0.07, z: 0, sx: 0.03, sy: 0.14, sz: ROOM.depth },
+    ];
+    return { posts, headBeams, baseboards };
+  })();
+
+  /* v0.7.8 QA record: every wall segment's 2 m-tile repeat/offset (docs/22 §4.1). */
+  const WALL_SEGMENT_QA = [];
+
+  /* A wall material sampling one continuous board texture across a segmented
+   * wall. All segments share the same CanvasTexture image but each clone
+   * samples its own UV window, so the vertical board seams line up across the
+   * window/door openings (no stretching under/above the opening). The texture
+   * tiles every 2 m in u, i.e. 10 boards per tile = 0.20 m boards. */
+  function wallMaterial(totalWidth, totalHeight, segmentWidth, segmentHeight, worldX, worldY, kind) {
+    const texture = MAT.texture("wallPlanks");
     const material = MAT.clone("wall");
     const map = texture.clone();
+    map.name = "wallPlanks";
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 4;
     const uTotal = Math.max(1, Math.round((totalWidth / 2) * 2) / 2);
@@ -664,7 +780,52 @@
     );
     map.needsUpdate = true;
     material.map = map;
+    WALL_SEGMENT_QA.push({
+      kind: kind || "wall",
+      width: segmentWidth,
+      height: segmentHeight,
+      center: { x: worldX, y: worldY },
+      tileWidthM: 2,
+      repeat: { u: map.repeat.x, v: map.repeat.y },
+      offset: { u: map.offset.x, v: map.offset.y },
+    });
     return material;
+  }
+
+  /* ONE InstancedMesh for the v0.7.8 exposed timber frame (docs/22 §4.2):
+   * 17 posts + 4 head beams + 6 baseboard segments = 27 unit-box instances.
+   * woodDark, 1 draw call, 324 triangles, raycast stubbed to a no-op. */
+  function buildRoomTimber() {
+    const timber = new THREE.InstancedMesh(MAT.box(1, 1, 1), MAT.get("woodDark"), 27);
+    let index = 0;
+    for (const item of TIMBER_SPEC.posts) {
+      instanceAt(timber, index, item.x, item.y, item.z, item.sx, item.sy, item.sz);
+      index += 1;
+    }
+    for (const item of TIMBER_SPEC.headBeams) {
+      instanceAt(timber, index, item.x, item.y, item.z, item.sx, item.sy, item.sz);
+      index += 1;
+    }
+    for (const item of TIMBER_SPEC.baseboards) {
+      instanceAt(timber, index, item.x, item.y, item.z, item.sx, item.sy, item.sz);
+      index += 1;
+    }
+    timber.count = index;
+    timber.instanceMatrix.needsUpdate = true;
+    roomTimberBounds = instanceAabbUnion(timber, index);
+    timber.name = "roomTimber";
+    timber.userData.kind = "roomTimber";
+    timber.userData.material = "woodDark";
+    timber.userData.roles = {
+      posts: TIMBER_SPEC.posts.length,
+      headBeams: TIMBER_SPEC.headBeams.length,
+      baseboards: TIMBER_SPEC.baseboards.length,
+    };
+    /* no pick target: a crosshair ray must never land on the timber frame */
+    timber.raycast = () => {};
+    refs.roomTimber = timber;
+    scene.add(timber);
+    return timber;
   }
 
   /* ------------------------------------------------------------------ *
@@ -712,34 +873,36 @@
       },
     ];
     for (const segment of north) {
+      const kind = "wallNorth";
       const mesh = addPlane(
         scene,
         segment.width,
         segment.height,
-        wallMaterial(ROOM.width, ROOM.height, segment.width, segment.height, segment.x, segment.y),
+        wallMaterial(ROOM.width, ROOM.height, segment.width, segment.height, segment.x, segment.y, kind),
         segment.x,
         segment.y,
         wallZ,
         0,
         Math.PI
       );
-      mesh.userData.kind = "wallNorth";
+      mesh.userData.kind = kind;
     }
 
     /* South wall (-z): plain wall with the door prop in front; no glazing. */
     const back = new THREE.Mesh(
       MAT.plane(ROOM.width, ROOM.height),
-      wallMaterial(ROOM.width, ROOM.height, ROOM.width, ROOM.height, 0, ROOM.height / 2)
+      wallMaterial(ROOM.width, ROOM.height, ROOM.width, ROOM.height, 0, ROOM.height / 2, "wallSouth")
     );
     back.position.set(0, ROOM.height / 2, -wallZ);
+    back.userData.kind = "wallSouth";
     scene.add(back);
 
     /* East wall (+x): real cargo-window opening (docs/16 §2), 1.2 wide along z
      * x 0.95 tall, centred (y=1.45, z=0.60). Split into four segments so the
-     * brick pattern lines up across the hole (same wallMaterial UV trick as the
-     * north main window). Behind it: the east iron window target + the opaque
-     * mask (buildHatch) only; v0.7.5 deleted the belt, so nothing else sits
-     * behind the wall. West wall stays a plain plane. */
+     * vertical board seams line up across the hole (same wallMaterial UV trick
+     * as the north main window). Behind it: the east iron window target + the
+     * opaque mask (buildHatch) only; v0.7.5 deleted the belt, so nothing else
+     * sits behind the wall. West wall stays a plain plane. */
     const hatchMinZ = HATCH_OPENING.minZ;
     const hatchMaxZ = HATCH_OPENING.maxZ;
     const hatchMinY = HATCH_OPENING.minY;
@@ -768,25 +931,27 @@
     ];
     for (const segment of eastSegments) {
       if (segment.width <= 0.001 || segment.height <= 0.001) continue;
+      const kind = "wallEast";
       const mesh = addPlane(
         scene,
         segment.width,
         segment.height,
-        wallMaterial(ROOM.depth, ROOM.height, segment.width, segment.height, segment.z, segment.y),
+        wallMaterial(ROOM.depth, ROOM.height, segment.width, segment.height, segment.z, segment.y, kind),
         halfW,
         segment.y,
         segment.z,
         0,
         -Math.PI / 2
       );
-      mesh.userData.kind = "wallEast";
+      mesh.userData.kind = kind;
     }
     const west = new THREE.Mesh(
       MAT.plane(ROOM.depth, ROOM.height),
-      wallMaterial(ROOM.depth, ROOM.height, ROOM.depth, ROOM.height, 0, ROOM.height / 2)
+      wallMaterial(ROOM.depth, ROOM.height, ROOM.depth, ROOM.height, 0, ROOM.height / 2, "wallWest")
     );
     west.position.set(-halfW, ROOM.height / 2, 0);
     west.rotation.y = Math.PI / 2;
+    west.userData.kind = "wallWest";
     scene.add(west);
 
     /* ceiling joists re-spaced across the 15 m width */
@@ -816,6 +981,10 @@
     }
     columns.instanceMatrix.needsUpdate = true;
     scene.add(columns);
+
+    /* v0.7.8: the exposed timber frame is presentation-only trim (no collider,
+     * no interactable, no light) added after the shell/columns. */
+    buildRoomTimber();
   }
 
   /* ------------------------------------------------------------------ *
@@ -847,23 +1016,91 @@
       maxZ: TABLE_RECT.maxZ,
     });
 
-    /* steel edging, legs, feet and a low stretcher in one instanced mesh */
-    const steel = new THREE.InstancedMesh(MAT.box(1, 1, 1), MAT.get("steel"), 11);
+    /* v0.7.8 steel H-frame base (docs/22 §5.2): ONE InstancedMesh, 38
+     * instances, still one draw call. 3 H-frames (6 legs) + 2 long aprons + 3
+     * upper cross beams + 3 low stretchers + 2 long lower rails + 12 diagonal
+     * braces + 6 foot plates + 2 end edgings, plus the 2 long edgings. Every
+     * instance AABB stays inside the table footprint
+     * x[TABLE_RECT.minX,maxX]/z[TABLE_RECT.minZ,maxZ]; the steel base is trim,
+     * never a walk collider and never a pick target (raycast is stubbed). */
+    const steel = new THREE.InstancedMesh(MAT.box(1, 1, 1), MAT.get("steel"), 38);
     let index = 0;
-    for (const z of [-TABLE.width / 2 + 0.02, TABLE.width / 2 - 0.02]) {
-      instanceAt(steel, index, TABLE_CENTER.x, TABLE_TOP_Y - 0.035, TABLE_CENTER.z + z, TABLE.length, 0.065, 0.05);
+    const steelPart = (x, y, z, sx, sy, sz, rx) => {
+      instanceAt(steel, index, x, y, z, sx, sy, sz, rx || 0);
       index += 1;
+    };
+    /* 2 long edgings: 7.4x0.065x0.05 flush with the tabletop edge (z=0.6±0.775) */
+    for (const z of [TABLE_CENTER.z - 0.775, TABLE_CENTER.z + 0.775]) {
+      steelPart(TABLE_CENTER.x, TABLE_TOP_Y - 0.035, z, TABLE.length, 0.065, 0.05);
     }
-    for (const x of [-TABLE.length / 2 + 0.45, TABLE.length / 2 - 0.45]) {
-      for (const z of [-TABLE.width / 2 + 0.24, TABLE.width / 2 - 0.24]) {
-        instanceAt(steel, index, TABLE_CENTER.x + x, TABLE.legHeight / 2, TABLE_CENTER.z + z, 0.1, TABLE.legHeight, 0.1);
-        index += 1;
-        instanceAt(steel, index, TABLE_CENTER.x + x, 0.015, TABLE_CENTER.z + z, 0.17, 0.03, 0.17);
-        index += 1;
+    /* 2 end edgings: 0.05x0.065x1.6 at x=0.4±3.67 */
+    for (const x of [TABLE_CENTER.x - 3.67, TABLE_CENTER.x + 3.67]) {
+      steelPart(x, TABLE_TOP_Y - 0.035, TABLE_CENTER.z, 0.05, 0.065, TABLE.width);
+    }
+    /* 6 legs 0.12x0.90x0.12 at x=-2.8/0.4/3.6, z=0.05/1.15 + 6 foot plates
+     * 0.18x0.03x0.18 on the floor */
+    const steelLegXs = [-2.8, 0.4, 3.6];
+    const steelLegZs = [0.05, 1.15];
+    for (const x of steelLegXs) {
+      for (const z of steelLegZs) {
+        steelPart(x, TABLE.legHeight / 2, z, 0.12, TABLE.legHeight, 0.12);
+        steelPart(x, 0.015, z, 0.18, 0.03, 0.18);
       }
     }
-    instanceAt(steel, index, TABLE_CENTER.x, 0.31, TABLE_CENTER.z, TABLE.length - 0.9, 0.06, 0.06);
+    /* 2 long aprons 7.0x0.16x0.10 at y=0.81 */
+    for (const z of steelLegZs) {
+      steelPart(TABLE_CENTER.x, 0.81, z, 7.0, 0.16, 0.10);
+    }
+    /* 3 H-frame upper cross beams 0.10x0.14x1.22 at y=0.82, z=0.6 */
+    for (const x of steelLegXs) {
+      steelPart(x, 0.82, TABLE_CENTER.z, 0.10, 0.14, 1.22);
+    }
+    /* 3 low stretchers 0.08x0.10x1.10 at y=0.25, z=0.6 */
+    for (const x of steelLegXs) {
+      steelPart(x, 0.25, TABLE_CENTER.z, 0.08, 0.10, 1.10);
+    }
+    /* 2 long lower rails 7.0x0.10x0.08 at y=0.25, z=0.05/1.15 */
+    for (const z of steelLegZs) {
+      steelPart(TABLE_CENTER.x, 0.25, z, 7.0, 0.10, 0.08);
+    }
+    /* 12 diagonal braces 0.05x0.05x0.58: 4 per H-frame (X pattern, z=0.6±0.30,
+     * y=0.51, rx=±0.993 rad) */
+    for (const x of steelLegXs) {
+      for (const z of [0.3, 0.9]) {
+        for (const rx of [0.993, -0.993]) {
+          steelPart(x, 0.51, z, 0.05, 0.05, 0.58, rx);
+        }
+      }
+    }
+    steel.count = index;
     steel.instanceMatrix.needsUpdate = true;
+    tableBaseBounds = instanceAabbUnion(steel, index);
+    /* InstancedMesh matrices are stored as Float32, so a face authored exactly on
+     * the footprint boundary measures a few 1e-8 outside it; 1e-6 is the honest
+     * tolerance for the QA claim. */
+    const footprintEpsilon = 1e-6;
+    tableBaseWithinFootprint = !!tableBaseBounds
+      && tableBaseBounds.min.x >= TABLE_RECT.minX - footprintEpsilon
+      && tableBaseBounds.max.x <= TABLE_RECT.maxX + footprintEpsilon
+      && tableBaseBounds.min.z >= TABLE_RECT.minZ - footprintEpsilon
+      && tableBaseBounds.max.z <= TABLE_RECT.maxZ + footprintEpsilon;
+    steel.name = "tableSteel";
+    steel.userData.kind = "tableBase";
+    steel.userData.material = "steel";
+    steel.userData.roles = {
+      longEdges: 2,
+      endEdges: 2,
+      legs: 6,
+      feet: 6,
+      aprons: 2,
+      crossBeams: 3,
+      lowStretchers: 3,
+      longLowerRails: 2,
+      braces: 12,
+    };
+    /* the table top stays the only type="table" pick target; the base is trim */
+    steel.raycast = () => {};
+    refs.tableSteel = steel;
     scene.add(steel);
 
     /* fake contact shadow under the whole table */
@@ -2123,6 +2360,162 @@
     };
   }
 
+  /* v0.7.8 wall/timber modeling facts (docs/22 §4): presentation-only layer. */
+  function roomModelingQA() {
+    const wallTexture = MAT.texture("wallPlanks");
+    const wallMaterial = MAT.get("wall");
+    const timber = refs.roomTimber;
+    const timberInstances = timber && typeof timber.count === "number" ? timber.count : 0;
+    const roles = {
+      posts: TIMBER_SPEC.posts.length,
+      headBeams: TIMBER_SPEC.headBeams.length,
+      baseboards: TIMBER_SPEC.baseboards.length,
+    };
+    const posts = TIMBER_SPEC.posts.map((post) => ({
+      wall: post.wall,
+      x: roundQa(post.x),
+      y: roundQa(post.y),
+      z: roundQa(post.z),
+      size: { x: roundQa(post.sx), y: roundQa(post.sy), z: roundQa(post.sz) },
+    }));
+    const headBeams = TIMBER_SPEC.headBeams.map((beam) => ({
+      wall: beam.wall,
+      x: roundQa(beam.x),
+      y: roundQa(beam.y),
+      z: roundQa(beam.z),
+      size: { x: roundQa(beam.sx), y: roundQa(beam.sy), z: roundQa(beam.sz) },
+    }));
+    const baseboards = TIMBER_SPEC.baseboards.map((base) => ({
+      wall: base.wall,
+      x: roundQa(base.x),
+      y: roundQa(base.y),
+      z: roundQa(base.z),
+      size: { x: roundQa(base.sx), y: roundQa(base.sy), z: roundQa(base.sz) },
+    }));
+    const positions = [];
+    for (const post of posts) positions.push({ role: "post", wall: post.wall, x: post.x, y: post.y, z: post.z });
+    for (const beam of headBeams) positions.push({ role: "headBeam", wall: beam.wall, x: beam.x, y: beam.y, z: beam.z });
+    for (const base of baseboards) positions.push({ role: "baseboard", wall: base.wall, x: base.x, y: base.y, z: base.z });
+    return {
+      wallTexture: "wallPlanks",
+      wallMaterial: "wall",
+      brick: false,
+      midRail: false,
+      boardCountPerTile: 10,
+      plankWidthM: 0.2,
+      tileWidthM: 2,
+      textureSize:
+        wallTexture && wallTexture.image
+          ? { width: wallTexture.image.width, height: wallTexture.image.height }
+          : null,
+      textureName: wallTexture ? wallTexture.name || "" : "",
+      materialMapName: wallMaterial && wallMaterial.map ? wallMaterial.map.name || "" : "",
+      wallSegments: WALL_SEGMENT_QA.map((segment) => ({
+        kind: segment.kind,
+        width: segment.width,
+        height: segment.height,
+        center: { x: segment.center.x, y: segment.center.y },
+        tileWidthM: segment.tileWidthM,
+        repeat: { u: segment.repeat.u, v: segment.repeat.v },
+        offset: { u: segment.offset.u, v: segment.offset.v },
+        continuous: true,
+      })),
+      wallSegmentCount: WALL_SEGMENT_QA.length,
+      wallSegmentKinds: WALL_SEGMENT_QA.map((segment) => segment.kind),
+      timber: {
+        name: "roomTimber",
+        material: "woodDark",
+        roles,
+        counts: roles,
+        instances: timberInstances,
+        capacity: timber && timber.instanceMatrix ? timber.instanceMatrix.count : 0,
+        drawCalls: 1,
+        triangles: timberInstances * 12,
+        insetM: TIMBER_INSET,
+        postSize: { alongWall: 0.16, height: 4.85, depth: 0.10 },
+        headBeamSize: { height: 0.16, depth: 0.10, y: 4.77, northSouthLength: ROOM.width, eastWestLength: ROOM.depth },
+        baseboardSize: { height: 0.14, depth: 0.03 },
+        posts,
+        postPositions: posts.map((post) => ({ wall: post.wall, x: post.x, y: post.y, z: post.z })),
+        headBeams,
+        headBeamPositions: headBeams.map((beam) => ({ wall: beam.wall, x: beam.x, y: beam.y, z: beam.z })),
+        baseboards,
+        baseboardPositions: baseboards.map((base) => ({ wall: base.wall, x: base.x, y: base.y, z: base.z })),
+        positions,
+        bounds: boxToQA(roomTimberBounds),
+        raycast: "noop",
+        pickable: false,
+        colliders: 0,
+        interactables: 0,
+      },
+    };
+  }
+
+  /* v0.7.8 steel H-frame table-base facts (docs/22 §5.2), measured from the ONE
+   * tableSteel InstancedMesh; drawCalls stays 1 (same mesh as before). */
+  function tableBaseQA() {
+    const steel = refs.tableSteel;
+    const instances = steel && typeof steel.count === "number" ? steel.count : 0;
+    const bounds = tableBaseBounds;
+    const floor = 1e-6;
+    const withinFootprint = !!bounds
+      && bounds.min.x >= TABLE_RECT.minX - floor
+      && bounds.max.x <= TABLE_RECT.maxX + floor
+      && bounds.min.z >= TABLE_RECT.minZ - floor
+      && bounds.max.z <= TABLE_RECT.maxZ + floor;
+    return {
+      name: "tableSteel",
+      kind: "tableBase",
+      material: "steel",
+      longEdges: 2,
+      endEdges: 2,
+      legs: 6,
+      feet: 6,
+      aprons: 2,
+      crossBeams: 3,
+      lowStretchers: 3,
+      longLowerRails: 2,
+      braces: 12,
+      instances,
+      capacity: steel && steel.instanceMatrix ? steel.instanceMatrix.count : 0,
+      drawCalls: 1,
+      triangles: instances * 12,
+      footprint: {
+        minX: TABLE_RECT.minX,
+        maxX: TABLE_RECT.maxX,
+        minZ: TABLE_RECT.minZ,
+        maxZ: TABLE_RECT.maxZ,
+      },
+      withinFootprint,
+      measuredWithinFootprint: tableBaseWithinFootprint,
+      bounds: boxToQA(bounds),
+      sizes: {
+        longEdging: { x: TABLE.length, y: 0.065, z: 0.05 },
+        endEdging: { x: 0.05, y: 0.065, z: TABLE.width },
+        leg: { x: 0.12, y: 0.90, z: 0.12 },
+        foot: { x: 0.18, y: 0.03, z: 0.18 },
+        apron: { x: 7.0, y: 0.16, z: 0.10 },
+        crossBeam: { x: 0.10, y: 0.14, z: 1.22 },
+        lowStretcher: { x: 0.08, y: 0.10, z: 1.10 },
+        longLowerRail: { x: 7.0, y: 0.10, z: 0.08 },
+        brace: { x: 0.05, y: 0.05, z: 0.58 },
+      },
+      layout: {
+        longEdgingZ: [roundQa(TABLE_CENTER.z - 0.775), roundQa(TABLE_CENTER.z + 0.775)],
+        endEdgingX: [roundQa(TABLE_CENTER.x - 3.67), roundQa(TABLE_CENTER.x + 3.67)],
+        legX: [-2.8, 0.4, 3.6],
+        legZ: [0.05, 1.15],
+        braceX: [-2.8, 0.4, 3.6],
+        braceZ: [0.3, 0.9],
+        braceRx: [0.993, -0.993],
+        y: { longEdge: 0.915, apron: 0.81, crossBeam: 0.82, lowStretcher: 0.25, longLowerRail: 0.25, brace: 0.51, foot: 0.015, leg: 0.45 },
+      },
+      raycast: "noop",
+      pickable: false,
+      colliders: 0,
+    };
+  }
+
   function getSceneQA() {
     const rig = GW.world.rig;
     let rigState = null;
@@ -2148,7 +2541,7 @@
     const beltColliders = colliders.filter((collider) => collider && collider.kind === "belt");
     const windowTarget = windowTargetQA();
     return {
-      version: "v0.7.6",
+      version: "v0.7.8",
       /* v0.7.5 (docs/17 §3): the east cargo belt is DELETED and the east iron
        * window is the direct recycle pick target. */
       beltRemoved: true,
@@ -2166,7 +2559,15 @@
         z: BELT_CENTER_Z,
       },
       windowTarget,
-      room: { width: ROOM.width, depth: ROOM.depth, height: ROOM.height },
+      /* v0.7.8 (docs/22 §4.1/§4.2): the plank-wall + exposed-timber modeling
+       * facts live under room.modeling, generated from the same specs the build
+       * uses (measured AABBs for the timber bounds). */
+      room: {
+        width: ROOM.width,
+        depth: ROOM.depth,
+        height: ROOM.height,
+        modeling: roomModelingQA(),
+      },
       bounds: { minX: bounds.minX, maxX: bounds.maxX, minZ: bounds.minZ, maxZ: bounds.maxZ },
       table: {
         length: TABLE.length,
@@ -2182,6 +2583,9 @@
         windowPour: { x: WINDOW_MOUTH.x, y: WINDOW_MOUTH.y, z: WINDOW_MOUTH.z },
         pileOffset: { z: PILE_OFFSET_Z },
         colliders: tableCollider ? 1 : 0,
+        /* v0.7.8 (docs/22 §5.2): the steel H-frame base is ONE InstancedMesh;
+         * the top stays the only type="table" pick target and the only collider. */
+        base: tableBaseQA(),
       },
       workTriangle: { x: WORK_TRIANGLE.x, z: WORK_TRIANGLE.z },
       detectorSpot: { x: DETECTOR_SPOT.x, z: DETECTOR_SPOT.z },

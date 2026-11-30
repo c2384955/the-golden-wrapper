@@ -1,14 +1,14 @@
 # 游戏设计文档 — The Golden Wrapper（金色糖纸）
 
-版本 **v0.7.7** · 2026-11-01 · 状态：**自动线倒箱→堆上拆糖 / 金券面前查看→金光→结算完成；浏览器无关门禁全绿；检查点 `v0.7.7-checkpoint`；Chrome/Edge 运行验收 HELD**
+版本 **v0.7.8** · 2026-11-30 · 状态：**木条板墙 / 钢构 H 架长桌 / 同源手机触屏分支完成；浏览器无关门禁全绿；检查点 `v0.7.8-checkpoint`；Chrome/Edge 运行与手机真机验收 HELD**
 
 对应作业：EAP AI Foundations — Winter Concert AI Project（产品选项：**Game**）
-当前实现合同：[docs/20-v0.7.7-contract.md](20-v0.7.7-contract.md)；规则基础 [docs/16-v0.7.4-contract.md](16-v0.7.4-contract.md)；v0.7.5/19 视觉合同已归档为历史。历史版本与旧验收见 [docs/13-history.md](13-history.md)。
+当前实现合同：[docs/22-v0.7.8-contract.md](22-v0.7.8-contract.md)；规则基础 [docs/16-v0.7.4-contract.md](16-v0.7.4-contract.md)；v0.7.5–v0.7.7 合同已归档为历史。历史版本与旧验收见 [docs/13-history.md](13-history.md)。
 
-> 最终 build：`game/the-golden-wrapper.html` **1,533,285 B / 26,833 lines / sha256 `373fd0851b1592f66e968bece048e291fc39347288c2cee14d0dfe32d75c8b21`**（项目预算 **5,000,000 B**；不压缩/不 gzip）；1 inline `<script>`，0 external。
-> 浏览器无关门禁：check_copy OK；core **685/0**（28 groups）；select **163/0**（9 groups）；automation **369/0**（13 groups）；interaction **335/335（25 groups）**；scene_probe **837/837（26 groups）**；`e2e_v07 --static-only` **51/0/0**；`node --check`/`py_compile` 干净。**Chrome/Edge 运行验收 HELD。**
-> **平衡（lower-bound 模拟，非真人）**：efficient policy normal p50 **4:24.5**、p95 4:25.9；slow p95 5:52.5；fast p50 **3:30.7**（仅 +0.68 s 余量）；100% 完成；全清 2.90–2.94 h。band 在下界模型中 PASS，但**不是真人 5 局证据**；未改冻结成本/前置。
-> **根因修复**：自定义 quad 的三角形 winding 曾与法线反向，`FrontSide` 在浏览器里剔除所有自定义面（“少面/透视”根因）；已修 418 个三角形并由 scene_probe 永久断言。
+> 最终 build：桌面 `game/the-golden-wrapper.html` **1,547,360 B / 27,323 lines / sha256 `00680c865db411caaebf305631140f1759bf02f2b8ba996fe75e9375277c95c4`**；手机 `game/the-golden-wrapper-mobile.html` **1,564,873 B / 27,829 lines / sha256 `315c4bc643bd50e761fe310ec72da42acc6b82c20c2d1fcd776d2e309d15544e`**（各自预算 **5,000,000 B**；不压缩/不 gzip）；各自 1 inline `<script>`，0 external。
+> 浏览器无关门禁：check_copy 桌面/手机 OK；core **685/0**（28 groups）；select **163/0**（9 groups）；automation **369/0**（13 groups）；interaction **335/335（25 groups）**；scene_probe **1035/1035（28 groups）**；`e2e_v07 --static-only` 桌面 **54/0/0** + 手机 **21/0/0**；mobile harness **390/390**；`node --check`/`py_compile` 干净。**Chrome/Edge 运行验收、手机真机验收 HELD。**
+> **平衡（lower-bound 模拟，非真人）**：efficient policy normal p50 **4:25**、p95 4:26；slow p95 5:52；fast p50 **3:32**；100% 完成；全清 3.06–3.10 h。band 在下界模型中 PASS，但**不是真人 5 局证据**；未改冻结成本/前置。
+> **v0.7.8 建模**：墙面统一为竖向企口木板（0.20 m 板宽、2 m/tile）+ 明露木柱/顶圈梁/踢脚线；长桌改为钢结构 3 组 H 架/6 腿 + 围裙/上下横撑/斜撑/底脚；桌面尺寸/topY/碰撞/槽位/托盘不变。手机版同源构建、内容相同，触屏操作（摇杆/滑动/WORK/USE/长按/暂停/全屏）。
 
 ---
 
@@ -22,12 +22,13 @@
 - 演出事实只有 F1–F5；英式拼写；原创视觉，不使用原著/电影角色与素材。
 - **v0.7.6**：板条箱 1.20×0.82×0.50，内部按 2×2×2 摆 **8 个全尺寸巧克力箱**（0.572×0.378×0.222，含盖）；开箱后是**完整框架**，拆下的前板/顶盖作为实体放在堆脚；托盘容量 **72**（6×4×3）；手上裸巧克力**自动进托盘**；探测器可**右键拿在手上**，表盘指针 + HUD 实时指向金券；金券修复自发光 bug 并提亮。v0.7.5 的短传送带删除/铁窗直选/魔法光点/开顶巧克力箱/金券外置继续有效。
 - **v0.7.7**：自动线阶段 2 像“站在桌上的隐身玩家”——先**把桌面箱倒成真实巧克力堆**（手动倒箱动画），再**从堆上逐块拿糖拆开**（拆糖动画），**不再开箱展示箱内 60 块未拆封巧克力**；金券保持“遇金暂停、必定手动拆开”，拆出后**放到相机面前查看**约 1.5 s，随后**金光一闪进入结算画面**（查看期间左键可提前结算）；不再放桌面安全点/准星夺取。save v6 不变。
+- **v0.7.8**：仓库统一为**木条板墙 + 明露木柱/顶圈梁/踢脚线**（去掉砖纹；钢柱/铁窗/窗框/科技板/告示板保留），7.4 m 长桌改为**钢结构 3 组 H 架/6 腿 + 长围裙 + 上下横撑 + 斜撑 + 底脚板**；桌面尺寸/topY/碰撞/槽位/托盘不变。新增同源 **`game/the-golden-wrapper-mobile.html`**：同一 core/world/规则/存档，禁键鼠/pointer-lock，改为左下摇杆 + 右侧滑动看视角 + WORK/USE 点按/长按 + 暂停/全屏 + 横屏（竖屏旋转提示并暂停）。桌面键鼠体验、游戏内无按钮不变。
 
 ## 1. 概念与目标
 
 | 目标 | 落实 |
 |---|---|
-| 正常一局 4–6 分钟 | normal p50 4:00–6:00、p95 ≤6:30；slow p95 ≤7:30；fast p50 ≥3:30；v0.7.7 lower-bound normal 4:25.2、fast 3:32.0（2.0 s 余量），**band 在下界模型 PASS、未由真人 5 局证明**（见 §8） |
+| 正常一局 4–6 分钟 | normal p50 4:00–6:00、p95 ≤6:30；slow p95 ≤7:30；fast p50 ≥3:30；v0.7.8 lower-bound normal 4:25、fast 3:32，**band 在下界模型 PASS、未由真人 5 局证明**（见 §8） |
 | 三个显式挑战 | 手动拆 15 → 3 个自动节点 → 探测器/最后一箱 |
 | 玩家读到演出信息 | 标题页/事实板/结局页 F1–F5 |
 | 巧克力工厂、雪夜、暖灯、金色 | 15×10×5 仓库、单主窗 3D 城市、东墙铁窗、暖灯/金箔/魔法光点载体 |
@@ -75,6 +76,7 @@ z=-5 ─ └──────────────────────�
 ```
 
 - 房间 **15×10×5 m**；长桌 **7.4×1.6 m**，顶 y=0.95，中心 (0.4,0.6)，rect **x[-3.3,4.1]**、z[-0.2,1.4]。
+- **v0.7.8 房间饰面**：四面墙统一为竖向企口木板（0.20 m 板宽，2 m/tile 连续 UV，无砖纹）；17 根明露木柱（0.16×4.85×0.10）、4 根顶圈梁、6 段踢脚线为真实 3D 木构（woodDark），1 个 InstancedMesh/1 draw call/324 tris。木柱避开北窗/科技板/剪贴板/东墙 portal 与框架/南门/告示板/8 钢柱；顶圈梁可搭入钢柱顶部、踢脚线可从钢柱背后通过（木构-钢节点）。不新增 collider/interactable/light。
 - 5 个箱位/固定堆位：x=-2.65/-1.60/-0.55/0.50/1.55，箱 z=0.95、堆 z=0.45；数组顺序就是右→左流程顺序。
 - 托盘 home (3.35,0.45)，1.14×0.44，容量 **72**（6 列×4 行×3 层）；可拖到桌面任意有效位置。
 - **东墙短传送带已删除**；回收目标是**铁窗本体**（窗框/窗扇/窗洞代理，内部类型仍叫 conveyor 以兼容）。东墙工业窗口开口 **1.2(z)×0.95(y)**，中心 **(7.49,1.45,0.60)**；窗口内有**黑色渐变蒙版**，**没有墙外巷道/室外模型**；托盘/裸巧克力发射点是窗口嘴 **(7.21,1.35,0.60)**。
@@ -82,6 +84,7 @@ z=-5 ─ └──────────────────────�
 - 出生 (0.9,1.6,-1.9)，yaw π，pitch -0.06；工作三角 (1.8,-0.5) 可够到托盘/中段箱位；铁窗需向东走。
 - 50 箱堆：6 列×4 排×4 层=50，板条箱 **1.20(z)×0.82(y)×0.50(x)**，整体 **7.26(z)×3.31(y)×2.04(x)**；r=0 最前/东，正面朝 +x；初始 18 暴露；空箱淡出露出后箱。**开箱后按 2×2×2 摆 8 个全尺寸箱**：正面 4 个立即看到，顶盖开放时顶视 4 个盖面，取走前排后后排可见（远底 2 个被真实箱体挡住，属物理正确）。开壳是完整框架（地板/后板/两侧满高实木板/顶沿/前框），拆下的前板+顶盖作为实体板件落在堆脚；有上层箱时顶盖保持闭合。
 - 只渲染可见部分：50 箱 1 InstancedMesh + 1 角木/压条 InstancedMesh + 1 label；≤50 开壳；≤400 箱内箱（稳定实例 ID，容量 400、隐藏槽 scale 0.001）；桌面堆 wrapped/bare 两个 ≤780 实例网格；托盘 72；手 wrapped/bare 两个 ≤6；箱内 60（仅倒箱时）；隐藏 24,000 只存数据/位图。可见巧克力上限 **870**。
+- **v0.7.8 桌面钢构**：桌面/woodTable/TABLE_RECT/5 槽位/托盘/pile 不变；底座为 1 个 `tableSteel` InstancedMesh（38 instances，仍 1 draw call）：2 长包边（z=0.6±0.775 与桌沿齐平）+ 2 端包边 + 6 钢腿（x=-2.8/0.4/3.6，z=0.05/1.15）+ 6 底脚板 + 2 长围裙 + 3 H 架上横梁 + 3 低位横撑 + 2 长下撑 + 12 斜撑（rx=±0.993）。全部 AABB 在 footprint 内；不新增 walk collider；底座不进入拾取/raycast；不新增光源。
 
 ### 3.2 操作
 
@@ -97,6 +100,13 @@ z=-5 ─ └──────────────────────�
 - 交互距离 2.6 m；1 帧去重；无全局 busy；倒箱只锁该槽 1.4 s、撬板只锁该箱约 300 ms、拆糖不锁其他目标。
 - 托盘倾倒/窗口/自动线/开箱板件动画均脚本化，无物理引擎。
 - **开箱呈现**：完整框架 + 拆下的前板/顶盖实体落在堆脚（最多前板 12/顶盖 8/标签 12，超出复用最旧）；closed 实例与开壳同帧不共存；开壳只做提升/摆动，不再缩放。
+
+### 3.3 手机版触控（v0.7.8，`game/the-golden-wrapper-mobile.html`）
+
+- 同源构建、内容相同（同一 core/world/规则/存档/挑战）；**不包含** `src/input/input.js`，只用 Pointer Events（`pointerType==="touch"`），无键盘/鼠标/pointer-lock。
+- 左侧虚拟摇杆移动（死区 0.15、松手回中）；右侧屏幕滑动看视角（x≥40% 视口，灵敏度 0.0036 rad/px，单事件上限 160 px）；右下 WORK/USE 两个大按钮；右上 PAUSE；标题/暂停页 FULLSCREEN。
+- WORK：点按=左键短按（掀板/买科技/吃糖/提前结算）；按住=左键长按（倒箱 700 ms + 1.4 s、拆整叠 700 ms，松手取消）。USE：点按=右键短按（拿/放箱、裸糖、探测器拿起/收起、桌面动作）；按住 + 另一只拇指滑动=右键按住（托盘搬运，松手在准星目标放下）；暂停/失焦/旋转中断时恢复手中托盘。
+- 只支持横屏；竖屏显示 `ROTATE YOUR PHONE` 并暂停，转回横屏保持暂停覆盖层点按恢复；全屏失败静默；控件在标题/暂停/结局时隐藏。手机与桌面共用 save v6/key。
 
 ## 4. 流程与状态
 
@@ -185,12 +195,12 @@ z=-5 ─ └──────────────────────�
 
 | 档位 | p50 | p95 | 完成率 | 全清（单独） |
 |---|---|---|---|---|
-| slow | 5:50.3 | 5:52.5 | 100% | 2.94 h |
-| normal | **4:24.5** | 4:25.9 | 100% | 2.92 h |
-| fast | **3:30.7** | 3:31.6 | 100% | 2.90 h |
+| slow | 5:50 | 5:52 | 100% | 3.10 h |
+| normal | **4:25** | 4:26 | 100% | 3.07 h |
+| fast | **3:32** | 3:32 | 100% | 3.06 h |
 
-- **band 全项 PASS**：normal p50 4:24.5 在 4:00–6:00；normal p95 4:25.9 ≤6:30；slow p95 5:52.5 ≤7:30；fast p50 3:30.7 ≥3:30（仅 +0.68 s 余量）；100% 完成；全清 2.90–2.94 h。
-- 注意：比 v0.7.5（normal 3:46.1/fast 3:03.0）**更慢**；对照验证为冻结模拟器的托盘批处理伪影（容量 72 → 批次更长、阶段残余更多），不是规则/成本改动。
+- **band 全项 PASS**：normal p50 4:25 在 4:00–6:00；normal p95 4:26 ≤6:30；slow p95 5:52 ≤7:30；fast p50 3:32 ≥3:30；100% 完成；全清 3.06–3.10 h。
+- v0.7.8 只改建模/输入层，不改规则/成本/经济；balance 数值与 v0.7.7 一致，重跑 1000×3 仍 PASS。
 - 这是严格下界（无失误/绕路/读板/目视搜索/瞄准开销），**不是真人实测**；真人 5 局未做，不声称 band 已被真人证明。未改冻结成本/前置，未伪造 PASS。
 
 ## 9. 技术方案
@@ -207,33 +217,34 @@ src/core/     纯规则（无 THREE/DOM/window）
 src/world/    表现层（只读 state）
   materials.js / scene.js / magic.js / pile.js / fx.js
   board.js / interaction.js / drag.js / hud.js
-src/input/    pointer lock / raw / 键盘降级 / 左键松开+取消
-src/boot.js   菜单、存档、主循环、性能治理、慢动作
-src/tuning.json / copy.json  唯一数值/文案来源
+src/input/    桌面 input.js（pointer lock/raw/键盘降级）；手机 touch.js（pointer-only）
+src/boot.js   菜单、存档、主循环、性能治理、慢动作、MOBILE 分支
+src/tuning.json / copy.json / tuning-mobile.json / copy-mobile.json  唯一数值/文案来源
 ```
 
-- 构建：`tools/build_game.py` 合并 shell + copy + tuning + core/world/input/boot + 去 warning 的 three.min.js；构建时只删除**整行源码注释**；项目预算已提高到 **5,000,000 B**（用户 2026-11-01 检查点后批准），源码保留完整注释。
+- 构建：`tools/build_game.py` 合并 shell + copy + tuning + core/world/input/boot + 去 warning 的 three.min.js；`--mobile` 用 `shell-mobile.html` + `touch.js` + deep-merged mobile copy/tuning；构建时只删除**整行源码注释**；两个 build 各自预算 **5,000,000 B**（用户 2026-11-01 检查点后批准），源码保留完整注释。
 - 单文件内 `GW` 命名空间；core 不 import three/DOM/window。
-- 启动：DOM ready → 存档/WebGL 检测 → 场景/箱堆/魔法层 → 标题页 → PLAY 指针锁定 → 主循环。
+- 启动：DOM ready → 存档/WebGL 检测 → 场景/箱堆/魔法层 → 标题页 → 桌面 PLAY 指针锁定 / 手机 PLAY 触屏 → 主循环。
 - 主循环：input → core.tick（真实 dt） → interaction.update（真实 dt） → world.update（动画 dt 可被金券慢动作缩放） → hud → board → events。
 
 ### 9.2 渲染/性能
 
 | 项 | 预算/现实 |
 |---|---|
-| 场景网格 | ≤130；旧机械自动线删除后重新计数 |
-| draw calls | ≤120 |
-| 三角面 | <60k |
-| 灯光 | 1 ambient + 1 directional；无实时阴影 |
+| 场景网格 | ≤130；v0.7.8 新增 1 个 `roomTimber` InstancedMesh；桌面底座复用原 `tableSteel` mesh（不新增 mesh） |
+| draw calls | ≤120；v0.7.8 +1（木构），桌面底座 0 新增 |
+| 三角面 | <60k；v0.7.8 +648（木构 324 + 底座 324），约 **58,230** |
+| 灯光 | 1 ambient + 1 directional；无实时阴影；v0.7.8 不新增光源 |
 | 材质 | Lambert/Basic + Canvas 程序纹理；无外部图片/字体/音效 |
 | 像素比 | min(dpr,1.5)；低帧率降 |
 | 可见巧克力 | ≤**870**（13×60 堆 + 72 托盘 + 6 手 + 12 飞行；箱内 60 与目标堆此消彼长） |
 | 传送带 | **无短传送带**；只保留东墙铁窗框/窗扇 + 黑色渐变蒙版；**无墙外模型** |
-| 单文件 | 当前项目上限 **5,000,000 B**（用户 2026-11-01 批准）；当前实现 **1,533,285 B**；不压缩/不 gzip |
+| 单文件 | 桌面 **1,547,360 B**、手机 **1,564,873 B**，各自上限 **5,000,000 B**（用户 2026-11-01 批准；不压缩/不 gzip） |
 
 - 窗外仍是 3D 近/中/远低多边形 + 雾/雪/视差；东墙窗口内只有铁窗结构 + 黑渐变蒙版，没有短传送带。
 - 无实时阴影/后处理/PBR/外部素材/CDN；自动化视觉只用几何体/Canvas/粒子；光点载体是几何体 + 发光 sprite，不是魔法手。
-- v0.7.6 新增 draw call 约 +4（闭合箱角木/压条、开箱前板、顶盖、前板标签），删除旧 toss-panel 池；箱体/板件全部实例化；手持探测器复用同一 detector group（0 新增 draw call）；场景总三角形约 **57,582**（<60k）。v0.7.7 无新增几何/draw call（删除自动箱内容展示旧路径，金券复用原组）。
+- v0.7.6 新增 draw call 约 +4（闭合箱角木/压条、开箱前板、顶盖、前板标签），删除旧 toss-panel 池；箱体/板件全部实例化；手持探测器复用同一 detector group（0 新增 draw call）；场景总三角形约 **57,582**（<60k）。v0.7.7 无新增几何/draw call（删除自动箱内容展示旧路径，金券复用原组）。v0.7.8 墙面木构 +1 draw call/+324 tris，桌面底座同 mesh/+324 tris，合计约 **58,230 tris**。
+
 - 自定义 quad 的三角形 winding 已修正（418 个三角形），`side` 均为 FrontSide，不用 DoubleSide 掩盖。`scene_probe` 永久断言 winding 与正面射线。
 
 ### 9.3 存档 v6
@@ -259,6 +270,7 @@ src/tuning.json / copy.json  唯一数值/文案来源
 - `SAVE_VERSION=6`，accept 1–6；v1–v5 迁移见 docs/16 §8；旧 1:1/autoRates/hunt 字段删除。
 - v0.7.6 **不升版本、不新增字段**：托盘容量 72 只放宽 normalize 夹取（旧档 ≤24 保留）；探测器手持是纯表现（暂停/失焦/CONTINUE 自动回桌面，不写档）；crate 尺寸/开箱板件/金券材质都是表现。
 - v0.7.7 **不升版本、不新增字段**：自动线 job 嵌套形状演进（旧 v6 `{stage:2,slot}` 兼容重选）；倒箱/拆堆/输出堆/金券面前查看/自动结算都是表现+现有经济原语；`goldenViewMs` 是 tuning 常量，不写档。
+- v0.7.8 **不升版本、不新增字段**：墙面/桌面建模是表现层；手机版共用同一 save v6/key/规则；`TUNING.touch`/`COPY.touch` 只在手机构建合并，不进入桌面存档。手机/桌面可继续同一存档。
 - key `golden-wrapper-save`；每 3 s + 关键/自动事件写；DEMO 独立只读；PLAY AGAIN 清新档。
 - 自动线按块提交，读档从最后提交状态重启；不重复 FOIL/不丢库存。
 
@@ -270,34 +282,38 @@ src/tuning.json / copy.json  唯一数值/文案来源
 
 ## 11. 测试与已知限制
 
-### 11.1 门禁（2026-11-01，最终 build）
+### 11.1 门禁（2026-11-30，v0.7.8 最终 build）
 
 | 门禁 | 结果 |
 |---|---|
-| `check_copy.py` | **OK**：facts=5、credits=7、cursor guards=12、11 节点、50×8×60、save v6、2 FOIL、C1 15、C2 156、7.4 m 桌、东墙铁窗目标（无短带渲染）、**crate 1.20×0.82×0.50 2×2×2 / tray 72 / handheld detector**、预算 5 MB |
-| `core_test.py` | **655 pass / 0 fail / 0 skip**（27 groups；含 autoDepositHeldBare、1000-op 守恒 fuzz） |
-| `select_test.py` | **163 pass / 0 fail**（9 groups；含 crate-box 物理槽 presence） |
-| `automation_test.py` | **339 pass / 0 fail**（13 groups） |
-| `interaction_test.py` | **300/300 checks，25/25 groups PASS**（含手持探测器、裸糖自动进托盘、托举手提、铁窗释放） |
-| `scene_probe.py` | **728/728 checks，26/26 groups PASS**（含真实 2×2×2、开箱框架/板件、crate_visibility、tray_72、detector_hand、golden_bright、严格 winding） |
-| `e2e_v07.py --static-only` | **49 pass / 0 fail / 0 skip** |
-| `balance_sim.py --runs 1000` | **band PASS（下界模型）**：normal 4:24.5/4:25.9、slow 5:52.5、fast 3:30.7/3:31.6、100%、全清 2.90–2.94 h；fast 余量仅 0.68 s；未改成本 |
+| `check_copy.py` / `--mobile` | **OK**：facts=5、credits=7、cursor guards=12、11 节点、50×8×60、save v6、2 FOIL、C1 15、C2 156、7.4 m 桌、东墙铁窗目标；桌面 **1,547,360 B**、手机 **1,564,873 B**；手机无键鼠/pointer-lock API 与桌面文案 |
+| `core_test.py` | **685 pass / 0 fail / 0 skip**（28 groups；规则未改） |
+| `select_test.py` | **163 pass / 0 fail**（9 groups） |
+| `automation_test.py` | **369 pass / 0 fail**（13 groups） |
+| `interaction_test.py` | **335/335 checks，25/25 groups PASS** |
+| `scene_probe.py` | **1035/1035 checks，28/28 groups PASS**（新增 `room_modeling` 95 / `table_base` 103；原 837 项不削弱；版本断言 → v0.7.8） |
+| `e2e_v07.py --static-only` | 桌面 **54 pass / 0 fail / 0 skip** + 手机 **21 pass / 0 fail / 0 skip**（默认 both；含两产物/墙板/桌面/手机隔离/无键鼠静态检查） |
+| `mobile_test.py` + Node harness | **PASS 8/8**；`MOBILE TEST PASS 390/390`（摇杆/滑动/WORK/USE/多点/暂停/全屏/无键鼠监听） |
+| `balance_sim.py --runs 1000` | **band PASS（下界模型）**：normal p50 4:25 / p95 4:26、slow p95 5:52、fast p50 3:32、100%、全清 3.06–3.10 h；规则未改 |
 | `node --check` / `py_compile` | 干净 |
-| 浏览器运行（Chrome/Edge） | **HELD**：用户手动/授权既有 profile 后验证 |
+| 浏览器运行（Chrome/Edge） / 手机真机 | **HELD**：不启动浏览器/profile、不连接真机自动化；由用户手动验证 |
 
 ### 11.2 已知限制/未完成
 
-- **Chrome/Edge 运行验收 HELD**：1280×720/1920×1080、console、断网、FPS、C1–C3、CONTINUE/DEMO、真实 2×2×2 开箱、托盘 72、裸糖自动进托盘、手持探测器、自动线倒箱/堆上拆糖、金券面前查看/结算的实际画面由用户手动验证；不启动/新建浏览器 profile。
+- **Chrome/Edge 运行验收 HELD**：1280×720/1920×1080、console、断网、FPS、C1–C3、CONTINUE/DEMO、新墙/桌建模的实际画面由用户手动验证；不启动/新建浏览器 profile。
+- **手机真机验收 HELD**：横屏/竖屏旋转提示并暂停、摇杆/滑动、WORK/USE 点按/长按、按住 USE + 滑动搬运、探测器、暂停/恢复、全屏/失败静默、安全区、console/fps/断网，全部由用户手动验证；Node harness 只证明输入层语义，不证明真机布局/手势/性能。
+- **soft_render 管线**：用户已确认软件审查渲染的颜色/纹理观感与真实游戏不一致（结构可用、颜色不可信）；本轮 soft_render 只作为墙/桌结构证据，**不是浏览器/真机视觉验收**；若后续需要修管线，单独评估。
 - 真人 5 局、教室 fps、M4、M1/M2 手工修改：未做，不声称。
-- **4–6 分钟 band 只在冻结下界模拟中 PASS**（normal 4:24.5、fast 3:30.7，fast 余量 0.68 s），**没有真人 5 局数据**；tray 72 导致模型更慢是批处理伪影，需要真人数据后再决定是否调整成本/目标。
-- 视觉修复有浏览器无关 probe/scene_probe（含 winding 断言）与软件审查渲染；最终画面 PASS 仍以用户手动验收为准。
-- 全清路线约 2.90–2.94 h，只是完成主义备选。
+- **4–6 分钟 band 只在冻结下界模拟中 PASS**（normal 4:25、fast 3:32），**没有真人 5 局数据**；未改冻结成本/前置。
+- 全清路线约 3.06–3.10 h，只是完成主义备选。
 
 ## 12. 变更记录（当前）
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.7.8 | 2026-11-30 | 墙面改竖向企口木板（0.20 m 板宽/2 m tile）+ 明露木柱/顶圈梁/踢脚线（去砖纹）；桌面改钢结构 3 组 H 架/6 腿 + 围裙/横撑/斜撑/底脚（桌面/碰撞/槽位不变）；新增同源手机版 `the-golden-wrapper-mobile.html`（触屏摇杆/滑动/WORK/USE/长按/暂停/全屏/横屏，禁键鼠）；桌面 1,547,360 B / `00680c86…`、手机 1,564,873 B / `315c4bc6…`；core 685/0、select 163/0、automation 369/0、interaction 335/335、scene_probe 1035/1035（28）、e2e static 54+21、mobile harness 390/390、balance 下界 PASS；检查点 `v0.7.8-checkpoint`；浏览器/真机 HELD |
 | v0.7.7 | 2026-11-01 | 自动线阶段 2 改为“隐身玩家”：真实倒箱成堆（手动倒箱动画）→ 从堆上逐块拆（autoUnwrapStackPiece/拆糖动画），不再开箱展示箱内 60 块未拆封巧克力；金券保持遇金暂停/手动拆，拆出后放到相机面前查看（goldenViewMs=1500）→ 金光一闪 → 结算；不再桌面安全点/准星夺取；build 1,533,285 B / `373fd085…`；core 685/0、select 163/0、automation 369/0、interaction 335/335、scene_probe 837/837、e2e static 51/0/0、check_copy OK；balance 1000×3 PASS（下界非真人）；检查点 `v0.7.7-checkpoint`；浏览器 HELD |
+
 | v0.7.6 | 2026-11-01 | 真实 2×2×2 板条箱（1.20×0.82×0.50、内部 1.156×0.768×0.456、8 个全尺寸箱）；开箱完整框架 + 拆下前板/顶盖实体；自定义几何 winding 反向根因修复（418 三角形）；托盘 72（6×4×3）；裸糖自动进托盘；手持探测器（右键拿起/再右键收起、HUD 实时箭头、不写存档）；金券 emissive NaN 修复 + 提亮 + 细亮边；build 1,502,397 B / `2f32f94c…`；core 655/0、select 163/0、automation 339/0、interaction 300/300、scene_probe 728/728、e2e static 49/0/0、check_copy OK；balance 1000×3 PASS（下界非真人）；检查点 `v0.7.6-checkpoint`；浏览器 HELD |
 | v0.7.5 | 2026-11-01 | 视觉/交互相位：删短传送带、东墙铁窗本体直选；右键托盘拿在手上/铁窗或桌面释放；8 箱可见；开顶巧克力箱；金券箱外安全位；魔法光点+巧克力/箱模型载体，无魔法手；穿模清理；build 1,446,840 B / `13f538cc…`；浏览器无关门禁全绿；保存检查点 `v0.7.5-checkpoint`；浏览器 HELD |
 | v0.7.4 | 2026-11-01 | 2 FOIL/块；11 节点（3 自动 + double/free-taste + detector）；真实库存魔法自动线；save v6；探测器/最后一箱 C3；7.4 m 桌 + 短传送带窗口 + 托盘倾倒回位；手/壳/label/巧克力箱/空箱/倒箱操作修复；build 1,396,815 B / `d48e52b9…`；浏览器无关门禁全绿；balance lower-bound normal 3:46/fast 3:03（band 未达成，如实记录）；浏览器 HELD，不 tag |
