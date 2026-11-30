@@ -15,21 +15,22 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 | 作业 | Winter Concert AI Project |
 | 形式 | Individual |
 | 演出信息 | 11 December · Grand Theater, our school · Winter Concert · Charlie and the Chocolate Factory · Tickets: ask the concert committee |
-| 当前阶段 | v0.7.7 代码/静态完成、浏览器验收 HELD；见 [docs/20](docs/20-v0.7.7-contract.md) |
+| 当前阶段 | v0.7.7 代码/静态完成、浏览器验收 HELD；见 [docs/20](docs/20-v0.7.7-contract.md)；下一轮 v0.7.8 计划见 [docs/21](docs/21-next-conversation-prompt-v0.7.8.md) |
 | 当前 build | `game/the-golden-wrapper.html` **1,533,285 B / 26,833 lines / sha256 `373fd085…`**（预算 5,000,000 B） |
 
 ## 文档（当前状态）
 
 | 文档 | 读它来回答 |
 |---|---|
+| [docs/21-next-conversation-prompt-v0.7.8.md](docs/21-next-conversation-prompt-v0.7.8.md) | **下一轮任务提示词（v0.7.8，待执行）**：木条板墙/钢构长桌建模 + 手机版触屏分支（摇杆/滑动/WORK/USE/长按；横屏+全屏） |
 | [docs/20-v0.7.7-contract.md](docs/20-v0.7.7-contract.md) | **v0.7.7 合同 + 实现结果**：自动线倒箱→堆上拆糖（autoUnwrapStackPiece）/ 金券面前查看→自动结算 / 门禁 / 平衡 |
 | [docs/19-v0.7.6-contract.md](docs/19-v0.7.6-contract.md) | **v0.7.6 合同 + 实现结果**（历史）：真实 2×2×2/开箱框架/托盘 72/自动进托盘/手持探测器/金券/winding 根因 |
 | [docs/16-v0.7.4-contract.md](docs/16-v0.7.4-contract.md) | **v0.7.4 规则合同 + 结果**（v0.7.6/7 保留其规则/存档/布局业务约束） |
 | [docs/03-gdd.md](docs/03-gdd.md) | **游戏怎么做**：世界、操作、流程、科技树、挑战、存档、技术方案（v0.7.7） |
 | [docs/02-standards.md](docs/02-standards.md) | 代码/交互/文案/素材/Prompt/Git/测试规范 |
-| [docs/06-v0.7-revision-backlog.md](docs/06-v0.7-revision-backlog.md) | v0.7.7 需求原话、当前决策、落点、待办 |
+| [docs/06-v0.7-revision-backlog.md](docs/06-v0.7-revision-backlog.md) | v0.7.7 需求原话、当前决策、落点、待办 + v0.7.8 下一轮 |
 | [docs/04-prompt-log.md](docs/04-prompt-log.md) | 真实 Prompt 记录（M1–M3 + v0.7.1–v0.7.7；M1/M2 手工修改待用户） |
-| [docs/13-history.md](docs/13-history.md) | **历史归档**：v0.1–v0.7.6、旧验收/检查点/历史浏览器记录 |
+| [docs/13-history.md](docs/13-history.md) | **历史归档**：v0.1–v0.7.7、旧验收/检查点/历史浏览器记录 |
 | [docs/18-next-conversation-prompt-v0.7.6.md](docs/18-next-conversation-prompt-v0.7.6.md) | v0.7.6 任务提示词（原文；已执行） |
 | [docs/01-project.md](docs/01-project.md) | 交付、范围、里程碑、风险、待确认 |
 | docs/09 / 10 / 12 / 14 / 15 / 17 / 19 | 历史合同/提示词（业务规则以 docs/16 为准，当前以 docs/20 为准） |
