@@ -5,7 +5,7 @@
 对应作业：EAP AI Foundations — Winter Concert AI Project（产品选项：**Game**）
 当前实现合同：[docs/22-v0.7.8-contract.md](22-v0.7.8-contract.md)；规则基础 [docs/16-v0.7.4-contract.md](16-v0.7.4-contract.md)；v0.7.5–v0.7.7 合同已归档为历史。历史版本与旧验收见 [docs/13-history.md](13-history.md)。
 
-> 最终 build：桌面 `game/the-golden-wrapper.html` **1,552,329 B / 27,461 lines / sha256 `318485207e133e40e92248b60a4cf26c112ef000d021f12f81a8bf44d54bf4da`**；手机 `game/the-golden-wrapper-mobile.html` **1,576,595 B / 28,179 lines / sha256 `bce7473b2cc3ee332da266076935d0ba0aa4be13a04b2c340c8f35a1f14913f6`**（各自预算 **5,000,000 B**；不压缩/不 gzip）；各自 1 inline `<script>`，0 external。
+> 最终 build：桌面 `game/the-golden-wrapper.html` **1,554,809 B / 27,527 lines / sha256 `a021150bc02b1067ca484e59509893006913116dffdf5e982619b733f67d5833`**；手机 `game/the-golden-wrapper-mobile.html` **1,581,273 B / 28,304 lines / sha256 `29b28a30f944fd7a020cd3394f2b0ffcc228b4c08081aa56275b3f8c556e0683`**（各自预算 **5,000,000 B**；不压缩/不 gzip）；各自 1 inline `<script>`，0 external。
 > 浏览器无关门禁：check_copy 桌面/手机 OK；core **685/0**（28 groups）；select **163/0**（9 groups）；automation **369/0**（13 groups）；interaction **335/335（25 groups）**；scene_probe **1037/1037（28 groups）**；`e2e_v07 --static-only` 桌面 **54/0/0** + 手机 **21/0/0**；mobile harness **390/390**；`node --check`/`py_compile` 干净。**Chrome/Edge 运行验收、手机真机验收 HELD。**
 > **平衡（lower-bound 模拟，非真人）**：efficient policy normal p50 **4:25**、p95 4:26；slow p95 5:52；fast p50 **3:32**；100% 完成；全清 3.06–3.10 h。band 在下界模型中 PASS，但**不是真人 5 局证据**；未改冻结成本/前置。
 > **v0.7.8 建模**：墙面统一为竖向企口木板（0.20 m 板宽、2 m/tile）+ 明露木柱/顶圈梁/踢脚线；长桌改为钢结构 3 组 H 架/6 腿 + 围裙/上下横撑/斜撑/底脚；桌面尺寸/topY/碰撞/槽位/托盘不变。手机版同源构建、内容相同，触屏操作（摇杆/滑动/WORK/USE/长按/暂停/全屏）。
@@ -104,8 +104,8 @@ z=-5 ─ └──────────────────────�
 ### 3.3 手机版触控（v0.7.8，`game/the-golden-wrapper-mobile.html`）
 
 - 同源构建、内容相同（同一 core/world/规则/存档/挑战）；**不包含** `src/input/input.js`，只用 Pointer Events（`pointerType==="touch"`），无键盘/鼠标/pointer-lock。
-- 左侧虚拟摇杆移动（死区 0.15、松手回中）；右侧屏幕滑动看视角（x≥40% 视口，灵敏度 0.0036 rad/px，单事件上限 160 px）；右下 WORK/USE 两个大按钮；右上 PAUSE；标题/暂停页 FULLSCREEN。
-- WORK：点按=左键短按（掀板/买科技/吃糖/提前结算）；按住=左键长按（倒箱 700 ms + 1.4 s、拆整叠 700 ms，松手取消）。USE：点按=右键短按（拿/放箱、裸糖、探测器拿起/收起、桌面动作）；按住 + 另一只拇指滑动=右键按住（托盘搬运，松手在准星目标放下）；暂停/失焦/旋转中断时恢复手中托盘。
+- 左侧虚拟摇杆移动（死区 0.15、松手回中）；右侧屏幕滑动看视角（x≥40% 视口，默认灵敏度 0.0036 rad/px，单事件上限 160 px）；右下两个大按钮：**WORK / USE** 与 **PICK UP / PUT DOWN**；右上 PAUSE；标题/暂停页 FULLSCREEN；暂停页 **LOOK SENSITIVITY** 滑杆（0.0012–0.008 rad/px，默认 0.0036，独立设置 key，不写 save v6）。
+- **WORK / USE**：点按=左键短按（掀板/买科技/吃糖/提前结算）；按住=左键长按（倒箱 700 ms + 1.4 s、拆整叠 700 ms，松手取消）。**PICK UP / PUT DOWN**：点按=右键短按（拿/放箱、裸糖、探测器拿起/收起、桌面动作）；按住 + 另一只拇指滑动=右键按住（托盘搬运，松手在准星目标放下）；暂停/失焦/旋转中断时恢复手中托盘。
 - 只支持横屏；竖屏显示 `ROTATE YOUR PHONE` 并暂停，转回横屏保持暂停覆盖层点按恢复；全屏失败静默；控件在标题/暂停/结局时隐藏。手机与桌面共用 save v6/key。
 
 ## 4. 流程与状态
@@ -239,7 +239,7 @@ src/tuning.json / copy.json / tuning-mobile.json / copy-mobile.json  唯一数�
 | 像素比 | min(dpr,1.5)；低帧率降 |
 | 可见巧克力 | ≤**870**（13×60 堆 + 72 托盘 + 6 手 + 12 飞行；箱内 60 与目标堆此消彼长） |
 | 传送带 | **无短传送带**；只保留东墙铁窗框/窗扇 + 黑色渐变蒙版；**无墙外模型** |
-| 单文件 | 桌面 **1,552,329 B**、手机 **1,576,595 B**，各自上限 **5,000,000 B**（用户 2026-11-01 批准；不压缩/不 gzip） |
+| 单文件 | 桌面 **1,554,809 B**、手机 **1,581,273 B**，各自上限 **5,000,000 B**（用户 2026-11-01 批准；不压缩/不 gzip） |
 
 - 窗外仍是 3D 近/中/远低多边形 + 雾/雪/视差；东墙窗口内只有铁窗结构 + 黑渐变蒙版，没有短传送带。
 - 无实时阴影/后处理/PBR/外部素材/CDN；自动化视觉只用几何体/Canvas/粒子；光点载体是几何体 + 发光 sprite，不是魔法手。
@@ -286,7 +286,7 @@ src/tuning.json / copy.json / tuning-mobile.json / copy-mobile.json  唯一数�
 
 | 门禁 | 结果 |
 |---|---|
-| `check_copy.py` / `--mobile` | **OK**：facts=5、credits=7、cursor guards=12、11 节点、50×8×60、save v6、2 FOIL、C1 15、C2 156、7.4 m 桌、东墙铁窗目标；桌面 **1,552,329 B**、手机 **1,576,595 B**；手机无键鼠/pointer-lock API 与桌面文案 |
+| `check_copy.py` / `--mobile` | **OK**：facts=5、credits=7、cursor guards=12、11 节点、50×8×60、save v6、2 FOIL、C1 15、C2 156、7.4 m 桌、东墙铁窗目标；桌面 **1,554,809 B**、手机 **1,581,273 B**；手机无键鼠/pointer-lock API 与桌面文案 |
 | `core_test.py` | **685 pass / 0 fail / 0 skip**（28 groups；规则未改） |
 | `select_test.py` | **163 pass / 0 fail**（9 groups） |
 | `automation_test.py` | **369 pass / 0 fail**（13 groups） |
@@ -311,7 +311,7 @@ src/tuning.json / copy.json / tuning-mobile.json / copy-mobile.json  唯一数�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
-| v0.7.8 | 2026-11-30 | 墙面改竖向企口木板（0.20 m 板宽/2 m tile）+ 明露木柱/顶圈梁/踢脚线（去砖纹）；桌面改钢结构 3 组 H 架/6 腿 + 围裙/横撑/斜撑/底脚（桌面/碰撞/槽位不变）；新增同源手机版 `the-golden-wrapper-mobile.html`（触屏摇杆/滑动/WORK/USE/长按/暂停/全屏/横屏，禁键鼠）；桌面 1,552,329 B / `31848520…`、手机 1,576,595 B / `bce7473b…`；core 685/0、select 163/0、automation 369/0、interaction 335/335、scene_probe 1037/1037（28）、e2e static 54+21、mobile harness 390/390、balance 下界 PASS；检查点 `v0.7.8-checkpoint`；浏览器/真机 HELD |
+| v0.7.8 | 2026-11-30 | 墙面改竖向企口木板（0.20 m 板宽/2 m tile）+ 明露木柱/顶圈梁/踢脚线（去砖纹）；桌面改钢结构 3 组 H 架/6 腿 + 围裙/横撑/斜撑/底脚（桌面/碰撞/槽位不变）；新增同源手机版 `the-golden-wrapper-mobile.html`（触屏摇杆/滑动/WORK/USE/长按/暂停/全屏/横屏，禁键鼠）；桌面 1,554,809 B / `a021150b…`、手机 1,581,273 B / `29b28a30…`；core 685/0、select 163/0、automation 369/0、interaction 335/335、scene_probe 1037/1037（28）、e2e static 54+21、mobile harness 390/390、balance 下界 PASS；检查点 `v0.7.8-checkpoint`；浏览器/真机 HELD |
 | v0.7.8 | 2026-12-05 | 验收后修复：墙 map RepeatWrapping（空白墙面）；手机底部控件 dvh/边距、document 级坐标兜底、blur 防误暂停；build 重新冻结；scene_probe 1037/1037；仍 HELD |
 | v0.7.7 | 2026-11-01 | 自动线阶段 2 改为“隐身玩家”：真实倒箱成堆（手动倒箱动画）→ 从堆上逐块拆（autoUnwrapStackPiece/拆糖动画），不再开箱展示箱内 60 块未拆封巧克力；金券保持遇金暂停/手动拆，拆出后放到相机面前查看（goldenViewMs=1500）→ 金光一闪 → 结算；不再桌面安全点/准星夺取；build 1,533,285 B / `373fd085…`；core 685/0、select 163/0、automation 369/0、interaction 335/335、scene_probe 837/837、e2e static 51/0/0、check_copy OK；balance 1000×3 PASS（下界非真人）；检查点 `v0.7.7-checkpoint`；浏览器 HELD |
 | v0.7.6 | 2026-11-01 | 真实 2×2×2 板条箱（1.20×0.82×0.50、内部 1.156×0.768×0.456、8 个全尺寸箱）；开箱完整框架 + 拆下前板/顶盖实体；自定义几何 winding 反向根因修复（418 三角形）；托盘 72（6×4×3）；裸糖自动进托盘；手持探测器（右键拿起/再右键收起、HUD 实时箭头、不写存档）；金券 emissive NaN 修复 + 提亮 + 细亮边；build 1,502,397 B / `2f32f94c…`；core 655/0、select 163/0、automation 339/0、interaction 300/300、scene_probe 728/728、e2e static 49/0/0、check_copy OK；balance 1000×3 PASS（下界非真人）；检查点 `v0.7.6-checkpoint`；浏览器 HELD |

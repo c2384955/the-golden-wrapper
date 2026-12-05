@@ -1,14 +1,14 @@
 {
   "title": {
-    "controls": "Left stick walk · Swipe right to look · Tap WORK for quick actions; hold to pour or unwrap · Tap USE to pick up, put down or take a box · Hold USE and swipe to carry the tray to the iron window"
+    "controls": "Left stick walk · Swipe right to look · Tap WORK for quick actions; hold to pour or unwrap · Tap PICK UP / PUT DOWN to pick up, put down or take a box · Hold PICK UP / PUT DOWN and swipe to carry the tray to the iron window"
   },
   "prompt": {
     "holdPour": "HOLD WORK TO POUR",
     "holdUnwrap": "HOLD WORK TO UNWRAP",
-    "dragTray": "HOLD USE TO CARRY",
+    "dragTray": "HOLD PICK UP TO CARRY",
     "carryTray": "CARRYING THE TRAY",
     "placeTray": "DROP THE TRAY BACK ON THE TABLE",
-    "pourTray": "RELEASE USE ON THE WINDOW",
+    "pourTray": "RELEASE PICK UP ON THE WINDOW",
     "placeChocolate": "PUT DOWN CHOCOLATES"
   },
   "board": {
@@ -40,7 +40,7 @@
   },
   "touch": {
     "work": "WORK",
-    "use": "USE",
+    "use": "PICK UP",
     "hold": "HOLD",
     "pause": "PAUSE",
     "paused": "PAUSED",
@@ -52,7 +52,8 @@
     "debug": "DEBUG LOG",
     "debugHeading": "TOUCH DEBUG",
     "debugClose": "CLOSE",
-    "workSub": "HOLD",
-    "useSub": "HOLD"
+    "sensitivity": "LOOK SENSITIVITY",
+    "workSub": "USE",
+    "useSub": "PUT DOWN"
   }
 }

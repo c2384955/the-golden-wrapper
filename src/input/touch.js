@@ -58,10 +58,10 @@
     0,
     0.95
   );
-  const LOOK_SENSITIVITY = Math.max(
-    0.0001,
-    numberOr(TOUCH_TUNING.lookSensitivity, numberOr(TOUCH_TUNING.sensitivity, 0.0036))
-  );
+  const LOOK_SENSITIVITY_MIN = Math.max(0.0001, numberOr(TOUCH_TUNING.lookSensitivityMin, 0.0012));
+  const LOOK_SENSITIVITY_MAX = Math.max(LOOK_SENSITIVITY_MIN, numberOr(TOUCH_TUNING.lookSensitivityMax, 0.05));
+  const LOOK_SENSITIVITY_DEFAULT = clamp(numberOr(TOUCH_TUNING.lookSensitivity, numberOr(TOUCH_TUNING.sensitivity, 0.0036)), LOOK_SENSITIVITY_MIN, LOOK_SENSITIVITY_MAX);
+  let lookSensitivity = LOOK_SENSITIVITY_DEFAULT;
   const LOOK_ZONE_START = clamp(numberOr(TOUCH_TUNING.lookZoneStart, 0.40), 0, 1);
   const LOOK_MAX_STEP_PX = Math.max(1, numberOr(TOUCH_TUNING.lookMaxStepPx, 160));
   const LOOK_TUNING = (GW.TUNING && GW.TUNING.layout && GW.TUNING.layout.look) || {};
@@ -578,8 +578,8 @@
     dx = clamp(dx, -LOOK_MAX_STEP_PX, LOOK_MAX_STEP_PX);
     dy = clamp(dy, -LOOK_MAX_STEP_PX, LOOK_MAX_STEP_PX);
     if (!dx && !dy) return;
-    lookYaw -= dx * LOOK_SENSITIVITY;
-    lookPitch -= dy * LOOK_SENSITIVITY;
+    lookYaw -= dx * lookSensitivity;
+    lookPitch -= dy * lookSensitivity;
     clampLookPitch();
     counters.lookMoveCount += 1;
   }
@@ -998,6 +998,24 @@
     return actionClickCount;
   };
 
+  /* Pause-menu look sensitivity (mobile only, not persisted in save v6). */
+  GW.input.getLookSensitivity = function getLookSensitivity() {
+    return lookSensitivity;
+  };
+
+  GW.input.setLookSensitivity = function setLookSensitivity(value) {
+    const numeric = Number(value);
+    if (!isFinite(numeric)) return lookSensitivity;
+    lookSensitivity = clamp(numeric, LOOK_SENSITIVITY_MIN, LOOK_SENSITIVITY_MAX);
+    debugInput("input.lookSensitivity", { value: lookSensitivity });
+    return lookSensitivity;
+  };
+
+  GW.input.resetLookSensitivity = function resetLookSensitivity() {
+    lookSensitivity = LOOK_SENSITIVITY_DEFAULT;
+    return lookSensitivity;
+  };
+
   GW.input.debugLog = debugLog;
 
   GW.input.onPrimaryUp = function onPrimaryUp() {
@@ -1086,7 +1104,7 @@
       rejectCount: 0,
       graceDrops: 0,
       moveCount: 0,
-      activeSensitivity: LOOK_SENSITIVITY,
+      activeSensitivity: lookSensitivity,
     };
   };
 
@@ -1101,7 +1119,7 @@
       fallback: false,
       awaitingGesture: false,
       hintShown: false,
-      activeSensitivity: LOOK_SENSITIVITY,
+      activeSensitivity: lookSensitivity,
       // Desktop-shaped diagnostic fields kept at neutral values so the shared
       // diagnostic panel can render without special cases.
       requestCount: 0,
@@ -1145,7 +1163,7 @@
         yaw: lookYaw,
         pitch: lookPitch,
         zoneStart: LOOK_ZONE_START,
-        sensitivity: LOOK_SENSITIVITY,
+        sensitivity: lookSensitivity,
         maxStepPx: LOOK_MAX_STEP_PX,
         pitchLimit: PITCH_LIMIT,
       },

@@ -2,6 +2,9 @@
   "touch": {
     "joystickDeadzone": 0.15,
     "lookSensitivity": 0.0036,
+    "lookSensitivityMin": 0.0012,
+    "lookSensitivityMax": 0.008,
+    "lookSensitivityStep": 0.0002,
     "lookZoneStart": 0.40,
     "lookMaxStepPx": 160
   }

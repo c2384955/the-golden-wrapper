@@ -83,6 +83,7 @@
       setText("btn-fullscreen-pause", touch.fullscreen);
       setText("btn-debug", touch.debug);
       setText("debug-heading", touch.debugHeading);
+      setText("look-sensitivity-label", touch.sensitivity);
       const debugClose = $("btn-debug-close");
       if (debugClose) debugClose.setAttribute("aria-label", touch.debugClose || "CLOSE");
       const pauseButton = $("btn-pause");
@@ -242,6 +243,70 @@
     });
     GW.debug = { log: debugLog, isEnabled: () => debugEnabled };
     if (/(?:\?|&)(debug|touchdiag)=1(?:&|$)/.test(location.search)) setDebugEnabled(true);
+  }
+
+  /* Mobile look sensitivity is a device/presentation setting, not part of
+   * save v6.  It is stored under its own key so the game save schema is
+   * untouched. */
+  const MOBILE_SETTINGS_KEY = "golden-wrapper-mobile-settings";
+
+  function readMobileSettings() {
+    try {
+      const raw = window.localStorage.getItem(MOBILE_SETTINGS_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function writeMobileSettings(settings) {
+    try {
+      window.localStorage.setItem(MOBILE_SETTINGS_KEY, JSON.stringify(settings));
+    } catch (error) {
+      /* private mode/storage denial is a silent degradation */
+    }
+  }
+
+  function installLookSensitivity() {
+    const slider = $("look-sensitivity-slider");
+    const valueNode = $("look-sensitivity-value");
+    if (!slider || !GW.input || typeof GW.input.setLookSensitivity !== "function") return;
+    const touch = T.touch || {};
+    const num = (value, fallback) => (typeof value === "number" && isFinite(value) ? value : fallback);
+    const min = num(touch.lookSensitivityMin, 0.0012);
+    const max = num(touch.lookSensitivityMax, 0.008);
+    const step = num(touch.lookSensitivityStep, 0.0002);
+    const base = num(touch.lookSensitivity, 0.0036);
+    slider.min = String(min);
+    slider.max = String(max);
+    slider.step = String(step);
+    const stored = readMobileSettings();
+    const initial = GW.input.setLookSensitivity(num(stored.lookSensitivity, base));
+    slider.value = String(initial);
+    const renderValue = () => {
+      if (valueNode) valueNode.textContent = Math.round((GW.input.getLookSensitivity() / base) * 100) + "%";
+    };
+    renderValue();
+    const stop = (event) => { if (event && event.stopPropagation) event.stopPropagation(); };
+    const row = $("look-sensitivity");
+    if (row) {
+      row.addEventListener("pointerdown", stop);
+      row.addEventListener("click", stop);
+    }
+    slider.addEventListener("pointerdown", stop);
+    slider.addEventListener("click", stop);
+    slider.addEventListener("input", (event) => {
+      stop(event);
+      const applied = GW.input.setLookSensitivity(Number(slider.value));
+      slider.value = String(applied);
+      renderValue();
+      const settings = readMobileSettings();
+      settings.lookSensitivity = applied;
+      writeMobileSettings(settings);
+      debugLog("settings.lookSensitivity", { value: applied, percent: Math.round((applied / base) * 100) });
+    });
+    debugLog("settings.lookSensitivity.ready", { min, max, step, base, initial });
   }
 
   function magic() {
@@ -726,6 +791,7 @@
       },
     });
     GW.interaction.init({ camera: GW.world.camera });
+    installLookSensitivity();
 
     $("btn-play").addEventListener("click", () => start("new"));
     $("btn-continue").addEventListener("click", () => start("continue"));

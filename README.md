@@ -18,7 +18,7 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 | 形式 | Individual |
 | 演出信息 | 11 December · Grand Theater, our school · Winter Concert · Charlie and the Chocolate Factory · Tickets: ask the concert committee |
 | 当前阶段 | v0.7.8 代码/静态完成、浏览器/真机验收 HELD；见 [docs/22](docs/22-v0.7.8-contract.md) |
-| 当前 build | 桌面 `game/the-golden-wrapper.html` **1,552,329 B / 27,461 lines / sha256 `31848520…`**；手机 `game/the-golden-wrapper-mobile.html` **1,576,595 B / 28,179 lines / sha256 `bce7473b…`**（各自预算 5,000,000 B） |
+| 当前 build | 桌面 `game/the-golden-wrapper.html` **1,554,809 B / 27,527 lines / sha256 `a021150b…`**；手机 `game/the-golden-wrapper-mobile.html` **1,581,273 B / 28,304 lines / sha256 `29b28a30…`**（各自预算 5,000,000 B） |
 
 ## 文档（当前状态）
 
@@ -63,11 +63,11 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 |---|---|
 | 左下摇杆 | 移动（死区 0.15、松手回中）；不点地移动/不自动寻路 |
 | 右侧滑动 | 看视角（x≥40% 视口；无 pointer-lock） |
-| **WORK 点按** | 掀板、买科技、吃糖、金券查看期间提前结算 |
-| **WORK 按住** | 倒箱 700 ms + 1.4 s、拆整叠 700 ms；松手取消；进度环在按钮上 |
-| **USE 点按** | 拿/放箱、裸糖、探测器拿起/收起、桌面动作 |
-| **USE 按住 + 另一拇指滑动** | 托盘搬运；松手在准星目标（铁窗/桌面）放下；暂停/失焦/旋转恢复托盘 |
-| PAUSE / 全屏 | 右上 PAUSE；标题/暂停页 FULLSCREEN（失败静默）；只支持横屏，竖屏提示旋转并暂停 |
+| **WORK / USE 点按** | 主按钮 WORK/USE：掀板、买科技、吃糖、金券查看期间提前结算 |
+| **WORK / USE 按住** | 倒箱 700 ms + 1.4 s、拆整叠 700 ms；松手取消；进度环在按钮上 |
+| **PICK UP / PUT DOWN 点按** | 拿/放箱、裸糖、探测器拿起/收起、桌面动作 |
+| **PICK UP / PUT DOWN 按住 + 另一拇指滑动** | 托盘搬运；松手在准星目标（铁窗/桌面）放下；暂停/失焦/旋转恢复托盘 |
+| PAUSE / 全屏 / 灵敏度 | 右上 PAUSE；标题/暂停页 FULLSCREEN（失败静默）；暂停页有 LOOK SENSITIVITY 滑杆（0.0012–0.008 rad/px，默认 0.0036，存独立设置 key）；只支持横屏，竖屏提示旋转并暂停 |
 
 - 桌面 7.4 m；**东墙回收目标是铁窗本体**（无短传送带）；托盘右键拿起后可在铁窗释放倾倒，或放回桌面。
 - 科技树 **11 节点**；C2 最低 **156** FOIL（3 个自动节点）；**基础 2 FOIL/块**；save v6（21 字段，未升版本）；手机/桌面共用同一存档 key。
@@ -134,7 +134,7 @@ python tools/balance_sim.py --runs 1000
 
 | 门禁 | 结果（2026-11-30） |
 |---|---|
-| build | 桌面 **1,552,329 B / 27,461 lines / sha256 `318485207e133e40e92248b60a4cf26c112ef000d021f12f81a8bf44d54bf4da`**；手机 **1,576,595 B / 28,179 lines / sha256 `bce7473b2cc3ee332da266076935d0ba0aa4be13a04b2c340c8f35a1f14913f6`**；各自 1 inline script、0 external、≤5,000,000 B |
+| build | 桌面 **1,554,809 B / 27,527 lines / sha256 `a021150bc02b1067ca484e59509893006913116dffdf5e982619b733f67d5833`**；手机 **1,581,273 B / 28,304 lines / sha256 `29b28a30f944fd7a020cd3394f2b0ffcc228b4c08081aa56275b3f8c556e0683`**；各自 1 inline script、0 external、≤5,000,000 B |
 | check_copy | 桌面/手机 **OK**：11 节点 / 50×8×60 / save v6 / 2 FOIL / C1 15 / C2 156 / 7.4 m / 铁窗目标 / crate 2×2×2 / tray 72 / 手持探测器；手机无键鼠/pointer-lock API |
 | core_test | **685 pass / 0 fail / 0 skip**（28 groups；规则未改） |
 | select_test | **163 pass / 0 fail**（9 groups） |
@@ -155,7 +155,7 @@ python tools/balance_sim.py --runs 1000
 
 - **3D 是硬性交付内容**：无 2D 降级；遇性能问题靠像素比/粒子/雾分级降载，不裁场景与玩法。
 - **three.js r158**（MIT）构建时由 `tools/vendor_three.py` 校验并内联；运行时零网络。实测 three.min.js 651,651 B / SHA-256 `3b3a1c97…`。
-- **单文件预算 5,000,000 B**（用户 2026-11-01 批准；不压缩/不 gzip）；当前 v0.7.8 桌面 1,552,329 B、手机 1,576,595 B。构建时只删除整行源码注释，源码保留完整注释。
+- **单文件预算 5,000,000 B**（用户 2026-11-01 批准；不压缩/不 gzip）；当前 v0.7.8 桌面 1,554,809 B、手机 1,581,273 B。构建时只删除整行源码注释，源码保留完整注释。
 - **不使用物理引擎**：碰撞是矩形边界夹取 + AABB 推出；倒箱/糖纸/托盘/开箱板件/魔法自动线全部脚本化 tween。
 - 无图片/音频/字体文件：几何体 + Canvas 程序纹理；系统字体；主窗外为远层 Canvas + 低多边形 3D 场景 + 雾/雪/视差；东墙窗口为**铁窗框/窗扇 + 黑渐变蒙版**，无短传送带、无墙外模型。
 - 渲染预算：mesh ≤130、draw ≤120、三角面 <60k、可见巧克力 ≤**870**；无 24,000 mesh。v0.7.8 场景约 58,230 tris（墙面木构 +1 draw call/+324 tris；桌面底座同 mesh/+324 tris）。
@@ -183,7 +183,7 @@ python tools/balance_sim.py --runs 1000
 - [x] v0.7.5 视觉/交互相位；build 1,446,840 B / `13f538cc…`
 - [x] v0.7.6 真实 2×2×2、开箱完整框架、winding 根因、托盘 72、裸糖自动进托盘、手持探测器、明亮金券；build 1,502,397 B / `2f32f94c…`
 - [x] v0.7.7 自动线倒箱→堆上拆糖、金券面前查看→金光→结算；build 1,533,285 B / `373fd085…`
-- [x] v0.7.8 木条板墙 + 钢构 H 架长桌 + 同源手机触屏分支；桌面 1,552,329 B / `31848520…`、手机 1,576,595 B / `bce7473b…`；浏览器无关门禁全绿；已保存检查点 tag
+- [x] v0.7.8 木条板墙 + 钢构 H 架长桌 + 同源手机触屏分支；桌面 1,554,809 B / `a021150b…`、手机 1,581,273 B / `29b28a30…`；浏览器无关门禁全绿；已保存检查点 tag
 - [ ] Chrome/Edge 运行验收（HELD；用户手动或授权后进行；含新墙/桌建模）
 - [ ] 手机真机验收（HELD；用户手动打开手机 build；Node harness 不是真机证据）
 - [ ] 真人 5 局、教室 fps、M4、M1/M2 手工修改（未做，不声称）

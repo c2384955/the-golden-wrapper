@@ -152,6 +152,8 @@ MOBILE_MARKERS = [
     'id="rotate-screen"',
     'id="btn-fullscreen-title"',
     'id="btn-fullscreen-pause"',
+    'id="look-sensitivity-slider"',
+    'id="debug-panel"',
     "touch-action: none",
     "safe-area-inset",
     "user-scalable=no",
@@ -402,10 +404,11 @@ def main() -> int:
     if mobile:
         lower_controls = str(controls).lower()
         if ("stick" not in lower_controls or "work" not in lower_controls
-                or "use" not in lower_controls or "swipe" not in lower_controls
+                or "pick up" not in lower_controls or "put down" not in lower_controls
+                or "swipe" not in lower_controls
                 or "iron window" not in lower_controls or "hold" not in lower_controls):
             fail("copy-mobile.json title.controls must describe the left stick, right swipe, "
-                 "WORK/USE taps and holds and the iron window")
+                 "WORK and PICK UP / PUT DOWN taps and holds and the iron window")
     elif ("hold to unwrap or pour" not in controls or "take box" not in controls
             or "to carry" not in controls or "iron window" not in controls
             or "detector" not in controls):
@@ -476,7 +479,7 @@ def main() -> int:
         for key in ("lookSensitivity", "lookZoneStart", "lookMaxStepPx"):
             if not isinstance(touch.get(key), (int, float)) or touch.get(key) <= 0:
                 fail(f"tuning-mobile.json touch.{key} missing/not positive")
-        for token in ("HOLD WORK TO POUR", "HOLD WORK TO UNWRAP", "HOLD USE TO CARRY",
+        for token in ("HOLD WORK TO POUR", "HOLD WORK TO UNWRAP", "HOLD PICK UP TO CARRY",
                       "ROTATE YOUR PHONE"):
             if token not in html:
                 fail(f"mobile build missing touch copy: {token}")

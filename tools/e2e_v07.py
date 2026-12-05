@@ -170,16 +170,16 @@ SIZE_BUDGET = 5_000_000
 # (`.tmp/build-meta.json` / `.tmp/build-meta-mobile.json`, 2026-12-05 wall/mobile
 # bug-fix rebuild).
 EXPECTED_BUILD = {
-    "bytes": 1_552_329,
-    "lines": 27_461,
-    "sha256": "318485207e133e40e92248b60a4cf26c112ef000d021f12f81a8bf44d54bf4da",
+    "bytes": 1_554_809,
+    "lines": 27_527,
+    "sha256": "a021150bc02b1067ca484e59509893006913116dffdf5e982619b733f67d5833",
     "scripts": 1,
     "external": 0,
 }
 EXPECTED_BUILD_MOBILE = {
-    "bytes": 1_576_595,
-    "lines": 28_179,
-    "sha256": "bce7473b2cc3ee332da266076935d0ba0aa4be13a04b2c340c8f35a1f14913f6",
+    "bytes": 1_581_273,
+    "lines": 28_304,
+    "sha256": "29b28a30f944fd7a020cd3394f2b0ffcc228b4c08081aa56275b3f8c556e0683",
     "scripts": 1,
     "external": 0,
 }
@@ -2013,19 +2013,23 @@ MOBILE_REQUIRED_INPUT_API = (
     "isFallback", "isLocked", "isPending", "isPlaying", "isPrimaryHeld",
     "isRawMode", "isSecondaryHeld", "leaveGame", "onPrimaryCancel",
     "onPrimaryUp", "update", "wasSecondaryInterrupted", "interruptHolds",
+    "getLookSensitivity", "setLookSensitivity",
 )
 # docs/22 §6.2/§6.3: mobile shell control layer + build header markers.
 MOBILE_CONTROL_MARKERS = (
     "touch-controls", "joystick", "joystick-knob", "btn-work", "btn-use",
     "btn-pause", "rotate-screen", "btn-fullscreen-title", "btn-fullscreen-pause",
+    "look-sensitivity-slider", "debug-panel",
 )
 # docs/22 §6.3: touch copy for the controls / orientation prompt.
 MOBILE_COPY_MARKERS = (
     "WORK",
     "USE",
+    "PICK UP",
+    "PUT DOWN",
     "HOLD WORK TO POUR",
     "HOLD WORK TO UNWRAP",
-    "HOLD USE TO CARRY",
+    "HOLD PICK UP TO CARRY",
     "ROTATE YOUR PHONE",
 )
 # docs/22 §6.3/§10: touch-only means no keyboard / mouse / pointer-lock code.
@@ -3003,8 +3007,9 @@ def run_static_checks_v07_mobile(build_path: Path, transitional: bool = False) -
     if missing_copy:
         copy_errors.append("missing copy markers: " + ", ".join(missing_copy))
     mark("static.v078_mobile_copy", not copy_errors,
-         "mobile touch copy present (WORK / USE / HOLD WORK TO POUR / "
-         "HOLD WORK TO UNWRAP / HOLD USE TO CARRY / ROTATE YOUR PHONE + COPY.touch)",
+         "mobile touch copy present (WORK / USE / PICK UP / PUT DOWN / "
+         "HOLD WORK TO POUR / HOLD WORK TO UNWRAP / HOLD PICK UP TO CARRY / "
+         "ROTATE YOUR PHONE + COPY.touch)",
          "mobile copy mismatches: " + "; ".join(copy_errors))
 
     generated = _generated_portion(text)

@@ -860,9 +860,12 @@
   }
   body.is-mobile .touch-btn .touch-btn-label {
     display: block;
-    font-size: 11px;
-    letter-spacing: 0.16em;
-    line-height: 1;
+    max-width: 70px;
+    margin: 0 auto;
+    font-size: 9px;
+    letter-spacing: 0.1em;
+    line-height: 1.1;
+    overflow-wrap: break-word;
   }
   body.is-mobile .touch-btn .touch-btn-sub {
     display: block;
@@ -931,6 +934,37 @@
     color: var(--muted);
     font-size: 9px;
     letter-spacing: 0.1em;
+  }
+  body.is-mobile #look-sensitivity {
+    margin: 16px auto 4px;
+    width: min(280px, 72vw);
+    text-align: left;
+    pointer-events: auto;
+  }
+  body.is-mobile #look-sensitivity-label {
+    display: block;
+    color: var(--muted);
+    font-size: 9px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  body.is-mobile .look-sensitivity-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 8px;
+  }
+  body.is-mobile #look-sensitivity-slider {
+    flex: 1;
+    accent-color: #ffd76a;
+    height: 18px;
+  }
+  body.is-mobile #look-sensitivity-value {
+    min-width: 44px;
+    color: var(--gold);
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-align: right;
   }
   body.is-mobile #btn-fullscreen-pause,
   body.is-mobile #btn-fullscreen-title {
@@ -1180,6 +1214,13 @@
     <div class="pause-panel">
       <span class="pause-title" id="pause-title">PAUSED</span>
       <span class="pause-hint" id="pause-hint">TAP TO RESUME</span>
+      <div id="look-sensitivity">
+        <label id="look-sensitivity-label" for="look-sensitivity-slider">LOOK SENSITIVITY</label>
+        <div class="look-sensitivity-row">
+          <input id="look-sensitivity-slider" type="range" min="0.0012" max="0.008" step="0.0002" value="0.0036">
+          <output id="look-sensitivity-value">100%</output>
+        </div>
+      </div>
       <button id="btn-fullscreen-pause" type="button">FULLSCREEN</button>
     </div>
   </div>
