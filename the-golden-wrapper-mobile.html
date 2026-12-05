@@ -948,6 +948,67 @@
   }
   body.is-mobile #btn-fullscreen-pause { margin-top: 14px; }
   body.is-mobile #btn-fullscreen-title { border: 0; border-bottom: 1px solid rgba(255, 215, 106, 0.4); padding: 0 0 6px; }
+  body.is-mobile #btn-debug {
+    appearance: none;
+    -webkit-appearance: none;
+    border: 0;
+    border-bottom: 1px solid rgba(255, 215, 106, 0.4);
+    background: transparent;
+    color: var(--gold);
+    padding: 0 0 6px;
+    font-family: inherit;
+    font-size: 9px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+  body.is-mobile #debug-panel {
+    position: absolute;
+    z-index: 95;
+    top: calc(env(safe-area-inset-top, 0px) + 58px);
+    left: calc(env(safe-area-inset-left, 0px) + 10px);
+    width: min(54vw, 540px);
+    max-height: 46vh;
+    overflow: auto;
+    border: 1px solid rgba(255, 215, 106, 0.48);
+    background: rgba(5, 7, 10, 0.93);
+    color: #d9e6f2;
+    font: 9px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+    pointer-events: auto;
+    text-align: left;
+  }
+  #debug-panel[hidden] { display: none !important; }
+  #debug-panel .debug-head {
+    position: sticky;
+    top: 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 7px;
+    border-bottom: 1px solid rgba(255, 215, 106, 0.3);
+    background: rgba(9, 12, 18, 0.98);
+    color: var(--gold);
+    font-size: 9px;
+    letter-spacing: 0.14em;
+  }
+  #btn-debug-close {
+    appearance: none;
+    border: 1px solid rgba(255, 215, 106, 0.4);
+    background: transparent;
+    color: var(--gold);
+    width: 22px;
+    height: 22px;
+    line-height: 1;
+    font-size: 13px;
+    padding: 0;
+  }
+  #debug-body {
+    margin: 0;
+    padding: 6px 8px 8px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
 
   body.is-mobile #rotate-screen {
     display: none;
@@ -1056,6 +1117,7 @@
           <button id="btn-continue" class="menu-option" type="button" hidden>CONTINUE</button>
           <button id="btn-demo" class="menu-option" type="button">DEMO</button>
           <button id="btn-fullscreen-title" type="button">FULLSCREEN</button>
+          <button id="btn-debug" type="button">DEBUG LOG</button>
         </div>
         <div id="title-loading"></div>
       </div>
@@ -1136,6 +1198,11 @@
     </div>
   </div>
 
+  <div id="debug-panel" hidden>
+    <div class="debug-head"><span id="debug-heading">TOUCH DEBUG</span><button id="btn-debug-close" type="button" aria-label="CLOSE">×</button></div>
+    <pre id="debug-body"></pre>
+  </div>
+
   <div id="toast" role="status" aria-live="polite"></div>
 </div>
 
@@ -1177,7 +1244,7 @@ window.GW_MOBILE = true;
 window.GW = window.GW || {};
 GW.MOBILE = true;
 GW.TUNING = Object.freeze({"version":6,"challenge1Bars":15,"challenge1UnlockChallenge":2,"challenge2UnlockChallenge":3,"sugarRushMs":120000,"sugarActionMult":1.6,"sugarAutoMult":1.25,"challenge2Nodes":["t2-auto-pry","t2-auto-unwrap","t2-auto-export"],"nodes":[{"id":"t1-crowbar","column":"tools","cost":12,"requires":[],"unlockChallenge":1},{"id":"t1-tray","column":"tools","cost":12,"requires":[],"unlockChallenge":1},{"id":"t1-stack1","column":"tools","cost":18,"requires":[],"unlockChallenge":2},{"id":"t1-stack2","column":"tools","cost":45,"requires":["t1-stack1"],"unlockChallenge":2},{"id":"t1-stack3","column":"tools","cost":90,"requires":["t1-stack2"],"unlockChallenge":2},{"id":"t2-auto-pry","column":"machines","cost":30,"requires":[],"unlockChallenge":2},{"id":"t2-auto-unwrap","column":"machines","cost":50,"requires":["t2-auto-pry"],"unlockChallenge":2},{"id":"t2-auto-export","column":"machines","cost":76,"requires":["t2-auto-unwrap"],"unlockChallenge":2},{"id":"t2-double","column":"machines","cost":40,"requires":[],"unlockChallenge":2},{"id":"t2-free-taste","column":"machines","cost":60,"requires":[],"unlockChallenge":2},{"id":"t3-detector","column":"detectors","cost":80,"requires":[],"unlockChallenge":3}],"layout":{"room":{"width":15.0,"depth":10.0,"height":5.0},"table":{"length":7.4,"width":1.6,"topY":0.95,"legHeight":0.9,"center":{"x":0.4,"z":0.6},"boxSlots":[{"x":-2.65,"z":0.95},{"x":-1.6,"z":0.95},{"x":-0.55,"z":0.95},{"x":0.5,"z":0.95},{"x":1.55,"z":0.95}],"pileOffset":{"z":-0.5},"tray":{"x":3.35,"z":0.45,"capacity":72}},"conveyor":{"belt":{"minX":6.3,"maxX":7.5,"width":0.56,"topY":0.98},"pour":{"x":6.9,"z":0.6},"hatch":{"wall":"east","x":7.49,"y":1.45,"z":0.6,"width":1.2,"height":0.95}},"workTriangle":{"x":1.8,"z":-0.5},"detector":{"x":2.65,"z":0.15},"goldenSpot":{"x":2.0,"z":0.2},"player":{"eyeY":1.6,"speed":3.0,"radius":0.3,"boundsInset":0.35},"look":{"fov":70,"sensitivity":0.0022,"rawSensitivity":0.0055,"pitchLimitDeg":80,"lockGraceMs":400,"lockSettleQuietMs":140,"lockSettleCapMs":500,"startupLookBudgetMs":900,"startupLookBudgetRad":0.6,"noiseIdleMs":100,"noisePx":4,"spikePx":400,"fallbackYawRate":1.8,"fallbackPitchRate":1.2},"interact":{"range":2.6,"raycastEveryNFrames":2,"dragInset":0.06},"hand":{"baseCapacity":1,"stackBonuses":[1,3,5],"capacityMax":6},"stacks":{"maxFree":8,"capacity":60,"mergeRadius":0.4,"fixedSlots":5},"pile":{"origin":{"x":-5.505,"z":-3.0},"gap":0.01},"spawn":{"x":0.9,"z":-1.9,"yaw":3.141592653589793,"pitch":-0.06},"window":{"x":-4.2,"y":3.0,"width":4.4,"height":2.8},"door":{"x":4.8},"anchors":{"techBoard":{"x":1.6,"y":2.6,"z":4.995,"rotationY":3.141592653589793,"width":2.4,"height":1.6},"noticeBoard":{"x":6.4,"y":1.9,"z":-4.995,"rotationY":0,"width":1.3,"height":0.9}}},"crate":{"w":1.2,"h":0.82,"d":0.5},"chocolateBox":{"w":0.572,"h":0.35,"d":0.222,"lidH":0.028},"chocolate":{"w":0.18,"h":0.032,"d":0.095},"wrappedChocolate":{"w":0.182,"h":0.034,"d":0.097},"pile":{"crates":50,"boxesPerCrate":8,"chocolatesPerBox":60,"grid":[3,2,10],"heapLayers":[6,6,6,6,6,6,6,6,6,6],"tiers":[{"rows":[0,3],"cols":[0,5]},{"rows":[1,3],"cols":[0,4]},{"rows":[2,3],"cols":[0,3]},{"rows":[3,3],"cols":[0,2]}]},"timings":{"pryPanelMs":1200,"pryShakeMs":280,"prySettleMs":300,"pourMs":1400,"takeBoxMs":600,"placeBoxMs":600,"dropArcMs":180,"unwrapMs":640,"unwrapStaggerMs":55,"holdUnwrapMs":700,"holdPourMs":700,"trayPourMs":1400,"conveyorOpenMs":450,"conveyorRunMs":900,"conveyorCloseMs":350,"emptyBoxFadeMs":500,"autoStage1Ms":3000,"autoUnwrapMs":380,"autoExportMs":420,"autoFlyMs":300,"goldenRevealMs":380,"goldenViewMs":1500,"detectorCarryMs":240,"detectorStowMs":220,"openCrateSettleMs":320,"goldenSlowMs":700,"goldenSlowScale":0.35,"eatMs":500,"buyMs":375},"save":{"intervalMs":3000,"version":6},"render":{"pixelRatioCap":1.5,"lowFpsThreshold":30,"pixelRatioSteps":[1.5,1.25,1.0],"particleMultiplierLow":0.55},"demo":{"goldenAfterMs":6000,"state":{"version":6,"started":true,"foil":80,"manualUnwrapped":96,"chocolatesUnwrapped":96,"chocolatesExported":96,"cratesOpened":3,"cratesCleared":3,"nodes":["t1-crowbar","t1-tray","t1-stack1","t1-stack2","t1-stack3","t2-auto-pry","t2-auto-unwrap","t2-auto-export","t2-double","t2-free-taste","t3-detector"],"challenge":3,"elapsedMs":154000,"sugarRushMsLeft":0,"pile":[0,0,0,4,8,6,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,2,5,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8],"openCrates":[4,5],"hand":[],"table":[null,null,null,null,null],"stacks":[{"slot":1,"x":-1.6,"z":0.45,"seed":12345,"remaining":"00003ffffffffff","wrapped":true,"auto":false},{"slot":2,"x":-0.55,"z":0.45,"seed":67890,"remaining":"00000003fffffff","wrapped":true,"auto":false},{"slot":-1,"x":2.4,"z":0.45,"seed":24680,"remaining":"00000000000003f","wrapped":false,"auto":false}],"tray":{"x":3.35,"z":0.45,"chocolates":18},"pry":{},"golden":null,"automation":{"jobs":[],"reservations":[]}}},"sim":{"profiles":{"slow":{"name":"slow","actionIntervalMs":2000,"aimMs":550,"purchaseTripMs":2600},"normal":{"name":"normal","actionIntervalMs":1200,"aimMs":380,"purchaseTripMs":2200},"fast":{"name":"fast","actionIntervalMs":700,"aimMs":260,"purchaseTripMs":1900}},"pryNeeded":4,"pryShakeMs":280,"pryCrowbarNeeded":1,"holdUnwrapMs":700,"holdPourMs":700,"pourMs":1400,"unwrapMs":640,"unwrapStaggerMs":55,"trayUnlockCost":12,"trayPourMs":1400,"autoStage1Ms":3000,"autoUnwrapMs":380,"autoExportMs":420,"dropSettleMs":140,"pourSettleMs":1400,"runsPerProfile":1000,"seeds":[1,2,3]},"touch":{"joystickDeadzone":0.15,"lookSensitivity":0.0036,"lookZoneStart":0.4,"lookMaxStepPx":160}});
-GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, our school","event":"Winter Concert","theme":"Charlie and the Chocolate Factory","tickets":"Tickets: ask the concert committee"},"title":{"name":"THE GOLDEN WRAPPER","subtitle":"A Winter Concert Night Shift","hint":"Find the golden wrapper before the doors open.","play":"PLAY","continue":"CONTINUE","demo":"DEMO","controls":"Left stick walk · Swipe right to look · Tap WORK for quick actions; hold to pour or unwrap · Tap USE to pick up, put down or take a box · Hold USE and swipe to carry the tray to the iron window","continueHint":"Continue your shift","demoHint":"Late-shift demonstration","factsHeading":"YOU ARE INVITED","loading":"ENTERING THE FACTORY..."},"hud":{"foil":"FOIL","time":"TIME","challenge":"CHALLENGE {n}/3 · {name}","challengeProgress":"{n}/{total}","automationsProgress":"{n}/3 AUTOMATIONS","sugarRush":"SUGAR RUSH {time}","demoBadge":"DEMO","hand":"IN HAND {n}/{max}","tray":"TRAY {n}/{max}","autoRunning":"AUTO · RUNNING","autoPaused":"AUTO · PAUSED","autoIdle":"AUTO · IDLE"},"prompt":{"pryPanel":"PRY THE PANEL","pryMore":"PRY THE PANEL · {n} MORE","pryOpen":"PRY OPEN","takeBox":"TAKE CHOCOLATE BOX","handFull":"HAND FULL","placeBox":"PLACE BOX ON THE TABLE","tableFull":"TABLE FULL","holdPour":"HOLD WORK TO POUR","pourBox":"POUR THE CHOCOLATES","boxPouring":"POURING","takeTableBox":"TAKE THE BOX BACK","pickChocolate":"PICK UP CHOCOLATE","pickChocolateStack":"PICK UP {n} CHOCOLATES","placeChocolate":"PUT DOWN CHOCOLATES","placeOnTable":"DROP THE CHOCOLATES ON THE TABLE","holdUnwrap":"HOLD WORK TO UNWRAP","unwrapBatch":"UNWRAPPING","unwrapFirst":"UNWRAP FIRST","trayOnlyBare":"ONLY UNWRAPPED CHOCOLATES","stateMismatch":"FINISH THIS STACK FIRST","stackFull":"STACK FULL","dragTray":"HOLD USE TO CARRY","carryTray":"CARRYING THE TRAY","placeTray":"DROP THE TRAY BACK ON THE TABLE","pourTray":"RELEASE USE ON THE WINDOW","depositChocolate":"SEND TO THE WINDOW","windowRunning":"WINDOW RUNNING","trayFull":"TRAY FULL · SEND TO THE WINDOW","trayLocked":"TRAY LOCKED","trayEmpty":"TRAY EMPTY","eat":"EAT (+SUGAR RUSH)","eatFree":"EAT (+0.5 FOIL)","eatBlocked":"SUGAR RUSH ACTIVE","putDetectorDown":"PUT THE DETECTOR DOWN","detectorHandsFull":"HANDS FULL · PUT IT DOWN FIRST","autoTray":"TO THE TRAY","claim":"CLAIM THE GOLDEN WRAPPER","goldenClose":"THE GOLDEN WRAPPER IS CLOSE","goldenSearch":"SEARCH THE PILE FOR THE GOLDEN WRAPPER","goldenClear":"BUY THE FOIL DETECTOR · OR CLEAR ALL 50 CRATES","goldenAim":"AIM AT THE FOIL DETECTOR","goldenRevealed":"CLAIM THE GOLDEN WRAPPER","goldenFound":"THE GOLDEN WRAPPER","tooFar":"TOO FAR","blocked":"NOT REACHABLE","pileEmpty":"EMPTY PILE","crateEmpty":"EMPTY","buy":"BUY · {cost} FOIL","buyNode":"BUY {name} · {cost} FOIL","cantAfford":"NOT ENOUGH FOIL","requires":"REQUIRES {name}","lockedChallengeOne":"COMPLETE FIRST SHIFT","lockedChallengeTwo":"COMPLETE AUTOMATE THE LINE","owned":"INSTALLED"},"detector":{"hint":"DETECTOR · {arrow} · {range}","searching":"DETECTOR · SEARCHING","noSignal":"DETECTOR · NO SIGNAL","near":"NEAR","far":"FAR","installed":"FOIL DETECTOR INSTALLED","carry":"DETECTOR IN HAND","stow":"DETECTOR BACK ON THE TABLE"},"auto":{"paused":"AUTOMATION PAUSED","running":"AUTOMATION RUNNING","reasons":{"noNodes":"NO AUTOMATION INSTALLED","tableFull":"NO FREE TABLE SLOT","noCrate":"NO CRATE TO OPEN","noBox":"NO BOX TO UNWRAP","outputFull":"OUTPUT FULL","golden":"GOLDEN WRAPPER IN THE LINE","stockEmpty":"THE PILE IS EMPTY","ended":"SHIFT OVER"}},"challenge":{"1":"First Shift","2":"Automate the Line","3":"The Golden Wrapper","1.done":"CHALLENGE 1/3 COMPLETE — upgrades unlocked.","2.done":"CHALLENGE 2/3 COMPLETE — the line runs itself.","3.done":"CHALLENGE 3/3 COMPLETE — you found it.","locked":"LOCKED","automations":"{n}/3 AUTOMATIONS"},"board":{"heading":"FACTORY SCHEMATIC","tools":"TOOLS","automation":"AUTOMATION","detector":"DETECTOR","locked":"LOCKED","requires":"REQUIRES {name}","installed":"INSTALLED","buy":"BUY · {cost} FOIL","notEnough":"NOT ENOUGH FOIL","completeChallengeOne":"COMPLETE FIRST SHIFT","completeChallengeTwo":"COMPLETE AUTOMATE THE LINE","hint":"AIM AND TAP WORK TO INSTALL"},"notice":{"heading":"NOTICE","subheading":"WINTER CONCERT","lockedLine":"—","revealed":"NOW SHOWING"},"nodes":{"t1-crowbar":{"label":"Crowbar","blurb":"Open a crate panel in one pry."},"t1-tray":{"label":"Recycle Tray","blurb":"Install the tray. Unwrapped chocolates drop onto it."},"t1-stack1":{"label":"Stack I","blurb":"Carry 2 chocolates or boxes."},"t1-stack2":{"label":"Stack II","blurb":"Carry 4 chocolates or boxes."},"t1-stack3":{"label":"Stack III","blurb":"Carry 6 chocolates or boxes."},"t2-auto-pry":{"label":"Haunted Hands","blurb":"A floating hand opens exposed crates and carries a box to the table."},"t2-auto-unwrap":{"label":"Whisper Peel","blurb":"The line unwraps each chocolate. Every unwrap grants +1 FOIL."},"t2-auto-export":{"label":"Night Chute","blurb":"Bare chocolates drift to the window. Every delivery grants +1 FOIL."},"t2-double":{"label":"Double Wrapper","blurb":"Manual unwraps grant +2 FOIL instead of +1."},"t2-free-taste":{"label":"Free Taste","blurb":"Eat at any time. Sugar Rush refreshes and grants +0.5 FOIL."},"t3-detector":{"label":"Foil Detector","blurb":"A brass detector on the table points towards the golden wrapper."}},"end":{"title":"YOU FOUND THE GOLDEN WRAPPER","subtitle":"The last wrapper of the night shift.","time":"Time","chocolates":"Chocolates","crates":"Crates","invite":"YOU ARE INVITED","creditsHeading":"CREDITS","playAgain":"PLAY AGAIN","factDateLabel":"Date","factVenueLabel":"Venue","factEventLabel":"Event","factThemeLabel":"Theme","factTicketsLabel":"Tickets"},"credits":{"design":"Design: Chace","aiTools":"AI tools: DeepSeek Harness (deepseek-flash model), 2026","engine":"3D engine: three.js r158 (MIT licence), bundled inline","art":"Art: primitives and procedural Canvas textures only.","noCopyright":"No characters, logos or artwork from the book or films were used.","fonts":"Fonts: system fonts.","mitHeading":"three.js MIT licence","mitText":"The MIT License\n\nCopyright © 2010-2023 three.js authors\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE."},"errors":{"webgl":"This browser cannot start the factory. Please use a current mobile browser with hardware acceleration enabled.","storage":"Progress cannot be saved in this browser.","pointerLock":"Touch controls are unavailable in this browser.","clickToLook":"","fallbackHint":""},"diag":{"title":"TOUCH DIAGNOSTICS","hint":"Tap, hold and swipe, then pause. This log stays on screen.","target":"INPUT TARGET","raw":"TOUCH MODE","requests":"REQUESTS","losses":"PAUSES","spikes":"FILTERED","moves":"LOOK MOVES","deltas":"LAST DELTAS","focus":"FOCUS","visibility":"VISIBILITY","error":"LAST ERROR","cursor":"TOUCH ONLY","latency":"TAP TO ACTION","dispatch":"DISPATCH FRAME","waiting":"PLAY THE GAME TO START RECORDING"},"misc":{"yes":"YES","no":"NO","notEnough":"NOT ENOUGH FOIL","requires":"REQUIRES {name}","locked":"LOCKED","installed":"INSTALLED","close":"CLOSE","demoReady":"LATE SHIFT — DEMO"},"touch":{"work":"WORK","use":"USE","hold":"HOLD","pause":"PAUSE","paused":"PAUSED","resume":"TAP TO RESUME","fullscreen":"FULLSCREEN","exitFullscreen":"EXIT FULLSCREEN","rotateTitle":"ROTATE YOUR PHONE","rotateBody":"This game is played in landscape.","workSub":"HOLD","useSub":"HOLD"}});
+GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, our school","event":"Winter Concert","theme":"Charlie and the Chocolate Factory","tickets":"Tickets: ask the concert committee"},"title":{"name":"THE GOLDEN WRAPPER","subtitle":"A Winter Concert Night Shift","hint":"Find the golden wrapper before the doors open.","play":"PLAY","continue":"CONTINUE","demo":"DEMO","controls":"Left stick walk · Swipe right to look · Tap WORK for quick actions; hold to pour or unwrap · Tap USE to pick up, put down or take a box · Hold USE and swipe to carry the tray to the iron window","continueHint":"Continue your shift","demoHint":"Late-shift demonstration","factsHeading":"YOU ARE INVITED","loading":"ENTERING THE FACTORY..."},"hud":{"foil":"FOIL","time":"TIME","challenge":"CHALLENGE {n}/3 · {name}","challengeProgress":"{n}/{total}","automationsProgress":"{n}/3 AUTOMATIONS","sugarRush":"SUGAR RUSH {time}","demoBadge":"DEMO","hand":"IN HAND {n}/{max}","tray":"TRAY {n}/{max}","autoRunning":"AUTO · RUNNING","autoPaused":"AUTO · PAUSED","autoIdle":"AUTO · IDLE"},"prompt":{"pryPanel":"PRY THE PANEL","pryMore":"PRY THE PANEL · {n} MORE","pryOpen":"PRY OPEN","takeBox":"TAKE CHOCOLATE BOX","handFull":"HAND FULL","placeBox":"PLACE BOX ON THE TABLE","tableFull":"TABLE FULL","holdPour":"HOLD WORK TO POUR","pourBox":"POUR THE CHOCOLATES","boxPouring":"POURING","takeTableBox":"TAKE THE BOX BACK","pickChocolate":"PICK UP CHOCOLATE","pickChocolateStack":"PICK UP {n} CHOCOLATES","placeChocolate":"PUT DOWN CHOCOLATES","placeOnTable":"DROP THE CHOCOLATES ON THE TABLE","holdUnwrap":"HOLD WORK TO UNWRAP","unwrapBatch":"UNWRAPPING","unwrapFirst":"UNWRAP FIRST","trayOnlyBare":"ONLY UNWRAPPED CHOCOLATES","stateMismatch":"FINISH THIS STACK FIRST","stackFull":"STACK FULL","dragTray":"HOLD USE TO CARRY","carryTray":"CARRYING THE TRAY","placeTray":"DROP THE TRAY BACK ON THE TABLE","pourTray":"RELEASE USE ON THE WINDOW","depositChocolate":"SEND TO THE WINDOW","windowRunning":"WINDOW RUNNING","trayFull":"TRAY FULL · SEND TO THE WINDOW","trayLocked":"TRAY LOCKED","trayEmpty":"TRAY EMPTY","eat":"EAT (+SUGAR RUSH)","eatFree":"EAT (+0.5 FOIL)","eatBlocked":"SUGAR RUSH ACTIVE","putDetectorDown":"PUT THE DETECTOR DOWN","detectorHandsFull":"HANDS FULL · PUT IT DOWN FIRST","autoTray":"TO THE TRAY","claim":"CLAIM THE GOLDEN WRAPPER","goldenClose":"THE GOLDEN WRAPPER IS CLOSE","goldenSearch":"SEARCH THE PILE FOR THE GOLDEN WRAPPER","goldenClear":"BUY THE FOIL DETECTOR · OR CLEAR ALL 50 CRATES","goldenAim":"AIM AT THE FOIL DETECTOR","goldenRevealed":"CLAIM THE GOLDEN WRAPPER","goldenFound":"THE GOLDEN WRAPPER","tooFar":"TOO FAR","blocked":"NOT REACHABLE","pileEmpty":"EMPTY PILE","crateEmpty":"EMPTY","buy":"BUY · {cost} FOIL","buyNode":"BUY {name} · {cost} FOIL","cantAfford":"NOT ENOUGH FOIL","requires":"REQUIRES {name}","lockedChallengeOne":"COMPLETE FIRST SHIFT","lockedChallengeTwo":"COMPLETE AUTOMATE THE LINE","owned":"INSTALLED"},"detector":{"hint":"DETECTOR · {arrow} · {range}","searching":"DETECTOR · SEARCHING","noSignal":"DETECTOR · NO SIGNAL","near":"NEAR","far":"FAR","installed":"FOIL DETECTOR INSTALLED","carry":"DETECTOR IN HAND","stow":"DETECTOR BACK ON THE TABLE"},"auto":{"paused":"AUTOMATION PAUSED","running":"AUTOMATION RUNNING","reasons":{"noNodes":"NO AUTOMATION INSTALLED","tableFull":"NO FREE TABLE SLOT","noCrate":"NO CRATE TO OPEN","noBox":"NO BOX TO UNWRAP","outputFull":"OUTPUT FULL","golden":"GOLDEN WRAPPER IN THE LINE","stockEmpty":"THE PILE IS EMPTY","ended":"SHIFT OVER"}},"challenge":{"1":"First Shift","2":"Automate the Line","3":"The Golden Wrapper","1.done":"CHALLENGE 1/3 COMPLETE — upgrades unlocked.","2.done":"CHALLENGE 2/3 COMPLETE — the line runs itself.","3.done":"CHALLENGE 3/3 COMPLETE — you found it.","locked":"LOCKED","automations":"{n}/3 AUTOMATIONS"},"board":{"heading":"FACTORY SCHEMATIC","tools":"TOOLS","automation":"AUTOMATION","detector":"DETECTOR","locked":"LOCKED","requires":"REQUIRES {name}","installed":"INSTALLED","buy":"BUY · {cost} FOIL","notEnough":"NOT ENOUGH FOIL","completeChallengeOne":"COMPLETE FIRST SHIFT","completeChallengeTwo":"COMPLETE AUTOMATE THE LINE","hint":"AIM AND TAP WORK TO INSTALL"},"notice":{"heading":"NOTICE","subheading":"WINTER CONCERT","lockedLine":"—","revealed":"NOW SHOWING"},"nodes":{"t1-crowbar":{"label":"Crowbar","blurb":"Open a crate panel in one pry."},"t1-tray":{"label":"Recycle Tray","blurb":"Install the tray. Unwrapped chocolates drop onto it."},"t1-stack1":{"label":"Stack I","blurb":"Carry 2 chocolates or boxes."},"t1-stack2":{"label":"Stack II","blurb":"Carry 4 chocolates or boxes."},"t1-stack3":{"label":"Stack III","blurb":"Carry 6 chocolates or boxes."},"t2-auto-pry":{"label":"Haunted Hands","blurb":"A floating hand opens exposed crates and carries a box to the table."},"t2-auto-unwrap":{"label":"Whisper Peel","blurb":"The line unwraps each chocolate. Every unwrap grants +1 FOIL."},"t2-auto-export":{"label":"Night Chute","blurb":"Bare chocolates drift to the window. Every delivery grants +1 FOIL."},"t2-double":{"label":"Double Wrapper","blurb":"Manual unwraps grant +2 FOIL instead of +1."},"t2-free-taste":{"label":"Free Taste","blurb":"Eat at any time. Sugar Rush refreshes and grants +0.5 FOIL."},"t3-detector":{"label":"Foil Detector","blurb":"A brass detector on the table points towards the golden wrapper."}},"end":{"title":"YOU FOUND THE GOLDEN WRAPPER","subtitle":"The last wrapper of the night shift.","time":"Time","chocolates":"Chocolates","crates":"Crates","invite":"YOU ARE INVITED","creditsHeading":"CREDITS","playAgain":"PLAY AGAIN","factDateLabel":"Date","factVenueLabel":"Venue","factEventLabel":"Event","factThemeLabel":"Theme","factTicketsLabel":"Tickets"},"credits":{"design":"Design: Chace","aiTools":"AI tools: DeepSeek Harness (deepseek-flash model), 2026","engine":"3D engine: three.js r158 (MIT licence), bundled inline","art":"Art: primitives and procedural Canvas textures only.","noCopyright":"No characters, logos or artwork from the book or films were used.","fonts":"Fonts: system fonts.","mitHeading":"three.js MIT licence","mitText":"The MIT License\n\nCopyright © 2010-2023 three.js authors\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE."},"errors":{"webgl":"This browser cannot start the factory. Please use a current mobile browser with hardware acceleration enabled.","storage":"Progress cannot be saved in this browser.","pointerLock":"Touch controls are unavailable in this browser.","clickToLook":"","fallbackHint":""},"diag":{"title":"TOUCH DIAGNOSTICS","hint":"Tap, hold and swipe, then pause. This log stays on screen.","target":"INPUT TARGET","raw":"TOUCH MODE","requests":"REQUESTS","losses":"PAUSES","spikes":"FILTERED","moves":"LOOK MOVES","deltas":"LAST DELTAS","focus":"FOCUS","visibility":"VISIBILITY","error":"LAST ERROR","cursor":"TOUCH ONLY","latency":"TAP TO ACTION","dispatch":"DISPATCH FRAME","waiting":"PLAY THE GAME TO START RECORDING"},"misc":{"yes":"YES","no":"NO","notEnough":"NOT ENOUGH FOIL","requires":"REQUIRES {name}","locked":"LOCKED","installed":"INSTALLED","close":"CLOSE","demoReady":"LATE SHIFT — DEMO"},"touch":{"work":"WORK","use":"USE","hold":"HOLD","pause":"PAUSE","paused":"PAUSED","resume":"TAP TO RESUME","fullscreen":"FULLSCREEN","exitFullscreen":"EXIT FULLSCREEN","rotateTitle":"ROTATE YOUR PHONE","rotateBody":"This game is played in landscape.","debug":"DEBUG LOG","debugHeading":"TOUCH DEBUG","debugClose":"CLOSE","workSub":"HOLD","useSub":"HOLD"}});
 
 /* ---- src/core/state.js ---- */
 
@@ -26151,6 +26218,23 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     return Math.max(min, Math.min(max, value));
   }
 
+  function debugInput(topic, data) {
+    try {
+      if (GW.debug && typeof GW.debug.log === "function") GW.debug.log(topic, data);
+    } catch (error) {
+
+    }
+  }
+
+  function eventTargetLabel(event) {
+    const target = event && event.target;
+    if (!target) return "";
+    const tag = String(target.tagName || target.nodeName || "").toLowerCase();
+    const id = target.id ? "#" + target.id : "";
+    const cls = target.className && typeof target.className === "string" ? "." + target.className.split(/\s+/)[0] : "";
+    return tag + id + cls;
+  }
+
 
 
 
@@ -26577,6 +26661,13 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   function onJoystickDown(event) {
+    debugInput("pointer.joystick", {
+      target: eventTargetLabel(event),
+      pointerType: event && event.pointerType,
+      x: pointerX(event),
+      y: pointerY(event),
+      playing,
+    });
     if (!isTouchPointer(event) || !playing) return;
     const pointerId = pointerIdOf(event);
     if (pointerId < 0 || joystickPointerId !== null) return;
@@ -26625,6 +26716,13 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
 
   function onCanvasDown(event) {
+    debugInput("pointer.canvas", {
+      target: eventTargetLabel(event),
+      pointerType: event && event.pointerType,
+      x: pointerX(event),
+      y: pointerY(event),
+      playing,
+    });
     if (!isTouchPointer(event) || !playing) return;
     const pointerId = pointerIdOf(event);
     if (pointerId < 0) return;
@@ -26684,6 +26782,14 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
 
   function onWorkDown(event) {
+    debugInput("pointer.work", {
+      target: eventTargetLabel(event),
+      pointerType: event && event.pointerType,
+      playing,
+      primaryHeld,
+      x: pointerX(event),
+      y: pointerY(event),
+    });
     if (!isTouchPointer(event) || !playing) return;
     const pointerId = pointerIdOf(event);
     if (pointerId < 0 || primaryPointerId !== null || primaryHeld) return;
@@ -26719,6 +26825,14 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   }
 
   function onUseDown(event) {
+    debugInput("pointer.use", {
+      target: eventTargetLabel(event),
+      pointerType: event && event.pointerType,
+      playing,
+      secondaryHeld,
+      x: pointerX(event),
+      y: pointerY(event),
+    });
     if (!isTouchPointer(event) || !playing) return;
     const pointerId = pointerIdOf(event);
     if (pointerId < 0 || secondaryPointerId !== null || secondaryHeld) return;
@@ -26763,6 +26877,13 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
 
   function onPauseDown(event) {
+    debugInput("pointer.pause", {
+      target: eventTargetLabel(event),
+      pointerType: event && event.pointerType,
+      playing,
+      x: pointerX(event),
+      y: pointerY(event),
+    });
     if (!isTouchPointer(event) || !playing) return;
     preventDefault(event);
     counters.pointerDownCount += 1;
@@ -26777,7 +26898,24 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
 
   function onDocumentPointerDown(event) {
-    if (!isTouchPointer(event) || !playing) return;
+    if (!isTouchPointer(event)) {
+      debugInput("doc.pointerdown.ignored", { pointerType: event && event.pointerType, target: eventTargetLabel(event) });
+      return;
+    }
+    debugInput("doc.pointerdown", {
+      target: eventTargetLabel(event),
+      pointerType: event && event.pointerType,
+      x: pointerX(event),
+      y: pointerY(event),
+      defaultPrevented: !!(event && event.defaultPrevented),
+      playing,
+      pausedClass: !!(document.body && document.body.classList.contains("is-paused")),
+      pauseOverlay: overlayVisible("pause-screen"),
+      titleOverlay: overlayVisible("title-screen"),
+      endOverlay: overlayVisible("end-screen"),
+      control: controlAt(pointerX(event), pointerY(event)),
+    });
+    if (!playing) return;
     if (event.defaultPrevented) return;
     if (document.body && document.body.classList.contains("is-paused")) return;
     if (overlayVisible("pause-screen") || overlayVisible("title-screen") || overlayVisible("end-screen")) return;
@@ -26820,6 +26958,11 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     if (pointerId < 0) return;
     if (cancelled) counters.pointerCancelCount += 1;
     else counters.pointerUpCount += 1;
+    debugInput(cancelled ? "pointer.cancel" : "pointer.up", {
+      pointerId,
+      role: activePointers[pointerId] || "",
+      target: eventTargetLabel(event),
+    });
     delete activePointers[pointerId];
     if (pointerId === joystickPointerId) {
       endJoystick(cancelled);
@@ -26926,6 +27069,16 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     updateFullscreenLabels();
     recenterJoystick();
     note("init");
+    debugInput("input.init", {
+      canvas: !!canvas,
+      joystick: !!joystick,
+      work: !!btnWork,
+      use: !!btnUse,
+      pause: !!btnPause,
+      pointerEvents: typeof window.PointerEvent,
+      touchEvents: "ontouchstart" in window,
+      viewport: [window.innerWidth, window.innerHeight],
+    });
   };
 
   GW.input.enterGame = function enterGame(target) {
@@ -26935,6 +27088,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     clearInputState();
     clearWorkRing();
     note("enter");
+    debugInput("input.enterGame", { viewport: [window.innerWidth, window.innerHeight] });
   };
 
   GW.input.leaveGame = function leaveGame() {
@@ -26942,6 +27096,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     clearInputState();
     clearWorkRing();
     note("leave");
+    debugInput("input.leaveGame", {});
   };
 
   GW.input.update = function update(dtSeconds) {
@@ -27067,6 +27222,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   GW.input.interruptHolds = function interruptHolds() {
     counters.interruptCount += 1;
     note("interrupt");
+    debugInput("input.interruptHolds", { primaryHeld, secondaryHeld });
     if (secondaryHeld) {
       secondaryHeld = false;
       secondaryPointerId = null;
@@ -27312,6 +27468,10 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
       setText("rotate-body", touch.rotateBody);
       setText("btn-fullscreen-title", touch.fullscreen);
       setText("btn-fullscreen-pause", touch.fullscreen);
+      setText("btn-debug", touch.debug);
+      setText("debug-heading", touch.debugHeading);
+      const debugClose = $("btn-debug-close");
+      if (debugClose) debugClose.setAttribute("aria-label", touch.debugClose || "CLOSE");
       const pauseButton = $("btn-pause");
       if (pauseButton) pauseButton.setAttribute("aria-label", touch.pause || "PAUSE");
     }
@@ -27362,6 +27522,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     document.body.classList.remove("is-locked");
     document.body.classList.add("is-paused");
     paused = true;
+    debugLog("boot", { stage: "pause", viewport: [window.innerWidth, window.innerHeight], visual: window.visualViewport ? [Math.round(window.visualViewport.width), Math.round(window.visualViewport.height)] : null });
     const screen = $("pause-screen");
     if (screen) screen.hidden = false;
   }
@@ -27369,6 +27530,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   function resumeGame() {
     if (!playing || ended) return;
     paused = false;
+    debugLog("boot", { stage: "resume" });
     document.body.classList.remove("is-paused");
     const screen = $("pause-screen");
     if (screen) screen.hidden = true;
@@ -27384,7 +27546,89 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     if (!MOBILE) return;
     const portrait = mobilePortrait();
     document.body.classList.toggle("is-portrait", portrait);
-    if (portrait) pauseGame();
+    if (portrait) {
+      debugLog("boot", { stage: "portrait-pause", viewport: [window.innerWidth, window.innerHeight] });
+      pauseGame();
+    }
+  }
+
+
+
+
+
+
+
+  let debugEnabled = false;
+  const debugLines = [];
+  const DEBUG_LINE_CAP = 220;
+  let debugLastHeartbeat = 0;
+
+  function debugLog(topic, data) {
+    if (!debugEnabled) return;
+    const now = typeof performance !== "undefined" ? performance.now() / 1000 : 0;
+    let detail = "";
+    if (data !== undefined) {
+      try {
+        detail = typeof data === "string" ? data : JSON.stringify(data);
+      } catch (error) {
+        detail = String(data);
+      }
+    }
+    const line = (now.toFixed(2) + " " + topic + (detail ? " " + detail : "")).slice(0, 600);
+    debugLines.push(line);
+    if (debugLines.length > DEBUG_LINE_CAP) debugLines.splice(0, debugLines.length - DEBUG_LINE_CAP);
+    const body = $("debug-body");
+    if (body) body.textContent = debugLines.join("\n");
+    const panel = $("debug-panel");
+    if (panel) panel.scrollTop = panel.scrollHeight;
+  }
+
+  function setDebugEnabled(enabled) {
+    debugEnabled = !!enabled;
+    const panel = $("debug-panel");
+    if (panel) panel.hidden = !debugEnabled;
+    if (debugEnabled) {
+      debugLines.length = 0;
+      debugLog("debug", {
+        on: true,
+        mobile: MOBILE,
+        userAgent: navigator.userAgent,
+        viewport: [window.innerWidth, window.innerHeight],
+        visualViewport: window.visualViewport
+          ? [Math.round(window.visualViewport.width), Math.round(window.visualViewport.height)]
+          : null,
+        dpr: window.devicePixelRatio,
+        pointerEvents: typeof window.PointerEvent,
+        touchEvents: "ontouchstart" in window,
+      });
+    }
+  }
+
+  function installDebug() {
+    const panel = $("debug-panel");
+    if (!panel) return;
+    const button = $("btn-debug");
+    if (button) button.addEventListener("click", () => setDebugEnabled(!debugEnabled));
+    const close = $("btn-debug-close");
+    if (close) close.addEventListener("click", () => setDebugEnabled(false));
+    window.addEventListener("error", (event) => {
+      debugLog("ERROR", {
+        message: event && event.message,
+        source: event && event.filename,
+        line: event && event.lineno,
+        col: event && event.colno,
+        stack: event && event.error && event.error.stack,
+      });
+    });
+    window.addEventListener("unhandledrejection", (event) => {
+      const reason = event && event.reason;
+      debugLog("REJECTION", {
+        message: reason && reason.message ? reason.message : String(reason),
+        stack: reason && reason.stack,
+      });
+    });
+    GW.debug = { log: debugLog, isEnabled: () => debugEnabled };
+    if (/(?:\?|&)(debug|touchdiag)=1(?:&|$)/.test(location.search)) setDebugEnabled(true);
   }
 
   function magic() {
@@ -27404,6 +27648,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     playing = true;
     paused = false;
     ended = false;
+    debugLog("boot", { stage: "start", mode, mobile: MOBILE, viewport: [window.innerWidth, window.innerHeight] });
     saveAccumulator = 0;
     animScaleUntil = 0;
     lastAutoPauseReason = "";
@@ -27525,6 +27770,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     ended = true;
     playing = false;
     paused = false;
+    debugLog("boot", { stage: "end" });
     animScaleUntil = 0;
     stopGoldenView();
     if (GW.interaction && typeof GW.interaction.onPause === "function") {
@@ -27761,6 +28007,36 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
         fpsTime = 0;
       }
     }
+
+    if (debugEnabled && now - debugLastHeartbeat > 1000) {
+      debugLastHeartbeat = now;
+      let diag = null;
+      try { diag = GW.input && GW.input.getDiag ? GW.input.getDiag() : null; } catch (error) { diag = null; }
+      const counters = diag && diag.counters ? diag.counters : {};
+      const info = renderer && renderer.info && renderer.info.render ? renderer.info.render : {};
+      debugLog("loop", {
+        playing,
+        paused,
+        ended,
+        state: !!state,
+        draws: info.calls,
+        tris: info.triangles,
+        dpr: renderer ? renderer.getPixelRatio() : null,
+        viewport: [window.innerWidth, window.innerHeight],
+        visual: window.visualViewport
+          ? [Math.round(window.visualViewport.width), Math.round(window.visualViewport.height)]
+          : null,
+        pointer: {
+          down: counters.pointerDownCount,
+          primary: counters.primaryDownCount,
+          secondary: counters.secondaryDownCount,
+          pause: counters.pauseCount,
+          interrupt: counters.interruptCount,
+          workProgress: counters.holdProgressWrites,
+        },
+        hold: diag ? diag.holdProgress : null,
+      });
+    }
   }
 
   function init() {
@@ -27806,6 +28082,8 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     if (GW.world.fx) GW.world.fx.init(GW.world.scene);
     GW.hud.init();
     GW.hud.setVisible(false);
+    installDebug();
+    debugLog("boot", { stage: "init", mobile: MOBILE, webgl: !!renderer });
 
     GW.input.init({
       canvas,
