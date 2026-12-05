@@ -49,6 +49,9 @@
     "exitFullscreen": "EXIT FULLSCREEN",
     "rotateTitle": "ROTATE YOUR PHONE",
     "rotateBody": "This game is played in landscape.",
+    "debug": "DEBUG LOG",
+    "debugHeading": "TOUCH DEBUG",
+    "debugClose": "CLOSE",
     "workSub": "HOLD",
     "useSub": "HOLD"
   }

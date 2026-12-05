@@ -32,6 +32,23 @@
     return Math.max(min, Math.min(max, value));
   }
 
+  function debugInput(topic, data) {
+    try {
+      if (GW.debug && typeof GW.debug.log === "function") GW.debug.log(topic, data);
+    } catch (error) {
+      /* debug output must never affect input */
+    }
+  }
+
+  function eventTargetLabel(event) {
+    const target = event && event.target;
+    if (!target) return "";
+    const tag = String(target.tagName || target.nodeName || "").toLowerCase();
+    const id = target.id ? "#" + target.id : "";
+    const cls = target.className && typeof target.className === "string" ? "." + target.className.split(/\s+/)[0] : "";
+    return tag + id + cls;
+  }
+
   // Frozen touch values live in TUNING.touch (merged from tuning-mobile.json in
   // the mobile build).  The fallbacks are docs/22 §3.3 defaults so this module
   // stays correct while the build integration is still landing.
@@ -458,6 +475,13 @@
   }
 
   function onJoystickDown(event) {
+    debugInput("pointer.joystick", {
+      target: eventTargetLabel(event),
+      pointerType: event && event.pointerType,
+      x: pointerX(event),
+      y: pointerY(event),
+      playing,
+    });
     if (!isTouchPointer(event) || !playing) return;
     const pointerId = pointerIdOf(event);
     if (pointerId < 0 || joystickPointerId !== null) return;
@@ -506,6 +530,13 @@
   // ---------------------------------------------------------------------------
 
   function onCanvasDown(event) {
+    debugInput("pointer.canvas", {
+      target: eventTargetLabel(event),
+      pointerType: event && event.pointerType,
+      x: pointerX(event),
+      y: pointerY(event),
+      playing,
+    });
     if (!isTouchPointer(event) || !playing) return;
     const pointerId = pointerIdOf(event);
     if (pointerId < 0) return;
@@ -565,6 +596,14 @@
   // ---------------------------------------------------------------------------
 
   function onWorkDown(event) {
+    debugInput("pointer.work", {
+      target: eventTargetLabel(event),
+      pointerType: event && event.pointerType,
+      playing,
+      primaryHeld,
+      x: pointerX(event),
+      y: pointerY(event),
+    });
     if (!isTouchPointer(event) || !playing) return;
     const pointerId = pointerIdOf(event);
     if (pointerId < 0 || primaryPointerId !== null || primaryHeld) return;
@@ -600,6 +639,14 @@
   }
 
   function onUseDown(event) {
+    debugInput("pointer.use", {
+      target: eventTargetLabel(event),
+      pointerType: event && event.pointerType,
+      playing,
+      secondaryHeld,
+      x: pointerX(event),
+      y: pointerY(event),
+    });
     if (!isTouchPointer(event) || !playing) return;
     const pointerId = pointerIdOf(event);
     if (pointerId < 0 || secondaryPointerId !== null || secondaryHeld) return;
@@ -644,6 +691,13 @@
   // ---------------------------------------------------------------------------
 
   function onPauseDown(event) {
+    debugInput("pointer.pause", {
+      target: eventTargetLabel(event),
+      pointerType: event && event.pointerType,
+      playing,
+      x: pointerX(event),
+      y: pointerY(event),
+    });
     if (!isTouchPointer(event) || !playing) return;
     preventDefault(event);
     counters.pointerDownCount += 1;
@@ -658,7 +712,24 @@
    * USE, the joystick and PAUSE still work.  A handled direct event has
    * preventDefault() set, so it is never dispatched twice. */
   function onDocumentPointerDown(event) {
-    if (!isTouchPointer(event) || !playing) return;
+    if (!isTouchPointer(event)) {
+      debugInput("doc.pointerdown.ignored", { pointerType: event && event.pointerType, target: eventTargetLabel(event) });
+      return;
+    }
+    debugInput("doc.pointerdown", {
+      target: eventTargetLabel(event),
+      pointerType: event && event.pointerType,
+      x: pointerX(event),
+      y: pointerY(event),
+      defaultPrevented: !!(event && event.defaultPrevented),
+      playing,
+      pausedClass: !!(document.body && document.body.classList.contains("is-paused")),
+      pauseOverlay: overlayVisible("pause-screen"),
+      titleOverlay: overlayVisible("title-screen"),
+      endOverlay: overlayVisible("end-screen"),
+      control: controlAt(pointerX(event), pointerY(event)),
+    });
+    if (!playing) return;
     if (event.defaultPrevented) return;
     if (document.body && document.body.classList.contains("is-paused")) return;
     if (overlayVisible("pause-screen") || overlayVisible("title-screen") || overlayVisible("end-screen")) return;
@@ -701,6 +772,11 @@
     if (pointerId < 0) return;
     if (cancelled) counters.pointerCancelCount += 1;
     else counters.pointerUpCount += 1;
+    debugInput(cancelled ? "pointer.cancel" : "pointer.up", {
+      pointerId,
+      role: activePointers[pointerId] || "",
+      target: eventTargetLabel(event),
+    });
     delete activePointers[pointerId];
     if (pointerId === joystickPointerId) {
       endJoystick(cancelled);
@@ -807,6 +883,16 @@
     updateFullscreenLabels();
     recenterJoystick();
     note("init");
+    debugInput("input.init", {
+      canvas: !!canvas,
+      joystick: !!joystick,
+      work: !!btnWork,
+      use: !!btnUse,
+      pause: !!btnPause,
+      pointerEvents: typeof window.PointerEvent,
+      touchEvents: "ontouchstart" in window,
+      viewport: [window.innerWidth, window.innerHeight],
+    });
   };
 
   GW.input.enterGame = function enterGame(target) {
@@ -816,6 +902,7 @@
     clearInputState();
     clearWorkRing();
     note("enter");
+    debugInput("input.enterGame", { viewport: [window.innerWidth, window.innerHeight] });
   };
 
   GW.input.leaveGame = function leaveGame() {
@@ -823,6 +910,7 @@
     clearInputState();
     clearWorkRing();
     note("leave");
+    debugInput("input.leaveGame", {});
   };
 
   GW.input.update = function update(dtSeconds) {
@@ -948,6 +1036,7 @@
   GW.input.interruptHolds = function interruptHolds() {
     counters.interruptCount += 1;
     note("interrupt");
+    debugInput("input.interruptHolds", { primaryHeld, secondaryHeld });
     if (secondaryHeld) {
       secondaryHeld = false;
       secondaryPointerId = null;

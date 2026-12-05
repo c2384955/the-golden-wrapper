@@ -81,6 +81,10 @@
       setText("rotate-body", touch.rotateBody);
       setText("btn-fullscreen-title", touch.fullscreen);
       setText("btn-fullscreen-pause", touch.fullscreen);
+      setText("btn-debug", touch.debug);
+      setText("debug-heading", touch.debugHeading);
+      const debugClose = $("btn-debug-close");
+      if (debugClose) debugClose.setAttribute("aria-label", touch.debugClose || "CLOSE");
       const pauseButton = $("btn-pause");
       if (pauseButton) pauseButton.setAttribute("aria-label", touch.pause || "PAUSE");
     }
@@ -131,6 +135,7 @@
     document.body.classList.remove("is-locked");
     document.body.classList.add("is-paused");
     paused = true;
+    debugLog("boot", { stage: "pause", viewport: [window.innerWidth, window.innerHeight], visual: window.visualViewport ? [Math.round(window.visualViewport.width), Math.round(window.visualViewport.height)] : null });
     const screen = $("pause-screen");
     if (screen) screen.hidden = false;
   }
@@ -138,6 +143,7 @@
   function resumeGame() {
     if (!playing || ended) return;
     paused = false;
+    debugLog("boot", { stage: "resume" });
     document.body.classList.remove("is-paused");
     const screen = $("pause-screen");
     if (screen) screen.hidden = true;
@@ -153,7 +159,89 @@
     if (!MOBILE) return;
     const portrait = mobilePortrait();
     document.body.classList.toggle("is-portrait", portrait);
-    if (portrait) pauseGame();
+    if (portrait) {
+      debugLog("boot", { stage: "portrait-pause", viewport: [window.innerWidth, window.innerHeight] });
+      pauseGame();
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * v0.7.8 on-screen debug log (mobile Safari has no visible console).
+   * Enabled by ?debug=1 / ?touchdiag=1 or the title-screen DEBUG LOG button.
+   * It records pointer events from touch.js plus boot/loop/error state; it is
+   * not part of the game UI and is inert unless enabled.
+   * ------------------------------------------------------------------ */
+  let debugEnabled = false;
+  const debugLines = [];
+  const DEBUG_LINE_CAP = 220;
+  let debugLastHeartbeat = 0;
+
+  function debugLog(topic, data) {
+    if (!debugEnabled) return;
+    const now = typeof performance !== "undefined" ? performance.now() / 1000 : 0;
+    let detail = "";
+    if (data !== undefined) {
+      try {
+        detail = typeof data === "string" ? data : JSON.stringify(data);
+      } catch (error) {
+        detail = String(data);
+      }
+    }
+    const line = (now.toFixed(2) + " " + topic + (detail ? " " + detail : "")).slice(0, 600);
+    debugLines.push(line);
+    if (debugLines.length > DEBUG_LINE_CAP) debugLines.splice(0, debugLines.length - DEBUG_LINE_CAP);
+    const body = $("debug-body");
+    if (body) body.textContent = debugLines.join("\n");
+    const panel = $("debug-panel");
+    if (panel) panel.scrollTop = panel.scrollHeight;
+  }
+
+  function setDebugEnabled(enabled) {
+    debugEnabled = !!enabled;
+    const panel = $("debug-panel");
+    if (panel) panel.hidden = !debugEnabled;
+    if (debugEnabled) {
+      debugLines.length = 0;
+      debugLog("debug", {
+        on: true,
+        mobile: MOBILE,
+        userAgent: navigator.userAgent,
+        viewport: [window.innerWidth, window.innerHeight],
+        visualViewport: window.visualViewport
+          ? [Math.round(window.visualViewport.width), Math.round(window.visualViewport.height)]
+          : null,
+        dpr: window.devicePixelRatio,
+        pointerEvents: typeof window.PointerEvent,
+        touchEvents: "ontouchstart" in window,
+      });
+    }
+  }
+
+  function installDebug() {
+    const panel = $("debug-panel");
+    if (!panel) return;
+    const button = $("btn-debug");
+    if (button) button.addEventListener("click", () => setDebugEnabled(!debugEnabled));
+    const close = $("btn-debug-close");
+    if (close) close.addEventListener("click", () => setDebugEnabled(false));
+    window.addEventListener("error", (event) => {
+      debugLog("ERROR", {
+        message: event && event.message,
+        source: event && event.filename,
+        line: event && event.lineno,
+        col: event && event.colno,
+        stack: event && event.error && event.error.stack,
+      });
+    });
+    window.addEventListener("unhandledrejection", (event) => {
+      const reason = event && event.reason;
+      debugLog("REJECTION", {
+        message: reason && reason.message ? reason.message : String(reason),
+        stack: reason && reason.stack,
+      });
+    });
+    GW.debug = { log: debugLog, isEnabled: () => debugEnabled };
+    if (/(?:\?|&)(debug|touchdiag)=1(?:&|$)/.test(location.search)) setDebugEnabled(true);
   }
 
   function magic() {
@@ -173,6 +261,7 @@
     playing = true;
     paused = false;
     ended = false;
+    debugLog("boot", { stage: "start", mode, mobile: MOBILE, viewport: [window.innerWidth, window.innerHeight] });
     saveAccumulator = 0;
     animScaleUntil = 0;
     lastAutoPauseReason = "";
@@ -294,6 +383,7 @@
     ended = true;
     playing = false;
     paused = false;
+    debugLog("boot", { stage: "end" });
     animScaleUntil = 0;
     stopGoldenView();
     if (GW.interaction && typeof GW.interaction.onPause === "function") {
@@ -530,6 +620,36 @@
         fpsTime = 0;
       }
     }
+
+    if (debugEnabled && now - debugLastHeartbeat > 1000) {
+      debugLastHeartbeat = now;
+      let diag = null;
+      try { diag = GW.input && GW.input.getDiag ? GW.input.getDiag() : null; } catch (error) { diag = null; }
+      const counters = diag && diag.counters ? diag.counters : {};
+      const info = renderer && renderer.info && renderer.info.render ? renderer.info.render : {};
+      debugLog("loop", {
+        playing,
+        paused,
+        ended,
+        state: !!state,
+        draws: info.calls,
+        tris: info.triangles,
+        dpr: renderer ? renderer.getPixelRatio() : null,
+        viewport: [window.innerWidth, window.innerHeight],
+        visual: window.visualViewport
+          ? [Math.round(window.visualViewport.width), Math.round(window.visualViewport.height)]
+          : null,
+        pointer: {
+          down: counters.pointerDownCount,
+          primary: counters.primaryDownCount,
+          secondary: counters.secondaryDownCount,
+          pause: counters.pauseCount,
+          interrupt: counters.interruptCount,
+          workProgress: counters.holdProgressWrites,
+        },
+        hold: diag ? diag.holdProgress : null,
+      });
+    }
   }
 
   function init() {
@@ -575,6 +695,8 @@
     if (GW.world.fx) GW.world.fx.init(GW.world.scene);
     GW.hud.init();
     GW.hud.setVisible(false);
+    installDebug();
+    debugLog("boot", { stage: "init", mobile: MOBILE, webgl: !!renderer });
 
     GW.input.init({
       canvas,

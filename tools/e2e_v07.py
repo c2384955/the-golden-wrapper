@@ -170,16 +170,16 @@ SIZE_BUDGET = 5_000_000
 # (`.tmp/build-meta.json` / `.tmp/build-meta-mobile.json`, 2026-12-05 wall/mobile
 # bug-fix rebuild).
 EXPECTED_BUILD = {
-    "bytes": 1_547_655,
-    "lines": 27_339,
-    "sha256": "f107b9eba24653c377292ae096dd02a9a6ff5a46f17b94c0fb01dca48021dc5b",
+    "bytes": 1_552_329,
+    "lines": 27_461,
+    "sha256": "318485207e133e40e92248b60a4cf26c112ef000d021f12f81a8bf44d54bf4da",
     "scripts": 1,
     "external": 0,
 }
 EXPECTED_BUILD_MOBILE = {
-    "bytes": 1_567_004,
-    "lines": 27_901,
-    "sha256": "04952dae4a4f682261757d34a867d71501e2ae97a1bfe8e53ca26c5e0c5e89e4",
+    "bytes": 1_576_595,
+    "lines": 28_179,
+    "sha256": "bce7473b2cc3ee332da266076935d0ba0aa4be13a04b2c340c8f35a1f14913f6",
     "scripts": 1,
     "external": 0,
 }
