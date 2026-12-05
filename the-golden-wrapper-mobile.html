@@ -721,6 +721,12 @@
     -webkit-user-select: none;
     user-select: none;
     -webkit-tap-highlight-color: transparent;
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+  body.is-mobile #game-root {
+    height: 100vh;
+    height: 100dvh;
   }
   body.is-mobile #game-canvas,
   body.is-mobile #hud { touch-action: none; }
@@ -800,8 +806,8 @@
 
   body.is-mobile #joystick {
     position: absolute;
-    left: calc(env(safe-area-inset-left, 0px) + 18px);
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+    left: calc(env(safe-area-inset-left, 0px) + 24px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 30px);
     width: 128px;
     height: 128px;
     border-radius: 50%;
@@ -837,7 +843,7 @@
 
   body.is-mobile .touch-btn {
     position: absolute;
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 30px);
     width: 80px;
     height: 80px;
     padding: 0;
@@ -871,8 +877,8 @@
     border-color: var(--gold);
     opacity: 1;
   }
-  body.is-mobile #btn-use { right: calc(env(safe-area-inset-right, 0px) + 18px); }
-  body.is-mobile #btn-work { right: calc(env(safe-area-inset-right, 0px) + 112px); }
+  body.is-mobile #btn-use { right: calc(env(safe-area-inset-right, 0px) + 24px); }
+  body.is-mobile #btn-work { right: calc(env(safe-area-inset-right, 0px) + 118px); }
   body.is-mobile #btn-work::after {
     content: "";
     position: absolute;
@@ -9547,6 +9553,12 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     map.name = "wallPlanks";
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 4;
+
+
+
+
+    map.wrapS = THREE.RepeatWrapping;
+    map.wrapT = THREE.RepeatWrapping;
     const uTotal = Math.max(1, Math.round((totalWidth / 2) * 2) / 2);
     map.repeat.set((segmentWidth / totalWidth) * uTotal, segmentHeight / totalHeight);
     map.offset.set(
@@ -26292,6 +26304,30 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     return numberOr(event && event.y, NaN);
   }
 
+  function pointInElement(element, x, y) {
+    if (!element || typeof element.getBoundingClientRect !== "function") return false;
+    const rect = element.getBoundingClientRect();
+    if (!rect || !(numberOr(rect.width, 0) > 0) || !(numberOr(rect.height, 0) > 0)) return false;
+    return x >= numberOr(rect.left, 0) && x <= numberOr(rect.right, 0)
+      && y >= numberOr(rect.top, 0) && y <= numberOr(rect.bottom, 0);
+  }
+
+
+
+
+  function controlAt(x, y) {
+    if (pointInElement(btnPause, x, y)) return "pause";
+    if (pointInElement(btnWork, x, y)) return "work";
+    if (pointInElement(btnUse, x, y)) return "use";
+    if (pointInElement(joystick, x, y)) return "joystick";
+    return "";
+  }
+
+  function overlayVisible(id) {
+    const node = document.getElementById(id);
+    return !!node && node.hidden === false;
+  }
+
   function preventDefault(event) {
     if (event && typeof event.preventDefault === "function") event.preventDefault();
   }
@@ -26595,6 +26631,10 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     const x = pointerX(event);
     const y = pointerY(event);
     if (!isFinite(x) || !isFinite(y)) return;
+
+
+
+    if (controlAt(x, y)) return;
     activePointers[pointerId] = "canvas";
     counters.pointerDownCount += 1;
     const zoneStart = viewportWidth() * LOOK_ZONE_START;
@@ -26735,6 +26775,27 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
 
 
 
+
+  function onDocumentPointerDown(event) {
+    if (!isTouchPointer(event) || !playing) return;
+    if (event.defaultPrevented) return;
+    if (document.body && document.body.classList.contains("is-paused")) return;
+    if (overlayVisible("pause-screen") || overlayVisible("title-screen") || overlayVisible("end-screen")) return;
+    const x = pointerX(event);
+    const y = pointerY(event);
+    if (!isFinite(x) || !isFinite(y)) return;
+    const control = controlAt(x, y);
+    if (control === "pause") { onPauseDown(event); return; }
+    if (control === "work") { onWorkDown(event); return; }
+    if (control === "use") { onUseDown(event); return; }
+    if (control === "joystick") { onJoystickDown(event); return; }
+    if (x >= viewportWidth() * LOOK_ZONE_START) onCanvasDown(event);
+  }
+
+
+
+
+
   function onPointerMove(event) {
     if (!isTouchPointer(event)) return;
     const pointerId = pointerIdOf(event);
@@ -26811,6 +26872,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     bindOn(btnPause, "pointerdown", onPauseDown);
     bindOn(btnFullscreenTitle, "click", onFullscreenButtonClick);
     bindOn(btnFullscreenPause, "click", onFullscreenButtonClick);
+    bindOn(document, "pointerdown", onDocumentPointerDown);
     bindOn(document, "pointermove", onPointerMove);
     bindOn(document, "pointerup", onPointerUp);
     bindOn(document, "pointercancel", onPointerCancel);
@@ -27184,6 +27246,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   let playing = false;
   let paused = false;
   let ended = false;
+  let lastMobileTouchAt = 0;
   let lastTime = 0;
   let saveAccumulator = 0;
   let lastDprCheck = 0;
@@ -27787,7 +27850,16 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     window.addEventListener("orientationchange", syncMobileOrientation);
     if (MOBILE) {
       document.body.classList.add("is-mobile");
+
+
+
+
+
+      window.addEventListener("pointerdown", () => {
+        lastMobileTouchAt = performance.now();
+      }, true);
       window.addEventListener("blur", () => {
+        if (performance.now() - lastMobileTouchAt < 900) return;
         if (playing && !ended && !paused) pauseGame();
       });
     }
