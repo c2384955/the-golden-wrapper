@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>The Golden Wrapper — v0.7.8 static builds</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { min-height: 100%; margin: 0; }
+  body {
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: radial-gradient(ellipse at 50% 36%, #2a1d13 0%, #090c12 70%);
+    color: #f6ead6;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  }
+  main { width: min(760px, 100%); border: 1px solid rgba(242,178,92,.28); background: rgba(16,13,11,.88); padding: clamp(20px, 4vw, 40px); }
+  .eyebrow { color: #c79a55; font-size: 10px; letter-spacing: .3em; text-transform: uppercase; margin: 0 0 14px; }
+  h1 { margin: 0; color: #ffd76a; font-family: Georgia, "Times New Roman", serif; font-weight: 400; font-size: clamp(30px, 6vw, 52px); line-height: 1; }
+  p { color: #b8a78f; font-size: 13px; line-height: 1.7; }
+  .links { display: grid; gap: 12px; margin-top: 24px; }
+  a.build {
+    display: block;
+    border: 1px solid rgba(255,215,106,.4);
+    padding: 16px 18px;
+    color: #ffd76a;
+    text-decoration: none;
+    font-size: 14px;
+    letter-spacing: .06em;
+  }
+  a.build:hover, a.build:focus-visible { background: rgba(255,215,106,.08); border-color: #ffd76a; }
+  a.build small { display: block; margin-top: 6px; color: #b8a78f; font-size: 10px; letter-spacing: .04em; }
+  .note { margin-top: 22px; padding-top: 14px; border-top: 1px solid rgba(242,178,92,.2); font-size: 10px; }
+  code { color: #cfd6e4; }
+</style>
+</head>
+<body>
+<main>
+  <p class="eyebrow">EAP AI Foundations · Winter Concert</p>
+  <h1>The Golden Wrapper</h1>
+  <p>v0.7.8 static builds. Choose the desktop build for keyboard and mouse, or the mobile build for touch controls (landscape).</p>
+  <div class="links">
+    <a class="build" href="./the-golden-wrapper.html">DESKTOP BUILD — keyboard + mouse<small>WASD · mouse look · left/right click</small></a>
+    <a class="build" href="./the-golden-wrapper-mobile.html">MOBILE BUILD — touch only<small>left joystick · swipe look · WORK / USE · landscape</small></a>
+  </div>
+  <p class="note">Static build artifacts only. Chrome/Edge visual acceptance and real-device acceptance remain HELD; they are not claimed by publishing these files. The games run offline once the page is loaded; no external assets or CDN are used.</p>
+</main>
+</body>
+</html>
