@@ -15,6 +15,7 @@
   let playing = false;
   let paused = false;
   let ended = false;
+  let lastMobileTouchAt = 0;
   let lastTime = 0;
   let saveAccumulator = 0;
   let lastDprCheck = 0;
@@ -618,7 +619,16 @@
     window.addEventListener("orientationchange", syncMobileOrientation);
     if (MOBILE) {
       document.body.classList.add("is-mobile");
+      /* Some mobile browsers emit a window blur while the browser chrome is
+       * being interacted with (for example the address bar appearing during a
+       * tap near the bottom edge).  Do not mistake that for an app switch: a
+       * blur within ~900 ms of a real touch is ignored; visibilitychange still
+       * pauses when the page is actually hidden. */
+      window.addEventListener("pointerdown", () => {
+        lastMobileTouchAt = performance.now();
+      }, true);
       window.addEventListener("blur", () => {
+        if (performance.now() - lastMobileTouchAt < 900) return;
         if (playing && !ended && !paused) pauseGame();
       });
     }

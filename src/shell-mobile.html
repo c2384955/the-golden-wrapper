@@ -721,6 +721,12 @@
     -webkit-user-select: none;
     user-select: none;
     -webkit-tap-highlight-color: transparent;
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+  body.is-mobile #game-root {
+    height: 100vh;
+    height: 100dvh;
   }
   body.is-mobile #game-canvas,
   body.is-mobile #hud { touch-action: none; }
@@ -800,8 +806,8 @@
 
   body.is-mobile #joystick {
     position: absolute;
-    left: calc(env(safe-area-inset-left, 0px) + 18px);
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+    left: calc(env(safe-area-inset-left, 0px) + 24px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 30px);
     width: 128px;
     height: 128px;
     border-radius: 50%;
@@ -837,7 +843,7 @@
 
   body.is-mobile .touch-btn {
     position: absolute;
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 30px);
     width: 80px;
     height: 80px;
     padding: 0;
@@ -871,8 +877,8 @@
     border-color: var(--gold);
     opacity: 1;
   }
-  body.is-mobile #btn-use { right: calc(env(safe-area-inset-right, 0px) + 18px); }
-  body.is-mobile #btn-work { right: calc(env(safe-area-inset-right, 0px) + 112px); }
+  body.is-mobile #btn-use { right: calc(env(safe-area-inset-right, 0px) + 24px); }
+  body.is-mobile #btn-work { right: calc(env(safe-area-inset-right, 0px) + 118px); }
   body.is-mobile #btn-work::after {
     content: "";
     position: absolute;

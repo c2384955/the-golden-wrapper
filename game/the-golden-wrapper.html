@@ -9259,6 +9259,12 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     map.name = "wallPlanks";
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 4;
+
+
+
+
+    map.wrapS = THREE.RepeatWrapping;
+    map.wrapT = THREE.RepeatWrapping;
     const uTotal = Math.max(1, Math.round((totalWidth / 2) * 2) / 2);
     map.repeat.set((segmentWidth / totalWidth) * uTotal, segmentHeight / totalHeight);
     map.offset.set(
@@ -26678,6 +26684,7 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
   let playing = false;
   let paused = false;
   let ended = false;
+  let lastMobileTouchAt = 0;
   let lastTime = 0;
   let saveAccumulator = 0;
   let lastDprCheck = 0;
@@ -27281,7 +27288,16 @@ GW.COPY = Object.freeze({"facts":{"date":"11 December","venue":"Grand Theater, o
     window.addEventListener("orientationchange", syncMobileOrientation);
     if (MOBILE) {
       document.body.classList.add("is-mobile");
+
+
+
+
+
+      window.addEventListener("pointerdown", () => {
+        lastMobileTouchAt = performance.now();
+      }, true);
       window.addEventListener("blur", () => {
+        if (performance.now() - lastMobileTouchAt < 900) return;
         if (playing && !ended && !paused) pauseGame();
       });
     }

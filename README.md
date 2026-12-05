@@ -7,6 +7,7 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 > 当前状态：**v0.7.8 完成（木条板墙 + 钢构 H 架长桌 + 同源手机触屏分支），代码/静态门禁全绿；已保存检查点 tag `v0.7.8-checkpoint`（非 release/acceptance tag）；Chrome/Edge 运行验收、手机真机验收 HELD**。真人 5 局、教室 fps、M4、M1/M2 手工修改未做。**不是最终验收。**
 > **平衡（下界模拟，非真人）**：1000×3 seeds band PASS — normal p50 **4:25**/p95 4:26、slow p95 **5:52**、fast p50 **3:32**、100% 完成、全清 3.06–3.10 h。未改冻结成本/前置，**不声称真人 band 达标**。
 > **v0.7.8 变更**：墙面统一为竖向企口木板 + 明露木柱/顶圈梁/踢脚线（去砖纹）；7.4 m 长桌改为钢结构 3 组 H 架/6 腿 + 围裙/上下横撑/斜撑/底脚（桌面/topY/碰撞/槽位/托盘不变）；新增同源手机版 `game/the-golden-wrapper-mobile.html`（左下摇杆 + 右侧滑动 + WORK/USE 点按/长按 + 暂停/全屏/横屏，禁键鼠）。桌面键鼠体验与游戏内无按钮不变。
+> **2026-12-05 验收后修复**：墙贴图设 `RepeatWrapping`（修复第一轮截图中木板只出现一段、其余空白的问题）；手机底部控件 `100dvh`/边距、`touch.js` document 级坐标兜底、触摸后 900 ms 内 blur 不误暂停；两个 build 重新冻结，仍为 HELD。
 > **v0.7.7 变更（历史）**：自动线阶段 2 倒箱→堆上拆糖；金券手动拆出→面前查看→金光→结算。
 > **根因修复（v0.7.6 历史）**：自定义 quad winding 曾反向，已修 418 个三角形并由 `scene_probe` 永久断言。
 
@@ -17,7 +18,7 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 | 形式 | Individual |
 | 演出信息 | 11 December · Grand Theater, our school · Winter Concert · Charlie and the Chocolate Factory · Tickets: ask the concert committee |
 | 当前阶段 | v0.7.8 代码/静态完成、浏览器/真机验收 HELD；见 [docs/22](docs/22-v0.7.8-contract.md) |
-| 当前 build | 桌面 `game/the-golden-wrapper.html` **1,547,360 B / 27,323 lines / sha256 `00680c86…`**；手机 `game/the-golden-wrapper-mobile.html` **1,564,873 B / 27,829 lines / sha256 `315c4bc6…`**（各自预算 5,000,000 B） |
+| 当前 build | 桌面 `game/the-golden-wrapper.html` **1,547,655 B / 27,339 lines / sha256 `f107b9eb…`**；手机 `game/the-golden-wrapper-mobile.html` **1,567,004 B / 27,901 lines / sha256 `04952dae…`**（各自预算 5,000,000 B） |
 
 ## 文档（当前状态）
 
@@ -133,13 +134,13 @@ python tools/balance_sim.py --runs 1000
 
 | 门禁 | 结果（2026-11-30） |
 |---|---|
-| build | 桌面 **1,547,360 B / 27,323 lines / sha256 `00680c865db411caaebf305631140f1759bf02f2b8ba996fe75e9375277c95c4`**；手机 **1,564,873 B / 27,829 lines / sha256 `315c4bc643bd50e761fe310ec72da42acc6b82c20c2d1fcd776d2e309d15544e`**；各自 1 inline script、0 external、≤5,000,000 B |
+| build | 桌面 **1,547,655 B / 27,339 lines / sha256 `f107b9eba24653c377292ae096dd02a9a6ff5a46f17b94c0fb01dca48021dc5b`**；手机 **1,567,004 B / 27,901 lines / sha256 `04952dae4a4f682261757d34a867d71501e2ae97a1bfe8e53ca26c5e0c5e89e4`**；各自 1 inline script、0 external、≤5,000,000 B |
 | check_copy | 桌面/手机 **OK**：11 节点 / 50×8×60 / save v6 / 2 FOIL / C1 15 / C2 156 / 7.4 m / 铁窗目标 / crate 2×2×2 / tray 72 / 手持探测器；手机无键鼠/pointer-lock API |
 | core_test | **685 pass / 0 fail / 0 skip**（28 groups；规则未改） |
 | select_test | **163 pass / 0 fail**（9 groups） |
 | automation_test | **369 pass / 0 fail**（13 groups） |
 | interaction_test | **335/335 checks，25/25 groups PASS** |
-| scene_probe | **1035/1035 checks，28/28 groups PASS**（+room_modeling 95 / table_base 103；原 837 不削弱） |
+| scene_probe | **1037/1037 checks，28/28 groups PASS**（+room_modeling 97 / table_base 103；原 837 不削弱） |
 | e2e_v07 --static-only | 桌面 **54 pass / 0 fail / 0 skip** + 手机 **21 pass / 0 fail / 0 skip**（双产物、墙板/桌面、手机隔离/无键鼠） |
 | mobile_test + Node harness | **PASS 8/8**；`MOBILE TEST PASS 390/390`（摇杆/滑动/WORK/USE/多点/暂停/全屏/无键鼠监听） |
 | balance_sim 1000×3 | **band PASS（下界模型）**：normal 4:25/4:26；slow 5:52；fast 3:32；100% 完成；全清 3.06–3.10 h。**不是真人 5 局证据** |
@@ -154,7 +155,7 @@ python tools/balance_sim.py --runs 1000
 
 - **3D 是硬性交付内容**：无 2D 降级；遇性能问题靠像素比/粒子/雾分级降载，不裁场景与玩法。
 - **three.js r158**（MIT）构建时由 `tools/vendor_three.py` 校验并内联；运行时零网络。实测 three.min.js 651,651 B / SHA-256 `3b3a1c97…`。
-- **单文件预算 5,000,000 B**（用户 2026-11-01 批准；不压缩/不 gzip）；当前 v0.7.8 桌面 1,547,360 B、手机 1,564,873 B。构建时只删除整行源码注释，源码保留完整注释。
+- **单文件预算 5,000,000 B**（用户 2026-11-01 批准；不压缩/不 gzip）；当前 v0.7.8 桌面 1,547,655 B、手机 1,567,004 B。构建时只删除整行源码注释，源码保留完整注释。
 - **不使用物理引擎**：碰撞是矩形边界夹取 + AABB 推出；倒箱/糖纸/托盘/开箱板件/魔法自动线全部脚本化 tween。
 - 无图片/音频/字体文件：几何体 + Canvas 程序纹理；系统字体；主窗外为远层 Canvas + 低多边形 3D 场景 + 雾/雪/视差；东墙窗口为**铁窗框/窗扇 + 黑渐变蒙版**，无短传送带、无墙外模型。
 - 渲染预算：mesh ≤130、draw ≤120、三角面 <60k、可见巧克力 ≤**870**；无 24,000 mesh。v0.7.8 场景约 58,230 tris（墙面木构 +1 draw call/+324 tris；桌面底座同 mesh/+324 tris）。
@@ -182,7 +183,7 @@ python tools/balance_sim.py --runs 1000
 - [x] v0.7.5 视觉/交互相位；build 1,446,840 B / `13f538cc…`
 - [x] v0.7.6 真实 2×2×2、开箱完整框架、winding 根因、托盘 72、裸糖自动进托盘、手持探测器、明亮金券；build 1,502,397 B / `2f32f94c…`
 - [x] v0.7.7 自动线倒箱→堆上拆糖、金券面前查看→金光→结算；build 1,533,285 B / `373fd085…`
-- [x] v0.7.8 木条板墙 + 钢构 H 架长桌 + 同源手机触屏分支；桌面 1,547,360 B / `00680c86…`、手机 1,564,873 B / `315c4bc6…`；浏览器无关门禁全绿；已保存检查点 tag
+- [x] v0.7.8 木条板墙 + 钢构 H 架长桌 + 同源手机触屏分支；桌面 1,547,655 B / `f107b9eb…`、手机 1,567,004 B / `04952dae…`；浏览器无关门禁全绿；已保存检查点 tag
 - [ ] Chrome/Edge 运行验收（HELD；用户手动或授权后进行；含新墙/桌建模）
 - [ ] 手机真机验收（HELD；用户手动打开手机 build；Node harness 不是真机证据）
 - [ ] 真人 5 局、教室 fps、M4、M1/M2 手工修改（未做，不声称）

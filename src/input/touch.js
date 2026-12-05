@@ -185,6 +185,30 @@
     return numberOr(event && event.y, NaN);
   }
 
+  function pointInElement(element, x, y) {
+    if (!element || typeof element.getBoundingClientRect !== "function") return false;
+    const rect = element.getBoundingClientRect();
+    if (!rect || !(numberOr(rect.width, 0) > 0) || !(numberOr(rect.height, 0) > 0)) return false;
+    return x >= numberOr(rect.left, 0) && x <= numberOr(rect.right, 0)
+      && y >= numberOr(rect.top, 0) && y <= numberOr(rect.bottom, 0);
+  }
+
+  /* Resolve a touch by geometry as a fallback for browsers/layouts where the
+   * direct button target is lost (a non-pickable overlay, browser chrome or a
+   * pointer-capture quirk).  Direct element handlers stay primary. */
+  function controlAt(x, y) {
+    if (pointInElement(btnPause, x, y)) return "pause";
+    if (pointInElement(btnWork, x, y)) return "work";
+    if (pointInElement(btnUse, x, y)) return "use";
+    if (pointInElement(joystick, x, y)) return "joystick";
+    return "";
+  }
+
+  function overlayVisible(id) {
+    const node = document.getElementById(id);
+    return !!node && node.hidden === false;
+  }
+
   function preventDefault(event) {
     if (event && typeof event.preventDefault === "function") event.preventDefault();
   }
@@ -488,6 +512,10 @@
     const x = pointerX(event);
     const y = pointerY(event);
     if (!isFinite(x) || !isFinite(y)) return;
+    /* Never let a canvas look start under a touch control.  This also makes
+     * the document-level fallback below safe when the original target was the
+     * canvas because a control element did not receive the event itself. */
+    if (controlAt(x, y)) return;
     activePointers[pointerId] = "canvas";
     counters.pointerDownCount += 1;
     const zoneStart = viewportWidth() * LOOK_ZONE_START;
@@ -624,6 +652,27 @@
     emitPauseRequested();
   }
 
+  /* Bubble-phase fallback.  The per-control pointerdown handlers above stay
+   * the primary path; if a mobile browser/layout routes the touch somewhere
+   * else, this maps the touch coordinates onto the visible controls so WORK,
+   * USE, the joystick and PAUSE still work.  A handled direct event has
+   * preventDefault() set, so it is never dispatched twice. */
+  function onDocumentPointerDown(event) {
+    if (!isTouchPointer(event) || !playing) return;
+    if (event.defaultPrevented) return;
+    if (document.body && document.body.classList.contains("is-paused")) return;
+    if (overlayVisible("pause-screen") || overlayVisible("title-screen") || overlayVisible("end-screen")) return;
+    const x = pointerX(event);
+    const y = pointerY(event);
+    if (!isFinite(x) || !isFinite(y)) return;
+    const control = controlAt(x, y);
+    if (control === "pause") { onPauseDown(event); return; }
+    if (control === "work") { onWorkDown(event); return; }
+    if (control === "use") { onUseDown(event); return; }
+    if (control === "joystick") { onJoystickDown(event); return; }
+    if (x >= viewportWidth() * LOOK_ZONE_START) onCanvasDown(event);
+  }
+
   // ---------------------------------------------------------------------------
   // Shared pointer routing (document-level move/up/cancel, per-touch ids)
   // ---------------------------------------------------------------------------
@@ -704,6 +753,7 @@
     bindOn(btnPause, "pointerdown", onPauseDown);
     bindOn(btnFullscreenTitle, "click", onFullscreenButtonClick);
     bindOn(btnFullscreenPause, "click", onFullscreenButtonClick);
+    bindOn(document, "pointerdown", onDocumentPointerDown);
     bindOn(document, "pointermove", onPointerMove);
     bindOn(document, "pointerup", onPointerUp);
     bindOn(document, "pointercancel", onPointerCancel);

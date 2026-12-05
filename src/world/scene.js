@@ -772,6 +772,12 @@
     map.name = "wallPlanks";
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 4;
+    /* v0.7.8 fix: the shared canvas texture is created with the default
+     * ClampToEdgeWrapping.  wallMaterial repeats it (uTotal tiles over the
+     * whole wall), so without RepeatWrapping the area beyond the first tile
+     * samples the edge pixel and reads as a blank patch. */
+    map.wrapS = THREE.RepeatWrapping;
+    map.wrapT = THREE.RepeatWrapping;
     const uTotal = Math.max(1, Math.round((totalWidth / 2) * 2) / 2);
     map.repeat.set((segmentWidth / totalWidth) * uTotal, segmentHeight / totalHeight);
     map.offset.set(

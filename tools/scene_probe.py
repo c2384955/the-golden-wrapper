@@ -3242,6 +3242,22 @@ function collectAssertions() {
       && /brick/i.test(String(object.material.map.name || ""))).length,
       "no scene material samples a brick texture");
 
+    /* v0.7.8 regression: the wall canvas is repeated (uTotal tiles per wall).
+     * A default ClampToEdgeWrapping samples only the first tile and leaves the
+     * rest of the wall blank -- the exact visual bug fixed after the first
+     * mobile/browser review.  Assert every wall segment's map is RepeatWrapping
+     * on both axes. */
+    const wrapWallMeshes = findMeshes((object) => object && object.isMesh && object.userData
+      && /^wall(?:North|South|East|West)$/.test(String(object.userData.kind || "")));
+    eq(wrapWallMeshes.length, 10, "the scene has 10 wall-plane meshes for the wrap check");
+    const clampedWallMaps = wrapWallMeshes.filter((mesh) => {
+      const map = mesh.material && mesh.material.map;
+      return !map || map.wrapS !== THREE.RepeatWrapping || map.wrapT !== THREE.RepeatWrapping;
+    });
+    eq(clampedWallMaps.length, 0,
+      "every wall segment samples the board canvas with RepeatWrapping on both axes (no blank clamped tile)",
+      { wallMeshes: wrapWallMeshes.length, clamped: clampedWallMaps.length });
+
     /* -- frozen room.modeling QA facts ----------------------------------- */
     eq(modeling.wallTexture, "wallPlanks", "room.modeling.wallTexture is wallPlanks");
     eq(modeling.brick, false, "room.modeling reports brick:false");

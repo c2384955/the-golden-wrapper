@@ -167,18 +167,19 @@ DEFAULT_OUT = ROOT / ".tmp" / "qa"
 SIZE_BUDGET = 5_000_000
 # docs/22 v0.7.8: the desktop and mobile builds are BOTH frozen artifacts.  The
 # exact bytes / lines / sha256 come from the Lead's final builds
-# (`.tmp/build-meta.json` / `.tmp/build-meta-mobile.json`, 2026-11-30 rebuild).
+# (`.tmp/build-meta.json` / `.tmp/build-meta-mobile.json`, 2026-12-05 wall/mobile
+# bug-fix rebuild).
 EXPECTED_BUILD = {
-    "bytes": 1_547_360,
-    "lines": 27_323,
-    "sha256": "00680c865db411caaebf305631140f1759bf02f2b8ba996fe75e9375277c95c4",
+    "bytes": 1_547_655,
+    "lines": 27_339,
+    "sha256": "f107b9eba24653c377292ae096dd02a9a6ff5a46f17b94c0fb01dca48021dc5b",
     "scripts": 1,
     "external": 0,
 }
 EXPECTED_BUILD_MOBILE = {
-    "bytes": 1_564_873,
-    "lines": 27_829,
-    "sha256": "315c4bc643bd50e761fe310ec72da42acc6b82c20c2d1fcd776d2e309d15544e",
+    "bytes": 1_567_004,
+    "lines": 27_901,
+    "sha256": "04952dae4a4f682261757d34a867d71501e2ae97a1bfe8e53ca26c5e0c5e89e4",
     "scripts": 1,
     "external": 0,
 }
