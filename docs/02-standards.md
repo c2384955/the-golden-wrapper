@@ -310,7 +310,7 @@ python tools/soft_render.py --all                # 结构证据，不是视觉�
 
 | 日期 | 环境 | 结果 | 备注 |
 |---|---|---|---|
-| 2026-12-05 | 浏览器无关（双 build（含 12-05 修复后复跑）/check_copy/core/select/automation/interaction/scene_probe/e2e static both/mobile harness） | check_copy 桌面+手机 **OK**；core **685/0（28）**；select **163/0（9）**；automation **369/0（13）**；interaction **335/335（25/25）**；scene_probe **1037/1037（28/28）**；e2e static 桌面 **54/0/0** + 手机 **21/0/0**；mobile harness **390/390**；balance 1000×3 **band PASS（下界）**：normal 4:25/4:26、slow 5:52、fast 3:32、100%、全清 3.06–3.10 h | 桌面 **1,554,809 B / 27,527 lines / sha256 `a021150b…`**；手机 **1,581,273 B / 28,304 lines / sha256 `29b28a30…`**；v0.7.8；`node --check`/`py_compile` 干净；**不是 Chrome/Edge 或真机验收** |
+| 2026-12-05 | 浏览器无关（双 build（含 12-05 修复后复跑）/check_copy/core/select/automation/interaction/scene_probe/e2e static both/mobile harness） | check_copy 桌面+手机 **OK**；core **685/0（28）**；select **163/0（9）**；automation **369/0（13）**；interaction **335/335（25/25）**；scene_probe **1037/1037（28/28）**；e2e static 桌面 **54/0/0** + 手机 **21/0/0**；mobile harness **400/400**；balance 1000×3 **band PASS（下界）**：normal 4:25/4:26、slow 5:52、fast 3:32、100%、全清 3.06–3.10 h | 桌面 **1,554,809 B / 27,527 lines / sha256 `a021150b…`**；手机 **1,583,111 B / 28,352 lines / sha256 `41861796…`**；v0.7.8；`node --check`/`py_compile` 干净；**不是 Chrome/Edge 或真机验收** |
 | 2026-11-01 | 浏览器无关（v0.7.7） | check_copy **OK**；core **685/0（28 groups）**；select **163/0（9 groups）**；automation **369/0（13 groups）**；interaction **335/335（25/25 groups）**；scene_probe **837/837（26/26 groups）**；static **51/0/0**；balance 1000×3 **band PASS（下界）**：normal 4:25.2/4:26.6、slow 5:50.0/5:52.2、fast 3:32.0/3:32.9、100% 完成；全清 3.06–3.10 h | build **1,533,285 B / 26,833 lines / sha256 `373fd0851b1592f66e968bece048e291fc39347288c2cee14d0dfe32d75c8b21`**；历史记录 |
 | 2026-11-01 | 浏览器无关（v0.7.6） | check_copy **OK**；core **655/0（27 groups）**；select **163/0（9 groups）**；automation **339/0（13 groups）**；interaction **300/300（25/25 groups）**；scene_probe **728/728（26/26 groups）**；static **49/0/0**；balance 1000×3 **band PASS（下界）**：normal 4:24.5/4:25.9、slow 5:50.3/5:52.5、fast 3:30.7/3:31.6、100% 完成；全清 2.90–2.94 h | build **1,502,397 B / 25,910 lines / sha256 `2f32f94c15da33ddc6aef7d4e01909b005a3328dde4bc9b2b3101fca756a9dfc`**；历史记录 |
 | 2026-11-01 | 浏览器无关（v0.7.5） | check_copy **OK**；core **634/0**；select **134/0**；automation **339/0**；interaction **186/186（23/23 groups）**；scene_probe **469/469（21/21 groups）**；static **45/0/0**；balance **band FAIL**：normal 3:46.1、fast 3:03.0 | build **1,446,840 B / `13f538cc…`**；历史记录 |
@@ -325,7 +325,7 @@ python tools/soft_render.py --all                # 结构证据，不是视觉�
 - **代码/静态完成**：v0.7.8 门禁结果见上表；浏览器/手机真机验收仍 HELD，人工项未做。
 - **建模**：墙面 `wallPlanks` 竖向木板 + `roomTimber` 27 实例（17 柱/4 梁/6 踢脚，1 draw call/324 tris）；桌面 `tableSteel` 38 实例（3 组 H 架/6 腿 + 围裙/横撑/斜撑/底脚，1 draw call/324 tris）；桌面尺寸/topY/碰撞/槽位/托盘不变。
 - **手机版**：`the-golden-wrapper-mobile.html` 同源构建、内容相同；不含 `input/input.js`，触屏 `touch.js`；WORK/USE 点按/长按、摇杆/滑动、暂停/全屏/横屏；save v6/key 不变。
-- **预算**：两个 build 各自 5,000,000 B（不压缩/不 gzip）；桌面 1,554,809 B、手机 1,581,273 B。
+- **预算**：两个 build 各自 5,000,000 B（不压缩/不 gzip）；桌面 1,554,809 B、手机 1,583,111 B。
 - **平衡**：下界模型 band PASS（normal 4:25、fast 3:32）；**不是真人 5 局证据**；未改冻结成本。
 - **浏览器/真机 HELD**：不启动/新建浏览器 profile、不连接真机自动化；`v0.7.8-checkpoint` 只是检查点，不是 release/acceptance。
 - **人工项未完成**：真人 5 局、教室 fps、M4、M1/M2 手工修改；不得代填/伪造。
@@ -362,7 +362,7 @@ python tools/soft_render.py --all                # 结构证据，不是视觉�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
-| v0.7.8 | 2026-11-30 | 墙面统一木条板墙 + 明露木柱/顶圈梁/踢脚线（去砖纹）；桌面钢构 3 组 H 架/6 腿 + 围裙/横撑/斜撑/底脚；新增同源手机触屏 build（摇杆/滑动/WORK/USE/长按/暂停/全屏/横屏，禁键鼠）；桌面 1,554,809 B / `a021150b…`、手机 1,581,273 B / `29b28a30…`；core 685/0、select 163/0、automation 369/0、interaction 335/335、scene_probe 1037/1037（28）、e2e static 54+21、mobile harness 390/390、balance 下界 PASS；检查点 `v0.7.8-checkpoint`；浏览器/真机 HELD |
+| v0.7.8 | 2026-11-30 | 墙面统一木条板墙 + 明露木柱/顶圈梁/踢脚线（去砖纹）；桌面钢构 3 组 H 架/6 腿 + 围裙/横撑/斜撑/底脚；新增同源手机触屏 build（摇杆/滑动/WORK/USE/长按/暂停/全屏/横屏，禁键鼠）；桌面 1,554,809 B / `a021150b…`、手机 1,583,111 B / `41861796…`；core 685/0、select 163/0、automation 369/0、interaction 335/335、scene_probe 1037/1037（28）、e2e static 54+21、mobile harness 400/400、balance 下界 PASS；检查点 `v0.7.8-checkpoint`；浏览器/真机 HELD |
 | v0.7.8 | 2026-12-05 | 验收后修复：墙 map `RepeatWrapping`（空白墙面）；手机底部控件 dvh/边距、document 级坐标兜底、blur 防误暂停；build 重新冻结；scene_probe 1037/1037；仍 HELD |
 | v0.7.7 | 2026-11-01 | 自动线阶段 2 改为“隐身玩家”：真实倒箱成堆（手动倒箱动画）→ 从堆上逐块拆（autoUnwrapStackPiece/拆糖动画），不再开箱展示箱内 60 块未拆封巧克力；金券保持遇金暂停/手动拆，拆出后放到相机面前查看（goldenViewMs=1500）→ 金光一闪 → 结算；不再桌面安全点/准星夺取；build 1,533,285 B / `373fd085…`；core 685/0、select 163/0、automation 369/0、interaction 335/335、scene_probe 837/837、static 51/0/0；balance 下界 PASS；检查点 `v0.7.7-checkpoint`；浏览器 HELD |
 | v0.7.6 | 2026-11-01 | 真实 2×2×2（crate 1.20×0.82×0.50 / 8 全尺寸箱 / 完整开箱框架 + 前板顶盖实体）；winding 反向根因修复（418 三角形）；托盘 72（6×4×3）；裸糖自动进托盘；手持探测器（右键拿起/再右键收起/HUD 指针）；金券 emissive NaN 修复 + 提亮 + 细亮边；build 1,502,397 B / `2f32f94c…`；core 655/0、select 163/0、automation 339/0、interaction 300/300、scene_probe 728/728、static 49/0/0；balance 下界 PASS；检查点 `v0.7.6-checkpoint`；浏览器 HELD |

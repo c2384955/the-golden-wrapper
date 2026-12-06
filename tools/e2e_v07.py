@@ -177,9 +177,9 @@ EXPECTED_BUILD = {
     "external": 0,
 }
 EXPECTED_BUILD_MOBILE = {
-    "bytes": 1_581_273,
-    "lines": 28_304,
-    "sha256": "29b28a30f944fd7a020cd3394f2b0ffcc228b4c08081aa56275b3f8c556e0683",
+    "bytes": 1_583_111,
+    "lines": 28_352,
+    "sha256": "4186179658a9d7377c5670f528c72b14f0aeb1b6bd1fec2f76f87d9acc89b0ac",
     "scripts": 1,
     "external": 0,
 }

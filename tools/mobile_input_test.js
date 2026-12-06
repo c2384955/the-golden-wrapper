@@ -977,6 +977,45 @@ function testMultiTouch() {
 // Test: WORK / USE callbacks and cancels
 // ---------------------------------------------------------------------------
 
+function testMissingPointerId() {
+  group("missing-pointer-id");
+  const game = loadGame();
+  const callbacks = scriptedCallbacks();
+  game.init(callbacks);
+  game.enter();
+  const input = game.input;
+  const workRect = game.element("btn-work").getBoundingClientRect();
+  const workX = workRect.left + workRect.width / 2;
+  const workY = workRect.top + workRect.height / 2;
+
+  // Some embedded WebKit builds dispatch pointerdown with pointerType/x/y but
+  // no pointerId.  The touch layer must synthesize one instead of silently
+  // returning at the pointerId guard (the field bug behind "only pause works").
+  const syntheticDown = game.down("btn-work", undefined, workX, workY);
+  equal("missing pointerId WORK down fires onPrimary", callbacks.log, ["primary"]);
+  equal("missing pointerId WORK held", input.isPrimaryHeld(), true);
+  check("missing pointerId still prevents browser default", syntheticDown.defaultPrevented);
+  const synthDiag = input.getDiag();
+  check("synthetic pointerId is exposed for diagnostics", synthDiag.primary.pointerId >= 100000);
+  game.up(undefined);
+  equal("missing pointerId WORK up fires onPrimaryUp", callbacks.log, ["primary", "primaryUp"]);
+  equal("missing pointerId WORK released", input.isPrimaryHeld(), false);
+
+  const joyRect = game.element("joystick").getBoundingClientRect();
+  game.down("joystick", undefined, joyRect.left + joyRect.width / 2, joyRect.top + joyRect.height / 2 - 40);
+  const move = input.consumeMove();
+  check("missing pointerId joystick emits movement", Math.abs(move.x) + Math.abs(move.z) > 0.1);
+  game.up(undefined);
+  equal("missing pointerId joystick recenters", input.consumeMove(), { x: 0, z: 0 });
+
+  game.down("game-canvas", undefined, 600, 300);
+  game.move(undefined, 660, 300);
+  const look = input.consumeLook();
+  check("missing pointerId canvas look rotates yaw", look.yaw < -0.001);
+  game.up(undefined);
+  equal("missing pointerId look ends", input.getDiag().look.active, false);
+}
+
 function testActionButtons() {
   group("actions");
   const game = loadGame();
@@ -1424,6 +1463,7 @@ async function main() {
     testJoystick,
     testLookZone,
     testMultiTouch,
+    testMissingPointerId,
     testActionButtons,
     testPauseAndInterrupt,
     testFullscreen,

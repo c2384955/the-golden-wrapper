@@ -18,7 +18,7 @@ EAP AI Foundations 个人项目：用 AI 工具设计一个原创产品，为学
 | 形式 | Individual |
 | 演出信息 | 11 December · Grand Theater, our school · Winter Concert · Charlie and the Chocolate Factory · Tickets: ask the concert committee |
 | 当前阶段 | v0.7.8 代码/静态完成、浏览器/真机验收 HELD；见 [docs/22](docs/22-v0.7.8-contract.md) |
-| 当前 build | 桌面 `game/the-golden-wrapper.html` **1,554,809 B / 27,527 lines / sha256 `a021150b…`**；手机 `game/the-golden-wrapper-mobile.html` **1,581,273 B / 28,304 lines / sha256 `29b28a30…`**（各自预算 5,000,000 B） |
+| 当前 build | 桌面 `game/the-golden-wrapper.html` **1,554,809 B / 27,527 lines / sha256 `a021150b…`**；手机 `game/the-golden-wrapper-mobile.html` **1,583,111 B / 28,352 lines / sha256 `41861796…`**（各自预算 5,000,000 B） |
 
 ## 文档（当前状态）
 
@@ -134,7 +134,7 @@ python tools/balance_sim.py --runs 1000
 
 | 门禁 | 结果（2026-11-30） |
 |---|---|
-| build | 桌面 **1,554,809 B / 27,527 lines / sha256 `a021150bc02b1067ca484e59509893006913116dffdf5e982619b733f67d5833`**；手机 **1,581,273 B / 28,304 lines / sha256 `29b28a30f944fd7a020cd3394f2b0ffcc228b4c08081aa56275b3f8c556e0683`**；各自 1 inline script、0 external、≤5,000,000 B |
+| build | 桌面 **1,554,809 B / 27,527 lines / sha256 `a021150bc02b1067ca484e59509893006913116dffdf5e982619b733f67d5833`**；手机 **1,583,111 B / 28,352 lines / sha256 `4186179658a9d7377c5670f528c72b14f0aeb1b6bd1fec2f76f87d9acc89b0ac`**；各自 1 inline script、0 external、≤5,000,000 B |
 | check_copy | 桌面/手机 **OK**：11 节点 / 50×8×60 / save v6 / 2 FOIL / C1 15 / C2 156 / 7.4 m / 铁窗目标 / crate 2×2×2 / tray 72 / 手持探测器；手机无键鼠/pointer-lock API |
 | core_test | **685 pass / 0 fail / 0 skip**（28 groups；规则未改） |
 | select_test | **163 pass / 0 fail**（9 groups） |
@@ -142,7 +142,7 @@ python tools/balance_sim.py --runs 1000
 | interaction_test | **335/335 checks，25/25 groups PASS** |
 | scene_probe | **1037/1037 checks，28/28 groups PASS**（+room_modeling 97 / table_base 103；原 837 不削弱） |
 | e2e_v07 --static-only | 桌面 **54 pass / 0 fail / 0 skip** + 手机 **21 pass / 0 fail / 0 skip**（双产物、墙板/桌面、手机隔离/无键鼠） |
-| mobile_test + Node harness | **PASS 8/8**；`MOBILE TEST PASS 390/390`（摇杆/滑动/WORK/USE/多点/暂停/全屏/无键鼠监听） |
+| mobile_test + Node harness | **PASS 8/8**；`MOBILE TEST PASS 400/400`（摇杆/滑动/WORK/USE/多点/暂停/全屏/无键鼠监听） |
 | balance_sim 1000×3 | **band PASS（下界模型）**：normal 4:25/4:26；slow 5:52；fast 3:32；100% 完成；全清 3.06–3.10 h。**不是真人 5 局证据** |
 | 浏览器运行（Chrome/Edge） | **未跑 / HELD**：新墙/桌建模、1280×720、console、断网、FPS、C1–C3 由用户手动验证 |
 | 手机真机 | **未跑 / HELD**：横屏/旋转、摇杆/滑动、WORK/USE、托盘搬运、暂停/全屏、安全区、fps、console、断网由用户手动验证 |
@@ -155,7 +155,7 @@ python tools/balance_sim.py --runs 1000
 
 - **3D 是硬性交付内容**：无 2D 降级；遇性能问题靠像素比/粒子/雾分级降载，不裁场景与玩法。
 - **three.js r158**（MIT）构建时由 `tools/vendor_three.py` 校验并内联；运行时零网络。实测 three.min.js 651,651 B / SHA-256 `3b3a1c97…`。
-- **单文件预算 5,000,000 B**（用户 2026-11-01 批准；不压缩/不 gzip）；当前 v0.7.8 桌面 1,554,809 B、手机 1,581,273 B。构建时只删除整行源码注释，源码保留完整注释。
+- **单文件预算 5,000,000 B**（用户 2026-11-01 批准；不压缩/不 gzip）；当前 v0.7.8 桌面 1,554,809 B、手机 1,583,111 B。构建时只删除整行源码注释，源码保留完整注释。
 - **不使用物理引擎**：碰撞是矩形边界夹取 + AABB 推出；倒箱/糖纸/托盘/开箱板件/魔法自动线全部脚本化 tween。
 - 无图片/音频/字体文件：几何体 + Canvas 程序纹理；系统字体；主窗外为远层 Canvas + 低多边形 3D 场景 + 雾/雪/视差；东墙窗口为**铁窗框/窗扇 + 黑渐变蒙版**，无短传送带、无墙外模型。
 - 渲染预算：mesh ≤130、draw ≤120、三角面 <60k、可见巧克力 ≤**870**；无 24,000 mesh。v0.7.8 场景约 58,230 tris（墙面木构 +1 draw call/+324 tris；桌面底座同 mesh/+324 tris）。
@@ -183,7 +183,7 @@ python tools/balance_sim.py --runs 1000
 - [x] v0.7.5 视觉/交互相位；build 1,446,840 B / `13f538cc…`
 - [x] v0.7.6 真实 2×2×2、开箱完整框架、winding 根因、托盘 72、裸糖自动进托盘、手持探测器、明亮金券；build 1,502,397 B / `2f32f94c…`
 - [x] v0.7.7 自动线倒箱→堆上拆糖、金券面前查看→金光→结算；build 1,533,285 B / `373fd085…`
-- [x] v0.7.8 木条板墙 + 钢构 H 架长桌 + 同源手机触屏分支；桌面 1,554,809 B / `a021150b…`、手机 1,581,273 B / `29b28a30…`；浏览器无关门禁全绿；已保存检查点 tag
+- [x] v0.7.8 木条板墙 + 钢构 H 架长桌 + 同源手机触屏分支；桌面 1,554,809 B / `a021150b…`、手机 1,583,111 B / `41861796…`；浏览器无关门禁全绿；已保存检查点 tag
 - [ ] Chrome/Edge 运行验收（HELD；用户手动或授权后进行；含新墙/桌建模）
 - [ ] 手机真机验收（HELD；用户手动打开手机 build；Node harness 不是真机证据）
 - [ ] 真人 5 局、教室 fps、M4、M1/M2 手工修改（未做，不声称）

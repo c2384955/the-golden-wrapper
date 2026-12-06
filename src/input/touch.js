@@ -125,6 +125,8 @@
   let lookLastY = 0;
   let primaryPointerId = null;
   let secondaryPointerId = null;
+  let syntheticPointerSeq = 100000;
+  let syntheticPointerId = null;
   const capturedPointers = Object.create(null); // pointerId -> element
 
   const counters = {
@@ -190,8 +192,28 @@
     return !!event && event.pointerType === "touch";
   }
 
+  function isSyntheticPointerId(pointerId) {
+    return pointerId >= syntheticPointerSeq;
+  }
+
   function pointerIdOf(event) {
-    return numberOr(event && event.pointerId, -1);
+    /* iOS Safari/WebViews normally expose a numeric pointerId.  Some embedded
+     * WebKit builds dispatch pointer events with pointerType/target/x/y but no
+     * usable pointerId; without a fallback every control except PAUSE bails out
+     * at the `pointerId < 0` guard.  For that case use one synthetic id for the
+     * current single touch; real pointerId always wins when present. */
+    const raw = event && event.pointerId;
+    const numeric = typeof raw === "number" ? raw : Number(raw);
+    if (raw !== undefined && raw !== null && isFinite(numeric) && numeric >= 0) return numeric;
+    if (event && typeof event.__gwSyntheticPointerId === "number") return event.__gwSyntheticPointerId;
+    if (event && event.type === "pointerdown") {
+      syntheticPointerSeq += 1;
+      syntheticPointerId = syntheticPointerSeq;
+      try { event.__gwSyntheticPointerId = syntheticPointerId; } catch (error) { /* event may be read-only */ }
+      debugInput("pointer.syntheticId", { raw: raw === undefined ? "undefined" : String(raw), assigned: syntheticPointerId });
+      return syntheticPointerId;
+    }
+    return syntheticPointerId !== null ? syntheticPointerId : -1;
   }
 
   function pointerX(event) {
@@ -283,7 +305,7 @@
   }
 
   function capturePointer(target, pointerId) {
-    if (!target || pointerId < 0) return;
+    if (!target || pointerId < 0 || isSyntheticPointerId(pointerId)) return;
     try {
       if (typeof target.setPointerCapture === "function") {
         target.setPointerCapture(pointerId);
@@ -476,11 +498,13 @@
 
   function onJoystickDown(event) {
     debugInput("pointer.joystick", {
+      pointerId: pointerIdOf(event),
       target: eventTargetLabel(event),
       pointerType: event && event.pointerType,
       x: pointerX(event),
       y: pointerY(event),
       playing,
+      joystickPointerId,
     });
     if (!isTouchPointer(event) || !playing) return;
     const pointerId = pointerIdOf(event);
@@ -531,11 +555,13 @@
 
   function onCanvasDown(event) {
     debugInput("pointer.canvas", {
+      pointerId: pointerIdOf(event),
       target: eventTargetLabel(event),
       pointerType: event && event.pointerType,
       x: pointerX(event),
       y: pointerY(event),
       playing,
+      lookPointerId,
     });
     if (!isTouchPointer(event) || !playing) return;
     const pointerId = pointerIdOf(event);
@@ -597,10 +623,14 @@
 
   function onWorkDown(event) {
     debugInput("pointer.work", {
+      pointerId: pointerIdOf(event),
       target: eventTargetLabel(event),
       pointerType: event && event.pointerType,
+      button: event && event.button,
+      buttons: event && event.buttons,
       playing,
       primaryHeld,
+      primaryPointerId,
       x: pointerX(event),
       y: pointerY(event),
     });
@@ -640,10 +670,12 @@
 
   function onUseDown(event) {
     debugInput("pointer.use", {
+      pointerId: pointerIdOf(event),
       target: eventTargetLabel(event),
       pointerType: event && event.pointerType,
       playing,
       secondaryHeld,
+      secondaryPointerId,
       x: pointerX(event),
       y: pointerY(event),
     });
@@ -692,6 +724,7 @@
 
   function onPauseDown(event) {
     debugInput("pointer.pause", {
+      pointerId: pointerIdOf(event),
       target: eventTargetLabel(event),
       pointerType: event && event.pointerType,
       playing,
@@ -717,8 +750,12 @@
       return;
     }
     debugInput("doc.pointerdown", {
+      pointerId: pointerIdOf(event),
       target: eventTargetLabel(event),
       pointerType: event && event.pointerType,
+      button: event && event.button,
+      buttons: event && event.buttons,
+      isPrimary: event && event.isPrimary,
       x: pointerX(event),
       y: pointerY(event),
       defaultPrevented: !!(event && event.defaultPrevented),
@@ -760,10 +797,20 @@
 
   function onPointerUp(event) {
     endPointer(event, false);
+    clearSyntheticPointerIfNoId(event);
   }
 
   function onPointerCancel(event) {
     endPointer(event, true);
+    clearSyntheticPointerIfNoId(event);
+  }
+
+  function clearSyntheticPointerIfNoId(event) {
+    const raw = event && event.pointerId;
+    const numeric = typeof raw === "number" ? raw : Number(raw);
+    if (raw === undefined || raw === null || !isFinite(numeric) || numeric < 0) {
+      syntheticPointerId = null;
+    }
   }
 
   function endPointer(event, cancelled) {
@@ -851,6 +898,7 @@
     joystickPointerId = null;
     primaryPointerId = null;
     secondaryPointerId = null;
+    syntheticPointerId = null;
     primaryHeld = false;
     secondaryHeld = false;
     setPressedClass(btnWork, false);
